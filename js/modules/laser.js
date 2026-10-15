@@ -10136,8 +10136,11 @@ var LaserStandbyModule = (function() {
         const deleteColspan = isAdmin ? 12 : 11;
 
         // 모든 입고/출고 레코드를 분리 평탄화
-        const incomingRows = [];
-        const outgoingRows = [];
+        // 조회기간 적용 시 filter() 결과로 다시 대입하므로 let을 사용한다.
+        // const로 선언하면 초기 화면/조회 버튼에서 "Assignment to constant variable"
+        // 오류가 발생해 입출고 이력 전체가 렌더링되지 않는다.
+        let incomingRows = [];
+        let outgoingRows = [];
         items.forEach(item => {
             const histReset = item.historyReset || null;
             item.inRecords.forEach(r => {
@@ -11113,6 +11116,31 @@ var LaserStandbyModule = (function() {
         }, 80);
     }
 
+    // 입출고 이력 표가 모달보다 넓으면(사출 LOT 칩이 많은 품목) 가로 스크롤 대신 모달 폭을 늘려 맞춘다.
+    function _fitDetailModalToHistory() {
+        const fit = function() {
+            try {
+                const overlay = document.getElementById('modal');
+                const container = overlay && overlay.querySelector('.modal-container');
+                if (!container) return;
+                const wrap = Array.prototype.find.call(
+                    container.querySelectorAll('.modal-body div'),
+                    function(el) { return el.style && el.style.overflow === 'auto' && el.querySelector(':scope > table.data-table'); }
+                );
+                if (!wrap) return;
+                const need = wrap.scrollWidth - wrap.clientWidth;
+                if (need <= 2) return;
+                const scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mes-fit-scale')) || 1;
+                const maxW = Math.floor(window.innerWidth / scale) - 16;
+                const target = Math.min(maxW, container.offsetWidth + need + 12);
+                container.style.setProperty('max-width', target + 'px', 'important');
+                container.style.setProperty('width', target + 'px', 'important');
+            } catch (e) { /* 폭 자동 맞춤은 표시 보조 기능 — 실패해도 무시 */ }
+        };
+        setTimeout(fit, 0);
+        setTimeout(fit, 120);
+    }
+
     async function _showItemDetail(keyEnc, event) {
         if (event && event.stopPropagation) event.stopPropagation();
 
@@ -11299,6 +11327,7 @@ var LaserStandbyModule = (function() {
             </button>` : ''}`,
             'lg'
         );
+        _fitDetailModalToHistory();
     }
 
     function _standbyHistoryPaintLotFilterHtml(lotGroupRows) {
