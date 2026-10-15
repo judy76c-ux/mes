@@ -7015,7 +7015,8 @@ var LaserStandbyModule = (function() {
     function _inboundConfirmNote(confirm) {
         if (!confirm) return '';
         const diff = Number(confirm.diff) || 0;
-        const op = confirm.operator ? ' · 처리 ' + confirm.operator : '';
+        const at = confirm.confirmedAt ? _formatWorkDateTime(confirm.confirmedAt, '') : '';
+        const op = confirm.operator ? ' · 처리 ' + confirm.operator + (at && at !== '-' ? ' (' + at + ')' : '') : '';
         if (!diff) return '입고확인' + op;
         const paintQty = _normalizeQty(confirm.paintQty);
         const actualQty = _normalizeQty(confirm.actualQty);
@@ -7479,9 +7480,7 @@ var LaserStandbyModule = (function() {
             inventoryMap[key].inRecords.push({
                 sourceType: DB.STORES.PAINTING_WORK,
                 sourceId: w.id || '',
-                date: (confirm && confirm.confirmedAt)
-                    ? _formatWorkDateTime(confirm.confirmedAt, '')
-                    : _recordedDateTime(w, w.date || '', w.endTime || w.startTime || ''),
+                date: _recordedDateTime(w, w.date || '', w.endTime || w.startTime || ''),
                 eventStamp: stamp,
                 paintingDate: _paintingWorkDateTime(w),
                 operator: confirm ? (confirm.operator || '') : '',
@@ -7563,9 +7562,7 @@ var LaserStandbyModule = (function() {
             inventoryMap[key].inRecords.push({
                 sourceType: 'injection_direct_laser',
                 sourceId: w.id || '',
-                date: (confirm && confirm.confirmedAt)
-                    ? _formatWorkDateTime(confirm.confirmedAt, '')
-                    : _recordedDateTime(w, w.date || '', ''),
+                date: _recordedDateTime(w, w.date || '', ''),
                 eventStamp: stamp,
                 paintingDate: '',
                 operator: confirm ? (confirm.operator || '') : '',
@@ -8017,7 +8014,15 @@ var LaserStandbyModule = (function() {
     }
 
     function _standbyToSimpleHistItems(allRows) {
-        return (allRows || []).map(function(r) {
+        const list = allRows || [];
+        // 이력 재생(기존/현재 수량) 순서는 재고 엔진이 쓰는 eventStamp 기준으로 고정한다.
+        // 표시용 date(날짜 부분)만으로 정렬하면, 입고 확인이 늦게 된 건이 보정/출고보다 뒤로 밀려
+        // 실제로는 없는 마이너스 재고가 중간에 보이고 수기보정 차이도 어긋나 보인다.
+        const ordOf = {};
+        list.map(function(r, idx) { return { idx: idx, key: String((r && (r.eventStamp || r.date)) || '') }; })
+            .sort(function(x, y) { return x.key.localeCompare(y.key) || (y.idx - x.idx); })
+            .forEach(function(e, n) { ordOf[e.idx] = n; });
+        return list.map(function(r, idx) {
             const route = _standbyRoute(r);
             const injLot = r.injLotNo || r.injectionLot || r.lotNo || '-';
             const paintLot = _standbyPaintLotDisplay(r);
@@ -8056,6 +8061,7 @@ var LaserStandbyModule = (function() {
                 sourceId: srcId,
                 editKind: editKind,
                 _seq: r.eventStamp || r.createdAt || r.date || '',
+                _ord: ordOf[idx],
                 createdAt: r.createdAt || r.eventStamp || ''
             };
         });
