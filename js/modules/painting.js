@@ -7110,20 +7110,20 @@ const PaintingWorkModule = (function() {
         }
     }
 
-    // 투입수량이 계획수량 대비 -5% 초과 미달일 때만 사유 섹션 표시
+    // 산출(완료)수량이 계획수량 대비 5% 이상 미달일 때만 사유 섹션 표시
     function checkPlanQtyDiff() {
         var section = document.getElementById('pwPlanQtyReasonSection');
         if (!section) return;
         var planQty = Number(section.getAttribute('data-plan-qty')) || 0;
         if (planQty <= 0) return;
-        var inputQtyEl = document.getElementById('addPwInputQty') || document.getElementById('editPwInputQty');
-        var inputQty = Number((inputQtyEl || {}).value) || 0;
-        // 투입수량이 계획수량의 95% 미만일 때만 사유 섹션 표시 (5% 초과 미달)
+        var outputQtyEl = document.getElementById('addPwProdQty') || document.getElementById('editPwProdQty');
+        var outputQty = Number((outputQtyEl || {}).value) || 0;
+        // 산출(완료)수량이 계획수량의 95% 미만일 때만 사유 섹션 표시
         var threshold = planQty * 0.95;
-        var show = inputQty > 0 && inputQty < threshold;
+        var show = outputQty > 0 && outputQty < threshold;
         section.style.display = show ? 'block' : 'none';
         var label = document.getElementById('pwPlanInputQtyLabel');
-        if (label) label.textContent = show ? UIUtils.formatNumber(inputQty) : '-';
+        if (label) label.textContent = show ? UIUtils.formatNumber(outputQty) : '-';
         if (show) _renderSiteReturnRows();
 
         // 계획 미달 시: 자동 재계산 안 함 — 실제 완료시간 직접 입력 유도
@@ -7133,7 +7133,7 @@ const PaintingWorkModule = (function() {
             if (show) {
                 hint.innerHTML =
                     '<span class="material-symbols-outlined" style="font-size:12px;vertical-align:middle;color:#b45309;">warning</span>' +
-                    ' 투입 미달 — 설비고장·품질문제 등 정지 시간 포함 가능.' +
+                    ' 산출수량 미달 — 설비고장·품질문제 등 정지 시간 포함 가능.' +
                     ' <strong>실제 완료시간을 직접 확인·수정하세요.</strong>';
                 hint.style.display = 'block';
                 hint.style.color = '#b45309';
@@ -7433,7 +7433,7 @@ const PaintingWorkModule = (function() {
             '<div class="form-group" style="margin:0;">' +
             '<label class="form-label" style="font-size:0.84rem;">산출 수량 (OUT PUT) <span style="color:var(--accent-red)">*</span></label>' +
             '<input type="number" class="form-input" id="addPwProdQty" min="0" placeholder="0"' +
-            ' oninput="PaintingWorkModule.calcCT(); PaintingWorkModule.checkQtyDiff(); PaintingWorkModule.checkOverPlanQty(); PaintingWorkModule._updateLotSummary();"' +
+            ' oninput="PaintingWorkModule.calcCT(); PaintingWorkModule.checkQtyDiff(); PaintingWorkModule.checkPlanQtyDiff(); PaintingWorkModule.checkOverPlanQty(); PaintingWorkModule._updateLotSummary();"' +
             ' style="font-size:1.05rem;font-weight:600;text-align:right;color:var(--accent-green);"></div>' +
             '<div class="form-group" style="margin:0;">' +
             '<label class="form-label" style="font-size:0.84rem;">투입인원 (명) <span style="color:var(--accent-red)">*</span></label>' +
@@ -7644,25 +7644,9 @@ const PaintingWorkModule = (function() {
             '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">add</span> LOT 추가</button>' +
             '</div></div>';
 
-        // ⑥-A 계획수량 초과 경고 섹션 (투입/산출 > 계획수량 시 표시)
-        var overPlanHtml = planQty > 0
-            ? '<div id="pwOverPlanSection" data-plan-qty="' + planQty + '"' +
-              ' style="display:none;margin-bottom:14px;' +
-              'background:rgba(245,158,11,0.08);border:2px solid rgba(245,158,11,0.55);' +
-              'border-radius:8px;padding:12px;">' +
-              '<div style="font-size:0.84rem;color:#b45309;font-weight:700;margin-bottom:8px;">' +
-              '<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;margin-right:4px;">warning</span>' +
-              '⚠ 계획수량 초과 경고' +
-              '</div>' +
-              '<div id="pwOverPlanMsg" style="font-size:0.83rem;color:#92400e;margin-bottom:12px;line-height:1.55;"></div>' +
-              '<div style="background:rgba(245,158,11,0.13);border-radius:6px;padding:9px 14px;display:flex;align-items:center;gap:10px;">' +
-              '<input type="checkbox" id="addPwOverPlanConfirm" style="width:18px;height:18px;accent-color:#d97706;flex-shrink:0;">' +
-              '<label for="addPwOverPlanConfirm" style="font-size:0.83rem;color:#92400e;cursor:pointer;font-weight:600;line-height:1.4;">' +
-              '계획수량 초과 내용을 확인하였으며, 담당 관리자에게 보고하였습니다' +
-              '</label>' +
-              '</div>' +
-              '</div>'
-            : '';
+        // 계획수량 초과는 정상적인 추가 생산으로 간주한다.
+        // 초과 시 별도 확인 체크·관리자 통보를 요구하지 않고 그대로 저장한다.
+        var overPlanHtml = '';
 
         // ⑥ 계획 미달 사유 섹션 (산출수량 < 계획수량일 때 표시)
         var planQtyReasonHtml = planQty > 0
@@ -7672,7 +7656,7 @@ const PaintingWorkModule = (function() {
               'border-radius:8px;padding:12px;">' +
               '<div style="font-size:0.82rem;color:#dc2626;font-weight:600;margin-bottom:10px;">' +
               '<span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;margin-right:4px;">trending_down</span>' +
-              '투입수량 (<strong id="pwPlanInputQtyLabel">-</strong> EA) 이 계획수량(<strong>' + planQtyFmt + ' EA</strong>) 대비 5% 이상 미달 — 사유를 입력해 주세요' +
+              '산출수량 (<strong id="pwPlanInputQtyLabel">-</strong> EA) 이 계획수량(<strong>' + planQtyFmt + ' EA</strong>) 대비 5% 이상 미달 — 사유를 입력해 주세요' +
               '</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1.8fr;gap:10px;">' +
               '<div class="form-group" style="margin:0;">' +
@@ -7770,7 +7754,7 @@ const PaintingWorkModule = (function() {
             '<input type="hidden" id="addPwIsLaserWip"       value="' + (isLaserWipProduct ? '1' : '0') + '">';
 
         UIUtils.showModal('도장 작업 실적 등록',
-            bannerHtml + hiddenHtml + qtyRowHtml + timeRowHtml + reasonHtml + lotSectionHtml + overPlanHtml + planQtyReasonHtml + noteHtml,
+            bannerHtml + hiddenHtml + qtyRowHtml + timeRowHtml + reasonHtml + lotSectionHtml + planQtyReasonHtml + noteHtml,
             '<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>' +
             '<button class="btn btn-primary" onclick="PaintingWorkModule.saveNew()">' +
             '<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">save</span> 등록</button>',
@@ -7967,7 +7951,7 @@ const PaintingWorkModule = (function() {
             // 계획 미달 여부 확인
             var _planQtySection = document.getElementById('pwPlanQtyReasonSection');
             var _planQtyBase = _planQtySection ? (Number(_planQtySection.getAttribute('data-plan-qty')) || 0) : 0;
-            var _isPlanShortfall = _planQtyBase > 0 && _saveInputQty > 0 && _saveInputQty < _planQtyBase;
+            var _isPlanShortfall = _planQtyBase > 0 && prodQty > 0 && prodQty < _planQtyBase;
 
             if (_isPlanShortfall && Math.abs(_timeDiffMin) <= 5) {
                 // 계획 미달인데 완료시간이 계획 그대로 — 직접 입력 유도 팝업
@@ -8009,18 +7993,6 @@ const PaintingWorkModule = (function() {
                 em = parseInt(endTime.split(':')[1]);
             var totalMin = (eh * 60 + em) - (sh * 60 + sm);
             if (totalMin > 0) avgCT = Number((totalMin * 60 / prodQty).toFixed(2));
-        }
-
-        // 계획수량 초과 → 확인 체크 필수
-        var overPlanSection = document.getElementById('pwOverPlanSection');
-        var overPlanVisible = overPlanSection && overPlanSection.style.display !== 'none';
-        if (overPlanVisible) {
-            var overPlanConfirm = document.getElementById('addPwOverPlanConfirm');
-            if (!overPlanConfirm || !overPlanConfirm.checked) {
-                UIUtils.toast('계획수량 초과 내용을 확인하고 관리자 보고 체크박스를 선택해 주세요.', 'warning');
-                if (overPlanConfirm) overPlanConfirm.closest('div').scrollIntoView({ behavior: 'smooth', block: 'center' });
-                return;
-            }
         }
 
         // IN/OUT 1% 초과 차이 → 사유구분 + 세부사유 필수
@@ -8103,7 +8075,7 @@ const PaintingWorkModule = (function() {
             startTime: startTime,
             endTime: endTime,
             avgCT: avgCT,
-            overPlanQty: overPlanVisible ? true : false,
+            overPlanQty: false,
             planReason: planReasonVisible ? planReason : '',
             planReasonDetail: planReasonVisible ? planReasonDetail : '',
             planManagerNotified: planReasonVisible ? true : false,
@@ -10826,7 +10798,7 @@ const PaintingWorkModule = (function() {
             ' style="text-align:right;font-weight:600;"></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label">완료수량</label>' +
             '<input type="number" class="form-input" id="editPwProdQty" value="' + _workQtys(d).productionQty + '"' +
-            ' oninput="PaintingWorkModule._updateLotSummary();" style="text-align:right;font-weight:600;color:var(--accent-green);"></div>' +
+            ' oninput="PaintingWorkModule.checkPlanQtyDiff();PaintingWorkModule._updateLotSummary();" style="text-align:right;font-weight:600;color:var(--accent-green);"></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label">작업 시작시간</label>' +
             '<input type="time" class="form-input" id="editPwStartTime" value="' + (d.startTime || '') + '"></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label">작업 완료시간</label>' +
@@ -10945,7 +10917,7 @@ const PaintingWorkModule = (function() {
               'background:rgba(220,38,38,0.06);border:1px solid rgba(220,38,38,0.35);border-radius:8px;padding:12px;">' +
               '<div style="font-size:0.82rem;color:#dc2626;font-weight:600;margin-bottom:10px;">' +
               '<span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;margin-right:4px;">trending_down</span>' +
-              '투입수량 (<strong id="pwPlanInputQtyLabel">' + (editPlanReasonVisible ? UIUtils.formatNumber(d.inputQty || 0) : '-') + '</strong> EA) 이 계획수량(<strong>' + editPlanQtyFmt + ' EA</strong>) 대비 5% 이상 미달 — 사유를 입력해 주세요.' +
+              '산출수량 (<strong id="pwPlanInputQtyLabel">' + (editPlanReasonVisible ? UIUtils.formatNumber(d.productionQty || 0) : '-') + '</strong> EA) 이 계획수량(<strong>' + editPlanQtyFmt + ' EA</strong>) 대비 5% 이상 미달 — 사유를 입력해 주세요.' +
               '</div>' +
               '<div style="display:grid;grid-template-columns:1fr 1.8fr;gap:10px;">' +
               '<div class="form-group" style="margin:0;">' +
@@ -11028,7 +11000,7 @@ const PaintingWorkModule = (function() {
             ' style="text-align:right;font-weight:600;"></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label" style="font-size:0.83rem;">산출 수량 (OUT PUT)</label>' +
             '<input type="number" class="form-input" id="editPwProdQty" value="' + _workQtys(d).productionQty + '"' +
-            ' oninput="PaintingWorkModule._updateLotSummary();"' +
+            ' oninput="PaintingWorkModule.checkPlanQtyDiff();PaintingWorkModule._updateLotSummary();"' +
             ' style="text-align:right;font-weight:600;color:var(--accent-green);"></div>' +
             '<div class="form-group" style="margin:0;"><label class="form-label" style="font-size:0.83rem;">작업 시작시간</label>' +
             '<input type="time" class="form-input" id="editPwStartTime" value="' + (d.startTime || '') + '"></div>' +

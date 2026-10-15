@@ -6419,7 +6419,9 @@ var LaserStandbyModule = (function() {
     }
 
     function _flowDefaultStart() {
-        return (typeof UIUtils !== 'undefined' && UIUtils.monthAgo) ? UIUtils.monthAgo() : '';
+        // 입출고 현황은 기본적으로 오늘 포함 최근 7일을 조회한다.
+        if (typeof UIUtils !== 'undefined' && UIUtils.daysAgo) return UIUtils.daysAgo(6);
+        return (typeof UIUtils !== 'undefined' && UIUtils.today) ? UIUtils.today() : '';
     }
 
     function _flowDefaultEnd() {
@@ -8607,7 +8609,7 @@ var LaserStandbyModule = (function() {
                 <button type="button" class="btn btn-sm btn-outline" style="height:34px;"
                     onclick="LaserStandbyModule.clearListFilter()">초기화</button>
                 <span id="lsbFilterCount" style="font-size:0.72rem;color:var(--text-muted);margin-left:auto;white-space:nowrap;">
-                    재고 ${filteredStock.length}/${(stockItems || []).length}종
+                    이력 ${_filterStandbyItems(allItems).length}/${(allItems || []).length}종 · 재고 ${filteredStock.length}/${(stockItems || []).length}종
                     ${(_lsbFilterCar || _lsbFilterPart) ? ' · 필터 적용 중' : ''}
                 </span>
             </div>`;
@@ -8624,7 +8626,7 @@ var LaserStandbyModule = (function() {
         const filteredAll = _filterStandbyItems(allItems);
         const countEl = document.getElementById('lsbFilterCount');
         if (countEl) {
-            countEl.textContent = '재고 ' + filteredStock.length + '/' + (stockItems || []).length + '종'
+            countEl.textContent = '이력 ' + filteredAll.length + '/' + (allItems || []).length + '종 · 재고 ' + filteredStock.length + '/' + (stockItems || []).length + '종'
                 + ((_lsbFilterCar || _lsbFilterPart) ? ' · 필터 적용 중' : '');
         }
         renderInventoryBlocks(filteredAll);
@@ -9069,7 +9071,7 @@ var LaserStandbyModule = (function() {
                 <td style="text-align:right;padding:8px 10px;white-space:nowrap;">${_fmtStockQty(e.after)}</td>
                 <td style="text-align:right;padding:8px 10px;font-weight:700;white-space:nowrap;color:${diffColor};">${diff > 0 ? '+' : ''}${_fmtStockQty(diff)}</td>
                 <td style="padding:8px 10px;font-size:0.82rem;color:var(--text-secondary);">${_escapeHtml(e.reason || '(사유 미입력)')}</td>
-                <td style="padding:8px 10px;font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">${_escapeHtml(e.author || '-')}</td>
+                <td style="padding:8px 10px;font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">${_escapeHtml(e.author || e.authorId || '-')}</td>
             </tr>`;
         }).join('') : `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--text-muted);">실사 이력이 없습니다.</td></tr>`;
 
@@ -9205,6 +9207,10 @@ var LaserStandbyModule = (function() {
                         <option value="">전체 차종</option>
                         ${cars.map(function(c) { return `<option value="${_escapeAttr(c)}">${_escapeHtml(c)}</option>`; }).join('')}
                     </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">실사 입력자</label>
+                    <input type="text" class="form-input" value="${_escapeAttr(_currentAuthorName() || '로그인 사용자 확인 필요')}" readonly>
                 </div>
                 <div class="form-group">
                     <label class="form-label">비고</label>
@@ -9413,6 +9419,10 @@ var LaserStandbyModule = (function() {
                     diff: actualQty - Math.max(0, Math.round(Number(t.book) || 0)),
                     reason: note,
                     author: author,
+                    authorId: (function() {
+                        const u = _currentUser();
+                        return u ? String(u.id || u.username || '') : '';
+                    })(),
                     source: 'bulk',
                     date: stocktakeDate,
                     at: effectiveAt
@@ -10740,7 +10750,7 @@ var LaserStandbyModule = (function() {
     function _currentAuthorName() {
         try {
             const u = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? AuthModule.getCurrentUser() : null;
-            return (u && (u.displayName || u.username)) || '';
+            return (u && (u.displayName || u.username || u.name || u.userName || u.id)) || '';
         } catch (e) { return ''; }
     }
 
