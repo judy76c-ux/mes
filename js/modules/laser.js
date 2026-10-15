@@ -7,6 +7,7 @@ var LaserWorkModule = (function() {
     const MACHINES = ['1호기', '2호기', '3호기'];
     let _standbyItems = []; // 레이저 대기품 캐시 (모달 열 때 갱신)
     let _selectedLots = []; // 다중 도장LOT (내부 저장용, 대기품 선택 시 자동 채움)
+    let _editOwnLots = [];  // 수정/이어서 입력 중인 작업일지가 이미 소진해 둔 LOT (대기품 스냅샷에는 빠져 있음)
     let _selectedCarModel = '';
     let _selectedPartName = '';
     let _selectedColor = '';
@@ -1595,6 +1596,13 @@ var LaserWorkModule = (function() {
     function _isStandbyLotVerified(paintDate, lotNo) {
         const lot = String(lotNo || '').trim();
         if (!lot) return false;
+        // 수정/이어서 입력 중인 작업일지 자신이 이미 소진한 LOT은 현재 대기품 스냅샷에 남아 있지 않으므로
+        // (이미 차감됨) 그 작업일지에 저장돼 있던 LOT이면 대기품에 있는 것으로 인정한다.
+        const own = (_editOwnLots || []).some(function (l) {
+            return String(l.lotNo || '').trim() === lot
+                && (!paintDate || !l.paintDate || String(l.paintDate) === String(paintDate));
+        });
+        if (own) return true;
         return (_standbyItems || []).some(function (w) {
             if (paintDate && w.date && String(w.date) !== String(paintDate)) return false;
             const lots = Array.isArray(w.lots) && w.lots.length ? w.lots : [{ lotNo: w.lotNo || '' }];
@@ -2537,6 +2545,7 @@ var LaserWorkModule = (function() {
 
         const p = prefill || null;
         _selectedLots = [];
+        _editOwnLots = [];
         _selectedCarModel = '';
         _selectedPartName = '';
         _selectedColor = '';
@@ -2937,6 +2946,10 @@ var LaserWorkModule = (function() {
                 }
             }
         }
+        // 이 작업일지가 이미 소진한 LOT — 수기 입력행으로 바꿔도 대기품 검증을 통과시키기 위해 기억한다.
+        _editOwnLots = (d.paintLots && d.paintLots.length > 0)
+            ? d.paintLots.map(l => ({ paintDate: l.paintDate || '', lotNo: l.lotNo || '' }))
+            : ((d.paintDate || d.paintLot) ? [{ paintDate: d.paintDate || '', lotNo: d.paintLot || d.lotNo || '' }] : []);
         const isInProgress = d.status === 'in_progress';
         UIUtils.showModal(isInProgress ? '레이져 작업 이어서 입력' : '레이져 작업 수정', buildFormHTML(d), `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
