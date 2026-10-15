@@ -8681,6 +8681,18 @@ var LaserStandbyModule = (function() {
     }
 
     // 확인 후 입고: 전환 기준선 이후 도장 실적 중 아직 입고 확인이 안 된 건("입고 대기") 수집.
+    // 입고 확인 대기 중인 품목 키 → 대기 수량. 재고 실사가 이 품목을 건드리면 아직 장부에 없는 입고분이
+    // 실사와 섞여 "−N 재고 실사"로 남고 확인 후 입고가 뒤따라 재고가 어긋나므로 실사 전에 확인을 먼저 받는다.
+    function _pendingInboundQtyByKey() {
+        const map = {};
+        try {
+            _collectPendingInbound().forEach(function(p) {
+                map[p.key] = (map[p.key] || 0) + (Number(p.paintQty) || 0);
+            });
+        } catch (e) { /* 대기 목록 계산 실패 시 가드 생략 */ }
+        return map;
+    }
+
     function _collectPendingInbound() {
         if (!_confirmCutover) return [];
         const paintingWorks = Storage.getAll(DB.STORES.PAINTING_WORK) || [];
@@ -9120,6 +9132,7 @@ var LaserStandbyModule = (function() {
             UIUtils.toast('실사할 대기 재고가 없습니다.', 'info');
             return;
         }
+        const pendingByKey = _pendingInboundQtyByKey();
         const today = (UIUtils.today && UIUtils.today()) || new Date().toISOString().slice(0, 10);
         const totalNow = rows.reduce(function(s, r) {
             return s + (Number(r.stockQty) || 0);
@@ -9160,6 +9173,7 @@ var LaserStandbyModule = (function() {
             const cm = _escapeHtml(item.carModel || '-');
             const pn = _escapeHtml(item.partName || '-');
             const cl = _escapeHtml((item.color && item.color !== '-') ? item.color : '-');
+            const pendingQty = pendingByKey[key] || 0;
             return lines.map(function(ln, li) {
                 const seq = lineSeq++;
                 const first = li === 0;
@@ -9172,12 +9186,12 @@ var LaserStandbyModule = (function() {
                 return `<tr data-row="1" data-seq="${seq}" data-pi="${pi}" data-line="${li}"
                         data-kind="${ln.kind}" data-cur="${ln.book}"
                         data-cm="${_escapeAttr(item.carModel || '')}" data-pn="${_escapeAttr(item.partName || '')}" data-cl="${_escapeAttr(item.color || '')}"
-                        data-key="${_escapeAttr(key)}"
+                        data-key="${_escapeAttr(key)}" data-pending="${pendingQty > 0 ? '1' : ''}"
                         data-pl="${_escapeAttr(ln.paintLot)}" data-il="${_escapeAttr(ln.injLot)}"
-                        style="${first ? '' : 'background:rgba(148,163,184,0.05);'}">
-                    <td style="text-align:center;white-space:nowrap;"><input type="checkbox" id="lsbStChk${seq}" checked></td>
+                        style="${first ? '' : 'background:rgba(148,163,184,0.05);'}${pendingQty > 0 ? 'background:rgba(217,119,6,0.08);' : ''}">
+                    <td style="text-align:center;white-space:nowrap;"><input type="checkbox" id="lsbStChk${seq}" ${pendingQty > 0 ? 'disabled title="입고 확인 대기 중인 품목은 먼저 입고처리를 한 뒤 실사하세요"' : 'checked'}></td>
                     <td style="white-space:nowrap;${first ? '' : 'color:var(--text-muted);'}">${first ? cm : ''}</td>
-                    <td style="white-space:nowrap;${first ? '' : 'color:var(--text-muted);'}">${first ? pn : `<span style="padding-left:12px;">↳</span>`}</td>
+                    <td style="white-space:nowrap;${first ? '' : 'color:var(--text-muted);'}">${first ? pn : `<span style="padding-left:12px;">↳</span>`}${first && pendingQty > 0 ? ` <span style="font-size:0.7rem;font-weight:700;color:#b45309;border:1px solid rgba(217,119,6,.45);border-radius:999px;padding:1px 6px;">입고 확인 대기 ${UIUtils.formatNumber(pendingQty)}</span>` : ''}</td>
                     <td style="white-space:nowrap;${first ? '' : 'color:var(--text-muted);'}">${first ? cl : ''}</td>
                     <td style="white-space:nowrap;">${lotLabel}</td>
                     <td style="white-space:nowrap;">${injLabel}</td>
@@ -9268,7 +9282,7 @@ var LaserStandbyModule = (function() {
         document.querySelectorAll('#lsbStRows tr[data-row]').forEach(function(tr) {
             if (tr.style.display === 'none') return;
             const cb = tr.querySelector('input[type=checkbox]');
-            if (cb) cb.checked = on;
+            if (cb && !cb.disabled) cb.checked = on;
         });
     }
 
@@ -9289,7 +9303,8 @@ var LaserStandbyModule = (function() {
             const pi = tr.getAttribute('data-pi');
             const seq = tr.getAttribute('data-seq');
             const chk = document.getElementById('lsbStChk' + seq);
-            if (!(chk && chk.checked)) return;
+            if (!(chk && chk.checked) || chk.disabled) return;
+            if (tr.getAttribute('data-pending') === '1') return;
             const book = Math.round(Number(tr.getAttribute('data-cur')) || 0);
             const counted = Math.max(0, Math.round(Number((document.getElementById('lsbStTgt' + seq) || {}).value) || 0));
             if (!byProd[pi]) {
@@ -10832,6 +10847,15 @@ var LaserStandbyModule = (function() {
         let actualQty = _normalizeQty(document.getElementById('lsbAdjustQty')?.value || 0);
         const adjustReason = String(document.getElementById('lsbAdjustReason')?.value || '').trim();
         const isStocktake = (document.getElementById('lsbAdjustIsStocktake')?.value || '') === '1';
+        if (isStocktake && !addMode) {
+            const pendingMap = _pendingInboundQtyByKey();
+            const pendKey = [originalKey, _itemKey(carModel, partName, color)].filter(Boolean)
+                .find(function(k) { return pendingMap[k] > 0; });
+            if (pendKey) {
+                UIUtils.toast(`입고 확인 대기 중인 물량(${UIUtils.formatNumber(pendingMap[pendKey])} EA)이 있습니다. 위쪽 "입고 확인 대기"에서 입고처리를 먼저 한 뒤 재고 실사를 진행하세요.`, 'warning');
+                return;
+            }
+        }
         const beforeStockForLog = originalKey ? _getDetailSnapshot(originalKey).stock : 0;
         // 재고를 낮추는 보정(실사 손실)은 사유 없이 조용히 사라지면 추적이 안 되므로 필수 입력으로 막는다.
         if (!addMode) {
