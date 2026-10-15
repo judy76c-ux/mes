@@ -214,6 +214,11 @@ body.dash-layout-dragging .dash-free-grid { outline:1px dashed #cbd5e1;outline-o
     transform:translateY(-1px);
 }
 .dash-block[data-block="qualityStandby"] > .dash-block-resize { opacity:.7; }
+/* 초중종물·출하검사 대기 — 다른 현황 블록(.card)처럼 흰 카드 바탕 위에 타일을 올린다 (타일이 있을 때만) */
+.dash-block[data-block="qualityStandby"] .dash-standard-row:has(.dash-tile) {
+    background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:var(--border-radius-lg);
+    box-shadow:var(--shadow-md);padding:8px 12px 10px;
+}
 .dash-block[data-block="qualityStandby"] > .dash-block-resize:hover { opacity:1; }
 .dash-standard-incoming-panel { margin-bottom:0;padding:12px 16px; }
 .dash-standard-incoming-panel .dash-section-heading { margin-bottom:8px; }
