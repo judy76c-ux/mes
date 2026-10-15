@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B2B 거래관계 확인서</title>
+<style>
+  :root{--navy:#123b4a;--blue:#426f83;--muted:#60747d;--line:#cbd7dc}
+  *{box-sizing:border-box}
+  body{margin:0;background:#eef2f4;color:#20313a;font-family:"Malgun Gothic","Noto Sans KR",Arial,sans-serif}
+  .toolbar{display:flex;gap:10px;justify-content:center;padding:18px}
+  button{border:0;border-radius:6px;padding:10px 22px;background:var(--navy);color:#fff;font-weight:700;cursor:pointer}
+  button.secondary{background:#fff;color:var(--navy);border:1px solid var(--line)}
+  .page{position:relative;width:420mm;height:297mm;min-height:297mm;margin:0 auto 30px;padding:22mm 28mm 18mm;background:#fff;box-shadow:0 4px 22px #18333b20;overflow:hidden}
+  .page:before{content:"";position:absolute;top:11mm;right:11mm;bottom:10mm;left:11mm;border:1px solid #d8e1e4;pointer-events:none}
+  .topline{height:7px;background:linear-gradient(90deg,var(--navy),#6e95a5);margin:-22mm -28mm 0}
+  .partner-hero{height:62mm;margin:0 -28mm 12mm;background:#012732;display:flex;align-items:center;justify-content:center;gap:30mm;overflow:hidden;z-index:2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .standalone-logo{display:block;object-fit:contain;object-position:center;background:transparent;flex:0 0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .standalone-logo.vw{width:38mm;height:38mm;transform:translateY(4mm)}
+  .standalone-logo.audi{width:60mm;height:45mm;transform:translateY(4mm)}
+  h1{margin:0;text-align:center;font-size:27px;letter-spacing:6px;color:var(--navy);font-weight:800}
+  .en-title{text-align:center;margin-top:6px;color:var(--blue);font:600 11px Georgia,serif;letter-spacing:3px}
+  .rule{width:380px;max-width:80%;height:3px;background:var(--blue);margin:12px auto 18px}
+  .lead{text-align:center;font-size:14px;line-height:1.75;margin:0 auto 15px;max-width:145mm}
+  .lead strong{color:var(--navy)}
+  .facts{border-top:2px solid var(--navy);border-bottom:1px solid var(--line);margin:0 0 15px}
+  .fact{display:grid;grid-template-columns:43mm 1fr;border-bottom:1px solid var(--line);min-height:10.5mm;align-items:center}
+  .fact:last-child{border-bottom:0}
+  .label{padding:6px 12px;background:#f1f5f6;color:var(--muted);font-size:11px;font-weight:700}
+  .value{padding:6px 14px;font-size:13px;font-weight:600}
+  .statement{border:1px solid #b8cbd2;background:#f7fafb;padding:8px 14px;margin-bottom:10px;font-size:11px;line-height:1.45}
+  .statement-title{font-weight:800;color:var(--navy);margin-bottom:5px}
+  .footer{display:flex;justify-content:space-between;align-items:end;margin-top:15mm}
+  .notice{font-size:9px;color:#778991;line-height:1.7;max-width:112mm}
+  .sign{text-align:center;min-width:38mm;color:var(--navy)}
+  .sign-line{border-bottom:1px solid var(--navy);height:19mm;margin-bottom:5px}
+  .editable{outline:0;border-bottom:1px dashed #9bb0b8}
+  @page{size:A3 landscape;margin:0}
+  @media print{html,body{width:420mm;height:297mm;overflow:hidden}body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}.toolbar{display:none}.page{margin:0;box-shadow:none;height:297mm;min-height:297mm;page-break-after:avoid;break-after:avoid}.partner-hero{background:#012732 !important}.editable{border-bottom:0}}
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button onclick="window.print()">인쇄</button>
+    <button class="secondary" onclick="document.querySelectorAll('[contenteditable]').forEach(e=>e.focus())">내용 수정</button>
+  </div>
+  <main class="page">
+    <div class="topline"></div>
+    <div class="partner-hero" aria-label="Volkswagen 및 Audi 로고">
+      <img class="standalone-logo vw" src="assets/vw-logo.png" alt="Volkswagen 로고">
+      <img class="standalone-logo audi" src="assets/audi-logo.png" alt="Audi 로고">
+    </div>
+
+    <h1>B2B 거래관계 확인서</h1>
+    <div class="en-title">B2B BUSINESS RELATIONSHIP CONFIRMATION</div>
+    <div class="rule"></div>
+    <p class="lead">당사는 아래와 같이 <strong>Volkswagen Group</strong>과 자동차 부품 분야의<br><strong>B2B 거래관계 및 공급사 협력관계</strong>를 유지하고 있음을 확인합니다.</p>
+
+    <section class="facts">
+      <div class="fact"><div class="label">확인 대상 거래처</div><div class="value editable" contenteditable="true">Volkswagen Group</div></div>
+      <div class="fact"><div class="label">거래 분야</div><div class="value editable" contenteditable="true">Motor Vehicle Parts and Accessories</div></div>
+      <div class="fact"><div class="label">발행 회사</div><div class="value editable" contenteditable="true">KC CHEMICAL CO., LTD.</div></div>
+      <div class="fact"><div class="label">사업자등록번호</div><div class="value editable" contenteditable="true">109-81-50539</div></div>
+      <div class="fact"><div class="label">D-U-N-S 번호</div><div class="value editable" contenteditable="true">55-782-8573</div></div>
+      <div class="fact"><div class="label">회사 주소</div><div class="value editable" contenteditable="true">913-37 Hwaseong-ro, Mado-myeon, Hwaseong, Gyeonggi, Republic of Korea</div></div>
+      <div class="fact"><div class="label">확인 기간</div><div class="value editable" contenteditable="true">20&nbsp;&nbsp;&nbsp;&nbsp;년&nbsp;&nbsp;월&nbsp;&nbsp;일 ~ 현재</div></div>
+    </section>
+
+    <section class="statement">
+      <div class="statement-title">확인 내용</div>
+      본 확인서는 당사의 내부 업무 및 거래관계 증빙을 위해 발행되며, 관련 계약·발주·납품 자료를 근거로 합니다.
+    </section>
+
+    <footer class="footer">
+      <div class="notice">※ 본 문서는 KC CHEMICAL CO., LTD.가 자체 발행한 거래관계 확인서입니다.<br>※ Volkswagen Group이 발행한 공식 인증서 또는 보증서가 아닙니다.<br>※ 외부 제출 시 계약·발주·납품 관련 증빙자료를 함께 첨부하시기 바랍니다.</div>
+      <div class="sign"><div class="sign-line"></div><div class="editable" contenteditable="true">대표자 / 담당자</div></div>
+    </footer>
+  </main>
+</body>
+<script>
+  // PNG 안에 포함된 어두운 사각 배경을 투명 처리해 바탕색 경계를 없앤다.
+  (function () {
+    document.querySelectorAll('.standalone-logo').forEach(function (imageEl) {
+      const source = new Image();
+      source.onload = function () {
+        const canvas = document.createElement('canvas');
+        canvas.width = source.naturalWidth;
+        canvas.height = source.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(source, 0, 0);
+        const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 0; i < data.data.length; i += 4) {
+          const r = data.data[i];
+          const g = data.data[i + 1];
+          const b = data.data[i + 2];
+          const luminance = (0.299 * r) + (0.587 * g) + (0.114 * b);
+          const alpha = Math.max(0, Math.min(255, Math.round((luminance - 58) * 5.2)));
+          data.data[i] = 255;
+          data.data[i + 1] = 255;
+          data.data[i + 2] = 255;
+          data.data[i + 3] = alpha;
+        }
+        ctx.putImageData(data, 0, 0);
+        imageEl.src = canvas.toDataURL('image/png');
+      };
+      source.src = imageEl.getAttribute('src');
+    });
+  }());
+</script>
+</html>
