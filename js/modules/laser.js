@@ -7181,6 +7181,16 @@ var LaserStandbyModule = (function() {
         const rawTime = String(timeValue || '').trim();
         if (!rawDate && !rawTime) return '-';
 
+        // toISOString()으로 저장된 UTC 시각(…Z / ±hh:mm)은 사용자 로컬 시각으로 바꿔 표시한다.
+        // 그대로 잘라 쓰면 KST 기준 9시간 이른 "새벽" 시각으로 보인다.
+        if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(rawDate)) {
+            const dt = new Date(rawDate);
+            if (!isNaN(dt.getTime())) {
+                const pad = n => String(n).padStart(2, '0');
+                return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`;
+            }
+        }
+
         const dateTimeMatch = rawDate.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
         if (dateTimeMatch) return `${dateTimeMatch[1]} ${dateTimeMatch[2]}`;
 
@@ -7469,9 +7479,13 @@ var LaserStandbyModule = (function() {
             inventoryMap[key].inRecords.push({
                 sourceType: DB.STORES.PAINTING_WORK,
                 sourceId: w.id || '',
-                date: _recordedDateTime(w, w.date || '', w.endTime || w.startTime || ''),
+                date: (confirm && confirm.confirmedAt)
+                    ? _formatWorkDateTime(confirm.confirmedAt, '')
+                    : _recordedDateTime(w, w.date || '', w.endTime || w.startTime || ''),
                 eventStamp: stamp,
                 paintingDate: _paintingWorkDateTime(w),
+                operator: confirm ? (confirm.operator || '') : '',
+                author: (confirm && confirm.operator) || w.author || '',
                 qty,
                 paintQty: _normalizeQty(confirm && confirm.paintQty != null ? confirm.paintQty : paintQty),
                 actualQty: actualQty,
@@ -7549,9 +7563,13 @@ var LaserStandbyModule = (function() {
             inventoryMap[key].inRecords.push({
                 sourceType: 'injection_direct_laser',
                 sourceId: w.id || '',
-                date: _recordedDateTime(w, w.date || '', ''),
+                date: (confirm && confirm.confirmedAt)
+                    ? _formatWorkDateTime(confirm.confirmedAt, '')
+                    : _recordedDateTime(w, w.date || '', ''),
                 eventStamp: stamp,
                 paintingDate: '',
+                operator: confirm ? (confirm.operator || '') : '',
+                author: (confirm && confirm.operator) || w.author || '',
                 qty,
                 paintQty: _normalizeQty(confirm && confirm.paintQty != null ? confirm.paintQty : rawQty),
                 actualQty: actualQty,
