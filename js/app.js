@@ -429,6 +429,7 @@ const App = (function() {
         Router.registerModule('paint-incoming-std', PaintIncomingStdModule);
         Router.registerModule('inj-insp-std-photo', InjInspStdPhotoModule);
         Router.registerModule('warehouse-overview', WarehouseOverviewModule);
+        Router.registerModule('long-stock', WarehouseLongStockModule);
         Router.registerModule('work-standard', WorkStandardModule);
         // ── 자격인증 관리 허브 + 서브 문서 ──────────────────────────────
         Router.registerModule('certifications-mgmt', CertHubModule);

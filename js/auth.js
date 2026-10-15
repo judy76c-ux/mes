@@ -78,6 +78,7 @@ const AuthModule = (function () {
         { id:'inj-insp-std-photo',        label:'수입검사 사진 기준',   group:'수입검사' },
         { id:'incoming-delete-log',       label:'수입검사 이력변경 관리', group:'수입검사' },
         { id:'warehouse-overview',        label:'자재 창고 현황',     group:'창고' },
+        { id:'long-stock',                label:'장기 재고',          group:'창고' },
         { id:'injection-warehouse',       label:'사출 창고',          group:'창고' },
         { id:'paint-inventory',           label:'도료 창고',          group:'창고' },
         { id:'paint-demand-plan',         label:'도료 소요 계획',     group:'창고' },
@@ -176,7 +177,7 @@ const AuthModule = (function () {
         { key:'sales_menu',       label:'\uc601\uc5c5 \uad00\ub9ac',     pages:['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'] },
         { key:'board',            label:'\uac8c\uc2dc\ud310',            pages:['board'] },
         { key:'incoming',         label:'\uc218\uc785\uac80\uc0ac',      pages:['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','incoming-delete-log'] },
-        { key:'material_wh',      label:'\uc790\uc7ac \ucc3d\uace0',     pages:['warehouse-overview','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'] },
+        { key:'material_wh',      label:'\uc790\uc7ac \ucc3d\uace0',     pages:['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'] },
         { key:'product_wh',       label:'\uc644\uc81c\ud488 \ucc3d\uace0', pages:['product-warehouse','product-outgoing','injection-layout'] },
         { key:'shipping',         label:'\ucd9c\ud558\uac80\uc0ac',      pages:['shipping-overview','shipping-standby','shipping-inspection','shipping-reliability','shipping-certificate','shipping-standard','shipping-std-photo'] },
         { key:'injection',        label:'\uc0ac\ucd9c \uacf5\uc815',     pages:['injection-process','injection-work','injection-wip','injection-room-layout'] },
@@ -208,7 +209,7 @@ const AuthModule = (function () {
         'sales-planning-materials': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'sales-today-shipment': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'incoming-overview': ['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','incoming-delete-log'],
-        'warehouse-overview': ['warehouse-overview','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'],
+        'warehouse-overview': ['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'],
         'product-warehouse': ['product-warehouse','product-outgoing','injection-layout'],
         'injection-process': ['injection-process','injection-work','injection-wip','injection-room-layout'],
         'laser-process': ['laser-process','laser-standby','laser-wip','laser-work','laser-inspection','laser-layout','laser-jig-master','laser-jig-disposal','laser-jig-cleaning','laser-equipment-history'],
@@ -331,7 +332,7 @@ const AuthModule = (function () {
         const prodWorkerPages = [
             'dashboard',
             'incoming-overview','injection-incoming','paint-incoming-inspection','incoming-delete-log',
-            'warehouse-overview','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory',
+            'warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory',
             'injection-process','injection-work',
             'production-plan','painting-process','painting-work-a','painting-work-b','painting-inspection','painting-rework-wip','paint-mix',
             'laser-standby','laser-wip','laser-work','laser-inspection',
@@ -351,7 +352,7 @@ const AuthModule = (function () {
             logistics_worker: rw([
                 'dashboard',
                 'incoming-overview','injection-incoming','paint-incoming-inspection','incoming-delete-log',
-                'warehouse-overview','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory',
+                'warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory',
                 'shipping-standby','shipping-inspection',
                 'product-warehouse','product-outgoing',
             ]),
@@ -366,7 +367,7 @@ const AuthModule = (function () {
             quality_manager: rw([
                 'dashboard',
                 'incoming-overview','injection-incoming','paint-incoming-inspection','incoming-delete-log',
-                'warehouse-overview',
+                'warehouse-overview','long-stock',
                 'painting-inspection','painting-rework-wip','laser-inspection',
                 'shipping-overview','shipping-standby','shipping-reliability','product-warehouse',
                 'prod-standards','prod-conditions','prod-quality','prod-spc','spc-color','spc-film','spc-gloss',
@@ -379,14 +380,14 @@ const AuthModule = (function () {
                 'production-plan',
                 'shipping-standby','product-warehouse',
                 'sales-delivery','sales-planning-materials','sales-outsourcing',
-                'incoming-overview','incoming-delete-log','warehouse-overview',
+                'incoming-overview','incoming-delete-log','warehouse-overview','long-stock',
             ]),
 
             /* 도장라인운영자 — 도장 공정 전담 */
             paint_line_op: rw([
                 'dashboard',
                 'incoming-overview','paint-incoming-inspection','incoming-delete-log',
-                'warehouse-overview','paint-inventory','paint-demand-plan',
+                'warehouse-overview','long-stock','paint-inventory','paint-demand-plan',
                 'production-plan','painting-process','painting-work-a','painting-work-b','painting-inspection','painting-rework-wip','paint-mix',
             ]),
 
@@ -417,7 +418,7 @@ const AuthModule = (function () {
             injection_op: rw([
                 'dashboard',
                 'incoming-overview','injection-incoming','incoming-delete-log',
-                'warehouse-overview','injection-warehouse','raw-material-inventory',
+                'warehouse-overview','long-stock','injection-warehouse','raw-material-inventory',
                 'injection-process','injection-work',
             ]),
         };

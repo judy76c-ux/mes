@@ -82,6 +82,7 @@ const Router = (function() {
         'inj-insp-std-photo': '수입검사 표준서',
         'incoming-delete-log': '수입검사 이력변경 관리',
         'warehouse-overview': '자재 창고',
+        'long-stock': '장기 재고',
         'injection-process': '사출 공정',
         'injection-work': '사출 작업일지',
         'raw-material-inventory': '원재료입출고',
