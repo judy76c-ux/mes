@@ -723,6 +723,7 @@ var PaintingInputModule = (function () {
             source: ctx.isRework ? '잔여 재공품 출고' : '사출 창고 생산출고',
             refOutId: ctx.isRework ? '' : (outRec.id || ''),
             refReworkOutId: ctx.isRework ? (outRec.id || '') : undefined,
+            planId: outRec.planId || '',
             siteReceived: true,
             isAutoReceived: !!opts.isAutoReceived,
             isReworkInbound: !!ctx.isRework,
@@ -993,6 +994,64 @@ var PaintingInputModule = (function () {
         return inj.concat(rework).sort(function (a, b) {
             return String(b.date || '').localeCompare(String(a.date || ''));
         });
+    }
+
+    /** 현장 입고 전 출고 건의 생산계획 취소 처리 */
+    async function cancelPendingShipment(outId, line) {
+        if (!_canConfirmInbound(_normLine(line))) {
+            UIUtils.toast('계획 취소 권한이 없습니다.', 'warning');
+            return;
+        }
+        const injStore = DB.STORES.INJECTION_INVENTORY;
+        let out = Storage.getById(injStore, outId);
+        let store = injStore;
+        if (!out && DB.STORES.REWORK_WIP) {
+            out = Storage.getById(DB.STORES.REWORK_WIP, outId);
+            store = DB.STORES.REWORK_WIP;
+        }
+        if (!out || out.type !== '출고') {
+            UIUtils.toast('현장 입고 대기 출고 건을 찾을 수 없습니다.', 'warning');
+            return;
+        }
+        if (_findReceiveByOutId(outId) || _findReceiveByReworkOutId(outId)) {
+            UIUtils.toast('이미 현장 입고 처리된 건은 이 버튼으로 취소할 수 없습니다.', 'warning');
+            return;
+        }
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+            !window.confirm('이 출고 건의 생산계획을 취소 처리하시겠습니까?\n\n창고 출고 대기와 도장 작업실적이 「계획 취소」로 표시됩니다.')) return;
+
+        try {
+            let planId = String(out.planId || '').trim();
+            let plan = planId ? Storage.getById(DB.STORES.PRODUCTION_PLANS, planId) : null;
+            if (!plan && typeof findPlansForShipment === 'function') {
+                const plans = findPlansForShipment(out, _normLine(line), String(out.date || '').slice(0, 10), { strictProduct: false }) || [];
+                if (plans.length === 1) {
+                    plan = plans[0];
+                    planId = String(plan.id || '').trim();
+                }
+            }
+            if (planId && typeof ProductionPlanModule !== 'undefined' &&
+                typeof ProductionPlanModule.cancelMaterialFlowsForPlan === 'function') {
+                await ProductionPlanModule.cancelMaterialFlowsForPlan(planId, '현장 입고 전 계획 취소', plan, { cancelPlan: true });
+            } else {
+                const now = UIUtils.now ? UIUtils.now() : new Date().toISOString();
+                await Storage.update(store, out.id, {
+                    type: '취소', originalType: '출고', cancelled: true,
+                    cancelledAt: now, cancelReason: '현장 입고 전 계획 취소'
+                });
+                if (planId && plan) {
+                    await Storage.update(DB.STORES.PRODUCTION_PLANS, planId, {
+                        status: '취소', cancelled: true, cancelledAt: now,
+                        cancelReason: '현장 입고 전 계획 취소'
+                    });
+                }
+            }
+            UIUtils.toast('계획 취소 처리되었습니다.', 'success');
+            _refreshInboundViews();
+        } catch (e) {
+            console.error('[PaintingInput] 현장 입고 전 계획 취소 실패:', e);
+            UIUtils.toast('계획 취소 처리에 실패했습니다.', 'error');
+        }
     }
 
     /** 현장 입고(도장 투입) 이력 존재 여부 — 잔량 0이어도 입고 이력 판별용 */
@@ -2315,6 +2374,13 @@ var PaintingInputModule = (function () {
                         <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">undo</span> 반납
                    </button>`
                 : '';
+            const cancelPlanBtn = (!r.received && canWrite)
+                ? `<button type="button" class="btn btn-sm btn-outline" style="padding:4px 10px;font-size:0.78rem;white-space:nowrap;color:#b91c1c;border-color:#fca5a5;"
+                        title="현장 입고 전 생산계획 취소"
+                        onclick="PaintingInputModule.cancelPendingShipment('${_esc(r.id)}','${_esc(want)}')">
+                        <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">cancel</span> 계획 취소
+                   </button>`
+                : '';
             const lock = (!r.received) ? getManualInboundLock(r, want, today) : { locked: false };
             const actionHtml = r.received
                 ? `<div style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;">
@@ -2325,9 +2391,10 @@ var PaintingInputModule = (function () {
                     <span style="font-size:0.75rem;color:var(--text-muted);">${_esc((recv && recv.receivedBy) || '-')}${isAutoReceived ? ' (자동)' : ''}</span>
                    </div>`
                 : (lock.locked
-                    ? `<span style="font-size:0.78rem;font-weight:800;color:#b45309;white-space:nowrap;" title="${_esc(lock.title || '자동입고5분전')}">자동입고5분전</span>`
+                    ? `<div style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap;">${cancelPlanBtn}<span style="font-size:0.78rem;font-weight:800;color:#b45309;white-space:nowrap;" title="${_esc(lock.title || '자동입고5분전')}">자동입고5분전</span></div>`
                     : (canWrite
                     ? `<div style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap;">
+                        ${cancelPlanBtn}
                         <button type="button" class="btn btn-sm btn-primary" style="padding:4px 10px;font-size:0.78rem;white-space:nowrap;"
                             onclick="${confirmFn}('${_esc(r.id)}','${_esc(want)}')">
                             <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">move_to_inbox</span> 입고 처리
@@ -4213,6 +4280,7 @@ var PaintingInputModule = (function () {
         receiptTableHeaders: _receiptColsHtml,
         listTodayWarehouseShipments: listTodayWarehouseShipments,
         listPendingWarehouseShipments: listPendingWarehouseShipments,
+        cancelPendingShipment: cancelPendingShipment,
         hasSiteInboundHistory: hasSiteInboundHistory,
         confirmSiteInbound: confirmSiteInbound,
         openConfirmSiteInboundModal: openConfirmSiteInboundModal,

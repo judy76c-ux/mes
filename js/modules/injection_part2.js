@@ -241,7 +241,7 @@ var InjectionWarehouseModule = (function() {
      * 진행 중 계획을 대기 계획보다 먼저 본다(이미 라인이 돌고 있는 쪽이 더 급함).
      */
     function _earliestPlanSchedule(partName, carModel, color) {
-        const empty = { date: '', time: '', line: '', status: '', count: 0 };
+        const empty = { id: '', date: '', time: '', line: '', status: '', count: 0 };
         if (typeof ProductionPlanModule === 'undefined' ||
             typeof ProductionPlanModule._getInjReserveDetail !== 'function') return empty;
         let detail;
@@ -258,6 +258,7 @@ var InjectionWarehouseModule = (function() {
         const first = sorted[0];
         const time = [first.startTime, first.endTime].filter(Boolean).join('~');
         return {
+            id: String(first.id || ''),
             date: String(first.date || ''),
             time: time,
             line: String(first.line || ''),
@@ -286,6 +287,7 @@ var InjectionWarehouseModule = (function() {
                 shortage: calc.shortage,
                 fromRework: !!calc.fromRework,
                 planDate: sched.date,
+                planId: sched.id,
                 planTime: sched.time,
                 planLine: sched.line,
                 planStatus: sched.status,
@@ -369,8 +371,49 @@ var InjectionWarehouseModule = (function() {
                           '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">inventory</span> 잔여 재공품 사용 입력' +
                           '</button>'
                         : '') +
+                    (row.planId
+                        ? ' <button type="button" class="btn btn-sm btn-outline" style="padding:4px 8px;font-size:0.76rem;margin-left:4px;border-color:#fca5a5;color:#b91c1c;"' +
+                          ' title="현장 입고 부족 생산계획 취소"' +
+                          ' onclick="InjectionWarehouseModule.cancelSiteInboundShortagePlan(\'' + row.planId + '\')">' +
+                          '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">cancel</span> 계획 취소' +
+                          '</button>'
+                        : '') +
                 '</td></tr>';
         }).join('');
+    }
+
+    async function cancelSiteInboundShortagePlan(planId) {
+        const id = String(planId || '').trim();
+        if (!id) {
+            UIUtils.toast('연결된 생산계획을 찾을 수 없습니다.', 'warning');
+            return;
+        }
+        const plan = Storage.getById(DB.STORES.PRODUCTION_PLANS, id);
+        if (!plan) {
+            UIUtils.toast('생산계획을 찾을 수 없습니다.', 'warning');
+            return;
+        }
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+            !window.confirm('현장 입고 부족 계획을 취소하시겠습니까?\n\n관련 창고 출고·현장입고·도장 실적이 「계획 취소」로 표시됩니다.')) return;
+        try {
+            if (typeof ProductionPlanModule !== 'undefined' &&
+                typeof ProductionPlanModule.cancelMaterialFlowsForPlan === 'function') {
+                await ProductionPlanModule.cancelMaterialFlowsForPlan(
+                    id, '현장 입고 부족 계획 취소', plan, { cancelPlan: true }
+                );
+            } else {
+                await Storage.update(DB.STORES.PRODUCTION_PLANS, id, {
+                    status: '취소', cancelled: true,
+                    cancelledAt: UIUtils.now ? UIUtils.now() : new Date().toISOString(),
+                    cancelReason: '현장 입고 부족 계획 취소'
+                });
+            }
+            UIUtils.toast('계획 취소 처리되었습니다.', 'success');
+            loadData();
+        } catch (e) {
+            console.error('[InjectionWarehouse] 현장 입고 부족 계획 취소 실패:', e);
+            UIUtils.toast('계획 취소 처리에 실패했습니다.', 'error');
+        }
     }
 
     // 현장 입고 부족 사유 보고 쪽지 — 생산관리자·도장라인운영자 대상 (선택값 저장)
@@ -13273,6 +13316,7 @@ var InjectionWarehouseModule = (function() {
         showReserveDetailPopup,
         openSiteInboundShortageResolve,
         confirmSiteInboundShortageResolve,
+        cancelSiteInboundShortagePlan,
         openActorOrderEditor,
         moveActorOrder,
         saveActorOrder,

@@ -501,7 +501,9 @@ var PaintingProcessModule = (function () {
     function render(container) {
         var today = UIUtils.today();
         var plans = Storage.getAll(DB.STORES.PRODUCTION_PLANS) || [];
-        var works = Storage.getAll(DB.STORES.PAINTING_WORK) || [];
+        var works = (Storage.getAll(DB.STORES.PAINTING_WORK) || []).filter(function (w) {
+            return w && !w.cancelled && w.status !== '취소';
+        });
         var dashA = _planDashForLine('도장-A', today, plans, works);
         var dashB = _planDashForLine('도장-B', today, plans, works);
 
@@ -2099,6 +2101,7 @@ const PaintingWorkModule = (function() {
         });
         var workByPlan = {};
         (Storage.getAll(STORE) || []).forEach(function (w) {
+            if (!w || w.cancelled || w.status === '취소') return;
             if (w && w.planId) workByPlan[String(w.planId)] = w;
         });
         var plans = Storage.getAll(PLAN_STORE) || [];
@@ -2212,7 +2215,9 @@ const PaintingWorkModule = (function() {
             return;
         }
 
-        const allWorks = Storage.getAll(STORE) || [];
+        const allWorks = (Storage.getAll(STORE) || []).filter(function (w) {
+            return w && !w.cancelled && w.status !== '취소';
+        });
         const flagged = allWorks
             .filter(function (w) { return _matchesCurrentLine(w.line); })
             .map(function (w) { return { work: w, issue: LaserStandbyModule.getInboundConfirmDiffInfo(w.id) }; })
@@ -2416,6 +2421,7 @@ const PaintingWorkModule = (function() {
 
     /** 실적으로 인정: planId 연동 + 투입/완료/LOT 수량 있음 (0수량 스텁은 미입력으로 유지) */
     function _workFulfillsPlan(work, planId) {
+        if (work && (work.cancelled || work.status === '취소')) return false;
         if (!_workHasPlanId(work, planId)) return false;
         var input = Number(work.inputQty) || 0;
         var prod = Number(work.productionQty) || 0;
@@ -2458,7 +2464,9 @@ const PaintingWorkModule = (function() {
 
     function _collectUnenteredPlans() {
         const allPlans = Storage.getAll(PLAN_STORE) || [];
-        const allWorks = Storage.getAll(STORE) || [];
+        const allWorks = (Storage.getAll(STORE) || []).filter(function (w) {
+            return w && !w.cancelled && w.status !== '취소';
+        });
         const today = UIUtils.today();
         const livePlans = _dedupePlanDocs(allPlans);
         return livePlans.filter(function (p) {
@@ -3448,7 +3456,9 @@ const PaintingWorkModule = (function() {
     function _collectMissingInboundPlans() {
         const today = UIUtils.today();
         const allPlans = Storage.getAll(PLAN_STORE) || [];
-        const allWorks = Storage.getAll(STORE) || [];
+        const allWorks = (Storage.getAll(STORE) || []).filter(function (w) {
+            return w && !w.cancelled && w.status !== '취소';
+        });
         const dayPlans = _dedupePlanDocs(allPlans.filter(function (p) {
             return _planDayKey(p) === today
                 && _matchesCurrentLine(p.line)
@@ -3546,6 +3556,7 @@ const PaintingWorkModule = (function() {
             .sort((a, b) => (a.startTime || a.slot || '').localeCompare(b.startTime || b.slot || ''));
 
         const dayWorks = allWorks.filter(w =>
+            !w.cancelled && w.status !== '취소' &&
             w.date === targetDate && _resolvePaintLine(w.line) === targetLine
         );
 
@@ -3785,11 +3796,14 @@ const PaintingWorkModule = (function() {
             typeof LaserStandbyModule !== 'undefined' && typeof LaserStandbyModule.isLaserInboundConfirmed === 'function')
             ? LaserStandbyModule.isLaserInboundConfirmed(d.id)
             : false;
-        const statusBadge = isInspectionCompleted
+        const isPlanCancelled = !!d.cancelled || d.status === '취소';
+        const statusBadge = isPlanCancelled
+            ? '<span style="display:inline-block;background:#64748b;color:#fff;padding:2px 8px;border-radius:4px;font-size:0.75rem;font-weight:700;margin-right:4px;">계획 취소</span>'
+            : (isInspectionCompleted
             ? '<span style="display:inline-block; background:var(--accent-green); color:white; padding:2px 8px; border-radius:4px; font-size:0.75rem; font-weight:600; margin-right:4px;">✓ 검사완료</span>'
             : (isLaserInboundConfirmed
                 ? '<span style="display:inline-block; background:var(--accent-green); color:white; padding:2px 8px; border-radius:4px; font-size:0.75rem; font-weight:600; margin-right:4px;">✓ 입고완료</span>'
-                : '');
+                : ''));
         // 레이저 입고 확인 시 산출-실입고 오차가 발견된 실적은 이 목록에 배지로 끼워 넣지 않고
         // "후공정 수량 재확인 필요" 섹션에서 별도로 모아 보여준다(renderLaserQtyIssueSection).
         // 계획수량 초과/부족 여부는 배지 대신 도장투입수 앞에 작은 ▲/▼ 표시로 옮겨 보여준다(아래 inputMarkHtml).
@@ -11417,6 +11431,10 @@ const PaintingWorkModule = (function() {
         }
 
         try {
+            if (typeof ProductionPlanModule !== 'undefined' &&
+                typeof ProductionPlanModule.cancelMaterialFlowsForPlan === 'function') {
+                await ProductionPlanModule.cancelMaterialFlowsForPlan(planId, '생산계획 삭제');
+            }
             // 계획 삭제
             await Storage.remove(PLAN_STORE, planId);
 
@@ -11597,10 +11615,24 @@ const PaintingWorkModule = (function() {
             try {
                 if (replaceOthers && sameProductOthers.length) {
                     for (const p of sameProductOthers) {
+                        if (typeof ProductionPlanModule !== 'undefined' &&
+                            typeof ProductionPlanModule.cancelMaterialFlowsForPlan === 'function') {
+                            const cancelResult = await ProductionPlanModule.cancelMaterialFlowsForPlan(
+                                p.id, '동일 품목 생산계획 교체', p, { confirm: true }
+                            );
+                            if (cancelResult && cancelResult.confirmed === false) return;
+                        }
                         await Storage.remove(PLAN_STORE, p.id);
                     }
                 }
                 if (sameSlot) {
+                    if (typeof ProductionPlanModule !== 'undefined' &&
+                        typeof ProductionPlanModule.cancelMaterialFlowsForPlan === 'function') {
+                        const cancelResult = await ProductionPlanModule.cancelMaterialFlowsForPlan(
+                            sameSlot.id, '생산계획 변경', sameSlot, { confirm: true }
+                        );
+                        if (cancelResult && cancelResult.confirmed === false) return;
+                    }
                     await Storage.update(PLAN_STORE, sameSlot.id, payload);
                 } else {
                     await Storage.add(PLAN_STORE, payload);

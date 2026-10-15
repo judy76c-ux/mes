@@ -1881,6 +1881,7 @@ const ProductionPlanModule = (function() {
         // 도장 작업실적에 planId가 있는 계획 ID 집합 (실제 작업 완료된 것)
         const workedPlanIds = new Set(
             (Storage.getAll(DB.STORES.PAINTING_WORK) || [])
+                .filter(w => w && !w.cancelled && w.status !== '취소')
                 .map(w => w.planId).filter(Boolean)
         );
 
@@ -3117,6 +3118,91 @@ const ProductionPlanModule = (function() {
         if (_activePlanDateModal) setTimeout(() => openDayPlan(date, _activePlanLineModal), 0);
     }
 
+    /** 생산계획 변경 시 연결된 창고 출고·도장 현장입고를 취소 처리한다. */
+    async function cancelMaterialFlowsForPlan(planId, reason, planOverride, options) {
+        const id = String(planId || '').trim();
+        if (!id) return { outbound: 0, inbound: 0 };
+        const plan = planOverride || Storage.getById(STORE, id) || null;
+        const legacyParts = new Set();
+        if (plan && plan.partName) legacyParts.add(String(plan.partName).trim());
+        if (plan && typeof getInjPartNamesForPlan === 'function') {
+            (getInjPartNamesForPlan(plan.partName, plan.carModel, plan.productId, plan.color) || [])
+                .forEach(function (name) { if (name) legacyParts.add(String(name).trim()); });
+        }
+        const legacyPlanMatch = function (r) {
+            if (!plan || !r || String(r.planId || '').trim()) return false;
+            if (String(r.date || '').slice(0, 10) !== String(plan.date || '').slice(0, 10)) return false;
+            if (String(r.paintLine || r.line || '') !== String(plan.line || '')) return false;
+            if (plan.carModel && r.carModel && !UIUtils.sameCarModel(r.carModel, plan.carModel)) return false;
+            return !legacyParts.size || legacyParts.has(String(r.partName || '').trim());
+        };
+        const now = UIUtils.now ? UIUtils.now() : new Date().toISOString();
+        const actor = (typeof AuthModule !== 'undefined' && typeof AuthModule.getCurrentUser === 'function')
+            ? (AuthModule.getCurrentUser() || {}).displayName || ''
+            : '';
+        const outRows = (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || []).filter(function (r) {
+            if (!r || r.type !== '출고' || r.cancelled) return false;
+            if (String(r.planId || '').trim() !== id && !legacyPlanMatch(r)) return false;
+            const source = String(r.source || '').trim();
+            const outgoingType = String(r.outgoingType || '').trim();
+            return outgoingType === '생산출고' || source === '사출 창고 생산출고' || /도장\s*입고/.test(source);
+        });
+        const outIds = new Set(outRows.map(function (r) { return String(r.id || ''); }).filter(Boolean));
+        const inboundRows = (DB.STORES.PAINTING_INPUT_INVENTORY
+            ? (Storage.getAll(DB.STORES.PAINTING_INPUT_INVENTORY) || [])
+            : []).filter(function (r) {
+                if (!r || r.type !== '입고' || r.cancelled) return false;
+                return String(r.planId || '').trim() === id ||
+                    String(r.matchedPlanId || '').trim() === id ||
+                    outIds.has(String(r.refOutId || '').trim()) ||
+                    outIds.has(String(r.refReworkOutId || '').trim()) ||
+                    legacyPlanMatch(r);
+            });
+        const workRows = (DB.STORES.PAINTING_WORK
+            ? (Storage.getAll(DB.STORES.PAINTING_WORK) || [])
+            : []).filter(function (r) {
+                if (!r || r.cancelled || r.status === '취소') return false;
+                return String(r.planId || '').trim() === id || legacyPlanMatch(r);
+            });
+        const flowCount = outRows.length + inboundRows.length + workRows.length;
+        if (options && options.confirm && flowCount > 0 &&
+            typeof window !== 'undefined' && typeof window.confirm === 'function') {
+            const detail = [
+                outRows.length ? '창고 출고 ' + outRows.length + '건' : '',
+                inboundRows.length ? '현장 입고 ' + inboundRows.length + '건' : '',
+                workRows.length ? '도장 실적 ' + workRows.length + '건' : ''
+            ].filter(Boolean).join(', ');
+            const ok = window.confirm(
+                '생산계획 변경으로 연결된 이력을 계획 취소 처리하시겠습니까?\n\n' +
+                detail + '\n\n확인을 누르면 해당 이력은 「계획 취소」로 표시됩니다.'
+            );
+            if (!ok) return { confirmed: false, outbound: 0, inbound: 0, work: 0 };
+        }
+        const markCancelled = async function (store, r) {
+            await Storage.update(store, r.id, {
+                type: '취소',
+                originalType: r.type,
+                cancelled: true,
+                cancelledAt: now,
+                cancelledBy: actor,
+                cancelReason: reason || '생산계획 변경'
+            });
+        };
+        for (const r of outRows) await markCancelled(DB.STORES.INJECTION_INVENTORY, r);
+        for (const r of inboundRows) await markCancelled(DB.STORES.PAINTING_INPUT_INVENTORY, r);
+        for (const r of workRows) await markCancelled(DB.STORES.PAINTING_WORK, r);
+        if (options && options.cancelPlan && plan) {
+            await Storage.update(STORE, id, {
+                status: '취소',
+                cancelled: true,
+                cancelledAt: now,
+                cancelledBy: actor,
+                cancelReason: reason || '생산계획 취소'
+            });
+        }
+        return { confirmed: true, outbound: outRows.length, inbound: inboundRows.length, work: workRows.length };
+    }
+
     async function saveSlot(originalSlot, line) {
         const date = document.getElementById('planDateFilter').value;
         const startTime = document.getElementById('sStartTime').value;
@@ -3135,6 +3221,15 @@ const ProductionPlanModule = (function() {
         const workNote      = ((document.getElementById('sWorkNote') || {}).value || '').trim();
         const mealTimeWork  = !!(document.getElementById('sMealTimeWork')?.checked);
         const isTemporary   = !!(document.getElementById('sTemporary')?.checked);
+        const materialPlanChanged = (before, after) => {
+            if (!before || !after) return false;
+            return String(before.date || '') !== String(after.date || '') ||
+                String(before.line || '') !== String(after.line || '') ||
+                String(before.carModel || '') !== String(after.carModel || '') ||
+                String(before.partName || '') !== String(after.partName || '') ||
+                String(before.color || '') !== String(after.color || '') ||
+                (Number(before.planQty) || 0) !== (Number(after.planQty) || 0);
+        };
 
         if (carModel === '__TEST__') {
             if (!workNote) {
@@ -3323,6 +3418,7 @@ const ProductionPlanModule = (function() {
                 if (item.date !== date || item.line !== line) continue;
                 const itemKey = _planSlotKey(item);
                 if (itemKey && keys.has(itemKey)) {
+                    await cancelMaterialFlowsForPlan(item.id, '중복 생산계획 정리');
                     await Storage.remove(STORE, item.id);
                     removed++;
                 }
@@ -3341,16 +3437,26 @@ const ProductionPlanModule = (function() {
         const _commitSlotSave = async (opts) => {
             const replaceProductIds = (opts && opts.replaceProductIds) || [];
             for (const rid of replaceProductIds) {
-                if (rid && rid !== existingId) await Storage.remove(STORE, rid);
+                if (rid && rid !== existingId) {
+                    const cancelResult = await cancelMaterialFlowsForPlan(rid, '동일 품목 생산계획 교체', null, { confirm: true });
+                    if (cancelResult && cancelResult.confirmed === false) return;
+                    await Storage.remove(STORE, rid);
+                }
             }
 
             // ④ 현재 계획 저장 — 기존 ID가 있으면 반드시 update (add 금지)
             let savedId = existingId;
             if (existingId) {
+                const previousPlan = Storage.getById(STORE, existingId);
                 if (!carModel && !partName && planQty === 0) {
+                    await cancelMaterialFlowsForPlan(existingId, '생산계획 삭제');
                     await Storage.remove(STORE, existingId);
                     savedId = null;
                 } else {
+                    if (materialPlanChanged(previousPlan, { date, line, carModel, partName, color, planQty })) {
+                        const cancelResult = await cancelMaterialFlowsForPlan(existingId, '생산계획 변경', previousPlan, { confirm: true });
+                        if (cancelResult && cancelResult.confirmed === false) return;
+                    }
                     await Storage.update(STORE, existingId, {
                         slot: newSlot, carModel, partName, color, planQty, workNote,
                         startTime, endTime, status, mealTimeWork, isTemporary,
@@ -3365,6 +3471,10 @@ const ProductionPlanModule = (function() {
                 );
                 if (collision) {
                     savedId = collision.id;
+                    if (materialPlanChanged(collision, { date, line, carModel, partName, color, planQty })) {
+                        const cancelResult = await cancelMaterialFlowsForPlan(collision.id, '생산계획 변경', collision, { confirm: true });
+                        if (cancelResult && cancelResult.confirmed === false) return;
+                    }
                     await Storage.update(STORE, collision.id, {
                         slot: newSlot, carModel, partName, color, planQty, workNote,
                         startTime, endTime, status, mealTimeWork, isTemporary,
@@ -3437,9 +3547,11 @@ const ProductionPlanModule = (function() {
             for (const item of allData) {
                 if (item.date === date && item.line === line) {
                     if (item.slot === slot || item.startTime === slot) {
+                        await cancelMaterialFlowsForPlan(item.id, '생산계획 삭제');
                         await Storage.remove(STORE, item.id);
                         removed++;
                     } else if (item.hourlyPlans && item.hourlyPlans[slot]) {
+                        await cancelMaterialFlowsForPlan(item.id, '생산계획 삭제');
                         delete item.hourlyPlans[slot];
                         item.planQty = Object.values(item.hourlyPlans).reduce((a, b) => a + (Number(b) || 0), 0);
                         await Storage.update(STORE, item.id, item);
@@ -4164,6 +4276,7 @@ const ProductionPlanModule = (function() {
         openTestPlan,
         saveSlot,
         saveTestPlan,
+        cancelMaterialFlowsForPlan,
         removeSlot,
         onPlanDragStart,
         onPlanDragEnd,

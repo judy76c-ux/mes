@@ -36300,6 +36300,72 @@ var ProdSpcModule = (function() {
         return _managedPartOptions('film', car, selToken);
     }
 
+    function _xbarTargetKey(car, part, itemKey) {
+        return [String(car || ''), String(part || ''), String(itemKey || '')].join('|');
+    }
+
+    function _xbarInputId(itemKey) {
+        return itemKey === 'film_under' ? 'spcXbarTarget_under'
+            : itemKey === 'film_top' ? 'spcXbarTarget_top' : 'spcXbarTarget';
+    }
+
+    function _readXbarTarget(itemKey) {
+        const raw = document.getElementById(_xbarInputId(itemKey))?.value;
+        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+        const value = Number(raw);
+        return Number.isFinite(value) ? value : null;
+    }
+
+    async function _loadXbarTargets() {
+        const car = document.getElementById('spcCar')?.value || '';
+        const part = document.getElementById('spcPart')?.value || '';
+        const itemKeys = _activeManagedCategoryKey() === 'film' ? FILM_LAYER_KEYS
+            : [document.getElementById('spcItem')?.value || _activeCategory?.defaultItem || 'film_under'];
+        try {
+            const config = await Storage.getConfig();
+            const targets = config && config.spcXbarTargets && typeof config.spcXbarTargets === 'object'
+                ? config.spcXbarTargets : {};
+            itemKeys.forEach(itemKey => {
+                const input = document.getElementById(_xbarInputId(itemKey));
+                if (!input) return;
+                const saved = targets[_xbarTargetKey(car, part, itemKey)];
+                input.value = saved !== undefined && Number.isFinite(Number(saved)) ? Number(saved) : '';
+            });
+            search();
+        } catch (e) {
+            console.warn('[ProdSpc] 기준 X̄ 불러오기 실패:', e);
+        }
+    }
+
+    async function saveXbarTargets() {
+        const car = document.getElementById('spcCar')?.value || '';
+        const part = document.getElementById('spcPart')?.value || '';
+        const itemKeys = _activeManagedCategoryKey() === 'film' ? FILM_LAYER_KEYS
+            : [document.getElementById('spcItem')?.value || _activeCategory?.defaultItem || 'film_under'];
+        const values = itemKeys.map(itemKey => ({ itemKey, raw: String(document.getElementById(_xbarInputId(itemKey))?.value || '').trim() }));
+        if (values.some(v => v.raw !== '' && !Number.isFinite(Number(v.raw)))) {
+            UIUtils.toast('기준 X̄에는 숫자만 입력하세요.', 'warning');
+            return;
+        }
+        try {
+            const config = await Storage.getConfig();
+            const targets = config && config.spcXbarTargets && typeof config.spcXbarTargets === 'object'
+                ? { ...config.spcXbarTargets } : {};
+            values.forEach(({ itemKey, raw }) => {
+                const key = _xbarTargetKey(car, part, itemKey);
+                if (raw === '') delete targets[key];
+                else targets[key] = Number(raw);
+            });
+            config.spcXbarTargets = targets;
+            await Storage.saveConfig(config);
+            UIUtils.toast('기준 X̄가 저장되었습니다.', 'success');
+            search();
+        } catch (e) {
+            console.error('[ProdSpc] 기준 X̄ 저장 실패:', e);
+            UIUtils.toast('기준 X̄ 저장에 실패했습니다.', 'error');
+        }
+    }
+
     function _partManagedDataSummary(categoryKey, part, carModel, start, end) {
         const kind = MANAGED_SPC_CFG[categoryKey]?.kind || categoryKey;
         const rows = _historyRows({ kind, start, end, car: carModel, part: part.partName })
@@ -36783,14 +36849,32 @@ var ProdSpcModule = (function() {
                 </div>
                 <div class="form-group">
                     <label class="form-label">품명</label>
-                    <select class="form-select" id="spcPart">${isColorPage ? _colorPartOptions(presetCar, '') : (isFilmPage ? _filmPartOptions(presetCar, '') : _partOptions(presetCar, ''))}</select>
+                    <select class="form-select" id="spcPart" onchange="ProdSpcModule._loadXbarTargets()">${isColorPage ? _colorPartOptions(presetCar, '') : (isFilmPage ? _filmPartOptions(presetCar, '') : _partOptions(presetCar, ''))}</select>
                 </div>
                 <div class="form-group">
                     <label class="form-label">관리항목</label>
                     ${isFilmPage
                         ? `<div class="form-input" style="background:#f8fafc;color:var(--text-muted);font-size:0.84rem;padding:8px 12px;">하도 · 상도 동시 표시</div>`
-                        : `<select class="form-select" id="spcItem">${_itemOptions(cat.defaultItem, cat.itemKeys)}</select>`}
+                        : `<select class="form-select" id="spcItem" onchange="ProdSpcModule._loadXbarTargets()">${_itemOptions(cat.defaultItem, cat.itemKeys)}</select>`}
                 </div>
+                ${isFilmPage ? `
+                <div class="form-group" style="min-width:260px;">
+                    <label class="form-label">기준 X̄(평균) · 하도 / 상도</label>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                        <input type="number" step="0.001" class="form-input" id="spcXbarTarget_under" placeholder="하도 자동 평균" title="비워두면 하도 조회값 평균을 사용합니다.">
+                        <input type="number" step="0.001" class="form-input" id="spcXbarTarget_top" placeholder="상도 자동 평균" title="비워두면 상도 조회값 평균을 사용합니다.">
+                        <button class="btn btn-outline" type="button" style="white-space:nowrap;" onclick="ProdSpcModule.saveXbarTargets()">저장</button>
+                    </div>
+                    <small style="display:block;color:var(--text-muted);margin-top:3px;">비워두면 각 층의 조회값 평균 사용</small>
+                </div>` : `
+                <div class="form-group" style="min-width:190px;">
+                    <label class="form-label">기준 X̄(평균)</label>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                        <input type="number" step="0.001" class="form-input" id="spcXbarTarget" placeholder="자동 평균" title="비워두면 조회 데이터의 평균을 사용합니다.">
+                        <button class="btn btn-outline" type="button" style="white-space:nowrap;" onclick="ProdSpcModule.saveXbarTargets()">저장</button>
+                    </div>
+                    <small style="display:block;color:var(--text-muted);margin-top:3px;">비워두면 조회값 평균 사용</small>
+                </div>`}
                 <div class="form-group" style="align-self:flex-end;">
                     <button class="btn btn-primary" onclick="ProdSpcModule.search()">
                         <span class="material-symbols-outlined">search</span> 조회
@@ -36844,6 +36928,7 @@ var ProdSpcModule = (function() {
                                     <th style="text-align:right;min-width:64px;">종물</th>
                                     <th style="text-align:right;min-width:72px;">X̄(평균)</th>
                                     <th style="text-align:right;min-width:72px;">R(범위)</th>
+                                    <th style="text-align:center;min-width:130px;">관리범위</th>
                                     <th style="text-align:center;min-width:130px;">상하한 기준</th>
                                     <th style="text-align:center;min-width:64px;cursor:help;" title="관리범위 이탈: 같은 품목에서 평소 유지되던 범위를 벗어난 상태입니다. 제품 규격 이탈: 입력한 제품 허용 범위를 벗어난 상태입니다.">판정</th>
                                     ${_filmDeleteHeader()}
@@ -36858,7 +36943,7 @@ var ProdSpcModule = (function() {
             </div>
         </div>`;
         if (isManagedPage) _renderManagedCarSections(categoryKey, presetCar);
-        if (presetCar) search();
+        if (presetCar) _loadXbarTargets();
         else _renderEmptyCategory(isManagedPage, isFilmPage);
     }
 
@@ -36903,6 +36988,7 @@ var ProdSpcModule = (function() {
                 : _partOptions(car, '');
         }
         if (catKey) _renderManagedCarSections(catKey, car);
+        _loadXbarTargets();
     }
 
     function _onDateChange() {
@@ -36932,7 +37018,7 @@ var ProdSpcModule = (function() {
     }
 
     function _spcTableColCount() {
-        return 13 + (_canDeleteFilmMeasure() ? 1 : 0);
+        return 14 + (_canDeleteFilmMeasure() ? 1 : 0);
     }
 
     function _filmLayerSuffix(itemKey) {
@@ -36979,6 +37065,7 @@ var ProdSpcModule = (function() {
                                         <th style="text-align:right;min-width:64px;">종물</th>
                                         <th style="text-align:right;min-width:72px;">X̄(평균)</th>
                                         <th style="text-align:right;min-width:72px;">R(범위)</th>
+                                        <th style="text-align:center;min-width:130px;">관리범위</th>
                                         <th style="text-align:center;min-width:130px;">상하한 기준</th>
                                         <th style="text-align:center;min-width:64px;cursor:help;" title="관리범위 이탈: 같은 품목에서 평소 유지되던 범위를 벗어난 상태입니다. 제품 규격 이탈: 입력한 제품 허용 범위를 벗어난 상태입니다.">판정</th>
                                         ${_filmDeleteHeader()}
@@ -37007,9 +37094,10 @@ var ProdSpcModule = (function() {
 
         panelsEl.innerHTML = layers.map(l => _filmLayerPanelHtml(l.suffix, l.meta)).join('');
         layers.forEach(l => {
-            _renderStats(l.points, l.meta, `spcStats_${l.suffix}`);
-            _renderCharts(l.points, l.meta, l.suffix);
-            _renderTable(l.points, l.meta, `spcTableBody_${l.suffix}`);
+            const xbarTarget = opts.xbarTargets ? opts.xbarTargets[l.itemKey] : null;
+            _renderStats(l.points, l.meta, `spcStats_${l.suffix}`, xbarTarget);
+            _renderCharts(l.points, l.meta, l.suffix, xbarTarget);
+            _renderTable(l.points, l.meta, `spcTableBody_${l.suffix}`, xbarTarget);
         });
         if (!layers.some(l => l.points.length)) {
             UIUtils.toast('조회 조건에 해당하는 DATA가 없습니다.', 'warning');
@@ -37045,15 +37133,22 @@ var ProdSpcModule = (function() {
         }
 
         if (isFilmPage) {
-            _searchFilmLayers({ historyRows });
+            _searchFilmLayers({
+                historyRows,
+                xbarTargets: {
+                    film_under: _readXbarTarget('film_under'),
+                    film_top: _readXbarTarget('film_top')
+                }
+            });
             return;
         }
 
         const meta = SPC_ITEMS.find(i => i.key === itemKey) || SPC_ITEMS[0];
         const points = _buildPoints(historyRows, itemKey);
-        _renderStats(points, meta);
-        _renderCharts(points, meta);
-        _renderTable(points, meta);
+        const xbarTarget = _readXbarTarget(itemKey);
+        _renderStats(points, meta, 'spcStats', xbarTarget);
+        _renderCharts(points, meta, '', xbarTarget);
+        _renderTable(points, meta, 'spcTableBody', xbarTarget);
         if (points.length) {
             document.getElementById('spcChartSection')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (!points.length && car) {
@@ -37061,7 +37156,7 @@ var ProdSpcModule = (function() {
         }
     }
 
-    function _calcLimits(points) {
+    function _calcLimits(points, xbarTarget) {
         if (!points.length) return null;
         const n = Math.round(points.reduce((s,p)=>s+Object.values(p.valsByType||{}).filter(v=>v!==null).length,0)/points.length);
         const cn = CC[Math.min(5,Math.max(2,n))] || CC[3];
@@ -37069,11 +37164,12 @@ var ProdSpcModule = (function() {
         const rs    = points.map(p=>p.rv);
         const xGrand = xbars.reduce((s,v)=>s+v,0)/xbars.length;
         const rBar   = rs.reduce((s,v)=>s+v,0)/rs.length;
+        const center = Number.isFinite(Number(xbarTarget)) ? Number(xbarTarget) : xGrand;
         return {
             n, cn,
-            UCL_x: xGrand + cn.A2 * rBar,
-            CL_x:  xGrand,
-            LCL_x: xGrand - cn.A2 * rBar,
+            UCL_x: center + cn.A2 * rBar,
+            CL_x:  center,
+            LCL_x: center - cn.A2 * rBar,
             UCL_r: cn.D4 * rBar,
             CL_r:  rBar,
             LCL_r: cn.D3 * rBar,
@@ -37088,7 +37184,7 @@ var ProdSpcModule = (function() {
             .map(v => String(v || '').trim()).join('|');
     }
 
-    function _groupLimits(points) {
+    function _groupLimits(points, xbarTarget) {
         const groups = new Map();
         (points || []).forEach(point => {
             const key = _pointGroupKey(point);
@@ -37096,7 +37192,7 @@ var ProdSpcModule = (function() {
             groups.get(key).push(point);
         });
         const limits = new Map();
-        groups.forEach((groupPoints, key) => limits.set(key, _calcLimits(groupPoints)));
+        groups.forEach((groupPoints, key) => limits.set(key, _calcLimits(groupPoints, xbarTarget)));
         return limits;
     }
 
@@ -37237,7 +37333,7 @@ var ProdSpcModule = (function() {
         };
     }
 
-    function _renderStats(points, meta, statsId = 'spcStats') {
+    function _renderStats(points, meta, statsId = 'spcStats', xbarTarget = null) {
         const el = document.getElementById(statsId);
         if (!el) return;
         if (!points.length) {
@@ -37246,8 +37342,8 @@ var ProdSpcModule = (function() {
                 <p>조회 조건에 해당하는 데이터가 없습니다.</p></div>`;
             return;
         }
-        const overallL = _calcLimits(points);
-        const groupLimits = _groupLimits(points);
+        const overallL = _calcLimits(points, xbarTarget);
+        const groupLimits = _groupLimits(points, xbarTarget);
         const pointLimits = p => groupLimits.get(_pointGroupKey(p)) || overallL;
         const outX = points.filter(p => { const L = pointLimits(p); return p.xbar > L.UCL_x || p.xbar < L.LCL_x; }).length;
         const outR = points.filter(p => { const L = pointLimits(p); return p.rv > L.UCL_r; }).length;
@@ -37286,13 +37382,13 @@ var ProdSpcModule = (function() {
             <div class="stat-card">
                 <div class="stat-icon"><span class="material-symbols-outlined">tune</span></div>
                 <div class="stat-info">
-                    <div class="stat-value" style="font-size:0.9rem;">품목별 계산</div>
-                    <div class="stat-label">품명·컬러·라인별 X̄/R 관리 한계</div>
+                    <div class="stat-value" style="font-size:0.9rem;">기준 X̄: ${overallL.CL_x.toFixed(3)}</div>
+                    <div class="stat-label">${Number.isFinite(Number(xbarTarget)) ? '저장된 기준값 적용' : '조회값 평균 자동 적용'} · 품명·컬러·라인별 관리 한계</div>
                 </div>
             </div>`;
     }
 
-    function _renderCharts(points, meta, suffix = '') {
+    function _renderCharts(points, meta, suffix = '', xbarTarget = null) {
         const xbarWrapId = suffix ? `spcXbarWrap_${suffix}` : 'spcXbarWrap';
         const rWrapId    = suffix ? `spcRWrap_${suffix}` : 'spcRWrap';
         const xbarCanvasId = suffix ? `spcXbarCanvas_${suffix}` : 'spcXbarCanvas';
@@ -37324,8 +37420,8 @@ var ProdSpcModule = (function() {
         const rCanvas    = document.getElementById(rCanvasId);
         if (!xbarCanvas || !rCanvas) return;
 
-        const L      = _calcLimits(points);
-        const groupLimits = _groupLimits(points);
+        const L      = _calcLimits(points, xbarTarget);
+        const groupLimits = _groupLimits(points, xbarTarget);
         const limitFor = point => groupLimits.get(_pointGroupKey(point)) || L;
         const multiGroup = groupLimits.size > 1;
         const spec   = _resolveSpecLimits(points, meta);
@@ -37466,7 +37562,7 @@ var ProdSpcModule = (function() {
         return parts.join(' · ');
     }
 
-    function _renderTable(points, meta, tbodyId = 'spcTableBody') {
+    function _renderTable(points, meta, tbodyId = 'spcTableBody', xbarTarget = null) {
         const tbody = document.getElementById(tbodyId);
         if (!tbody) return;
         if (!points.length) {
@@ -37475,8 +37571,8 @@ var ProdSpcModule = (function() {
             </td></tr>`;
             return;
         }
-        const overallL = _calcLimits(points);
-        const groupLimits = _groupLimits(points);
+        const overallL = _calcLimits(points, xbarTarget);
+        const groupLimits = _groupLimits(points, xbarTarget);
         const spec = _resolveSpecLimits(points, meta);
         const numCell = (v, extra = '') => {
             const text = (v !== null && v !== undefined) ? Number(v).toFixed(2) : '-';
@@ -37510,6 +37606,9 @@ var ProdSpcModule = (function() {
                 ${vCells}
                 <td style="text-align:right;font-variant-numeric:tabular-nums;padding:8px 12px;${outX?'color:#ef4444;font-weight:600;':(specOut?'color:#d97706;font-weight:600;':'')}">${p.xbar.toFixed(3)}</td>
                 <td style="text-align:right;font-variant-numeric:tabular-nums;padding:8px 12px;${outR?'color:#ef4444;font-weight:600;':''}">${p.rv.toFixed(3)}</td>
+                <td style="text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:0.78rem;color:var(--text-muted);" title="조정한 기준 X̄에 따른 관리 상한·하한">
+                    ${_fmtLimit(L.LCL_x)} ~ ${_fmtLimit(L.UCL_x)}
+                </td>
                 <td style="text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:0.78rem;color:${pointSpec.usl != null || pointSpec.lsl != null ? 'var(--text-primary)' : 'var(--text-muted)'};">
                     ${pointSpec.lsl != null ? _fmtLimit(pointSpec.lsl) : '-'} ~ ${pointSpec.usl != null ? _fmtLimit(pointSpec.usl) : '-'}
                 </td>
@@ -37552,6 +37651,8 @@ var ProdSpcModule = (function() {
         selectFilmPart,
         search,
         _onCarChange,
+        _loadXbarTargets,
+        saveXbarTargets,
         _onDateChange,
         exportData
     };
