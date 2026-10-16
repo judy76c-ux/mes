@@ -4436,7 +4436,7 @@ var ProdStandardsModule = (function() {
         if (!groups.length) {
             el.innerHTML = `<div style="text-align:center;padding:48px 20px;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
                 <span class="material-symbols-outlined" style="font-size:36px;display:block;margin-bottom:8px;">inventory_2</span>
-                <div style="font-size:.85rem;">도장 공정이 있는 제품(차종·컬러)이 없습니다. 제품 기본정보와 초중종물 관리 &gt; 품목별 기준을 확인하세요.</div>
+                <div style="font-size:.85rem;">초중종물 관리 &gt; 품목별 기준에 색차(△L/△a/△b) 항목이 설정된 제품이 없습니다.</div>
             </div>`;
             return;
         }
@@ -25153,6 +25153,8 @@ var ProdQualityModule = (function() {
                 paintProcess: p.paintProcess || '',
                 fallbackColors: p.fallbackColors || []
             }) || [];
+            // 색차(△L/△a/△b) 관리항목이 없는 품명은 기준서 대상이 아니므로 제외
+            if (!FIELDS.slice(0, 3).some(f => pickItem(items, f))) return;
             const key = `${p.carModel}||${p.color}`;
             if (!groups.has(key)) groups.set(key, { carModel: p.carModel, color: p.color, itemTypes: new Set(), parts: [] });
             const g = groups.get(key);
