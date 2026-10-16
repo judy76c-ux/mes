@@ -1189,6 +1189,22 @@ var PaintLayoutModule = (function () {
             </div>`;
         }).join('');
 
+        /*
+         * 인쇄 미리보기에서 브라우저가 CSS background-color를 생략하는
+         * 경우에도 색상이 남도록 SVG 도형으로 배경을 한 번 더 그린다.
+         * SVG fill/stroke는 브라우저의 '배경 그래픽' 옵션과 무관한
+         * 일반 인쇄 도형으로 처리된다.
+         */
+        const paintSvg = `<svg aria-hidden="true" style="position:absolute;top:0;left:0;
+            width:${CANVAS_W}px;height:${CANVAS_H}px;overflow:visible;pointer-events:none;">
+            ${_boxes.map(b => {
+                const fill = b.color || '#fff';
+                const stroke = b.borderColor === 'transparent' ? 'none' : (b.borderColor || '#94a3b8');
+                return `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5"
+                    fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+            }).join('')}
+        </svg>`;
+
         /* 화살표 SVG */
         let arrowsSvg = '';
         if (_arrows.length) {
@@ -1240,6 +1256,10 @@ var PaintLayoutModule = (function () {
 <title>도료 보관 창고 레이아웃 — 현장 게시용</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
+  html, body, #canvasInner, #canvasInner * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
   body {
     font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo',sans-serif;
     background:#f1f5f9;
@@ -1250,10 +1270,14 @@ var PaintLayoutModule = (function () {
 
   @page { size: A3 landscape; margin: 8mm; }
   @media print {
-    body { background:#fff; padding:0; justify-content:flex-start; }
+    html, body { background:#fff !important; }
+    body { padding:0; justify-content:flex-start; }
     .no-print { display:none !important; }
     #scaleWrap { width:${CANVAS_W}px !important; height:${CANVAS_H}px !important; }
-    #canvasInner { transform:none !important; }
+    #canvasInner {
+      transform:none !important;
+      background-color:#d1d5db !important;
+    }
     .footer-bar { margin-top:6px; }
   }
 
@@ -1308,7 +1332,7 @@ var PaintLayoutModule = (function () {
   </div>
 
   <div id="scaleWrap">
-    <div id="canvasInner">${boxesHtml}${arrowsSvg}</div>
+    <div id="canvasInner">${paintSvg}${boxesHtml}${arrowsSvg}</div>
   </div>
 
   <div class="footer-bar">

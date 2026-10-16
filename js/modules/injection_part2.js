@@ -4160,9 +4160,15 @@ var InjectionWarehouseModule = (function() {
             `;
         }).join('');
 
-        UIUtils.showModal(
-            `📦 ${carModel} · ${partName}${color ? ' · ' + color : ''}`,
-            `
+        // 상세창 위에서 이력 삭제·LOT 수정 등을 한 뒤 다시 그릴 때, 옛 상세창을 스택에 쌓으면
+        // '닫기' 시 삭제 전 화면이 되살아나 새로고침해야 반영된 것처럼 보인다 — 열린 상세창은 교체한다.
+        const replaceOpenDetail = !!document.querySelector('#modal.active #modalBody [data-inj-part-detail]');
+        UIUtils.showModal({
+            replace: replaceOpenDetail,
+            size: 'lg',
+            title: `📦 ${carModel} · ${partName}${color ? ' · ' + color : ''}`,
+            body: `
+            <div data-inj-part-detail hidden></div>
             <!-- 기본 정보 + 입고/출고 버튼 -->
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding:10px 14px;
                         background:var(--bg-secondary);border-radius:8px;font-size:0.85rem;flex-wrap:wrap;">
@@ -4321,9 +4327,8 @@ var InjectionWarehouseModule = (function() {
                 </table>
             </div>
             `,
-            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`,
-            'lg'
-        );
+            footer: `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`
+        });
     }
 
     // LOT번호 수정 모달 — 동일 (차종/품명/컬러) 내 특정 LOT의 번호를 일괄 변경한다.

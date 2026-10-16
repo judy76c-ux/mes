@@ -625,7 +625,7 @@ const DashboardModule = (function() {
                 <div class="dash-block" data-block="fifoViolation" data-w="12"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>선입선출(FIFO) 위반 — 사출 · 도료<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashFifoViolation"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
                 <div class="dash-block" data-block="processViolation" data-w="12"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>프로세스 위반 — 직접 입고(미검사)<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashProcessViolation"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
                 <div class="dash-block" data-block="managerAlerts" data-w="7"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>관리자 보고 누락<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashManagerAlerts"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
-                <div class="dash-block" data-block="qualityStandby" data-w="7"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>초중종물 · 출하검사 대기<span class="dash-block-size"></span></div><div class="dash-block-body"><div class="dash-standard-row"><div id="dashQualityStdWarnings"></div><div id="dashShippingStandby"></div></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
+                <div class="dash-block" data-block="qualityStandby" data-w="7"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>초중종물 검사 현황<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashQualityStdWarnings"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
                 <div class="dash-block" data-block="paintPending" data-w="5"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>도료 입고 대기<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashPaintPending"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
                 <div class="dash-block" data-block="jigLife" data-w="12"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>도장 지그 교체 임박<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashJigLifeAlerts"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
                 <div class="dash-block" data-block="alertRow" data-w="12"><div class="dash-block-handle"><span class="material-symbols-outlined">drag_indicator</span>경보<span class="dash-block-size"></span></div><div class="dash-block-body"><div id="dashAlertRow" style="display:none;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;"></div></div><div class="dash-block-resize" title="끌어서 크기 조절 · 더블클릭 시 높이 자동"></div></div>
@@ -650,7 +650,6 @@ const DashboardModule = (function() {
         _scheduleIdleWork(_notifyLaserShipGapOnce);
         renderManagerAlerts();
         renderQualityStdWarnings();
-        renderShippingStandby();
         renderPaintPending();
         renderAlertRow().catch(e => console.warn('[Dashboard] 경보 렌더 실패:', e));
         _scheduleIdleWork(renderJigLifeAlerts);
@@ -1314,7 +1313,6 @@ const DashboardModule = (function() {
                 <div class="dash-tv-hidden">
                     <div id="dashManagerAlerts"></div>
                     <div id="dashQualityStdWarnings"></div>
-                    <div id="dashShippingStandby"></div>
                     <div id="dashPaintPending"></div>
                 </div>
             </div>
@@ -1336,7 +1334,6 @@ const DashboardModule = (function() {
         renderNotificationSummary();
         renderManagerAlerts();
         renderQualityStdWarnings();
-        renderShippingStandby();
         renderPaintPending();
         renderAlertRow().catch(e => console.warn('[Dashboard] 경보 렌더 실패:', e));
         _scheduleIdleWork(renderJigLifeAlerts);  // 지그 사용횟수 집계가 무거워 유휴 시간에
@@ -2052,41 +2049,6 @@ const DashboardModule = (function() {
     }
 
     /* ══════════════════════════════════════════════════════════
-       출하검사 대기 섹션
-    ══════════════════════════════════════════════════════════ */
-    function renderShippingStandby() {
-        const el = document.getElementById('dashShippingStandby');
-        if (!el) return;
-        const waiting = (Storage.getAll(STORE.SHIPPING_STANDBY) || [])
-            .filter(d => d.status === '대기');
-        if (!waiting.length) { el.innerHTML = ''; return; }
-
-        const today = UIUtils.today();
-        const laser = waiting.filter(d => d.source === 'laser_inspection').length;
-        const paint = waiting.length - laser;
-        const overdue = waiting.filter(d => d.date && String(d.date).slice(0, 10) < today).length;
-        const color = overdue ? '#ef4444' : '#f59e0b';
-        const parts = [];
-        if (paint) parts.push('도장 ' + paint);
-        if (laser) parts.push('레이져 ' + laser);
-        if (overdue) parts.push('전일 이전 ' + overdue);
-
-        el.innerHTML = `
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,240px));gap:8px;">
-                ${_tile({
-                    icon: 'pending_actions',
-                    title: '출하검사 대기',
-                    value: waiting.length + '건',
-                    valueColor: color,
-                    sub: parts.length ? parts.join(' · ') : '검사 등록 대기',
-                    size: 'sm',
-                    badge: '대기',
-                    onClick: "Router.navigate('shipping-standby')"
-                })}
-            </div>`;
-    }
-
-    /* ══════════════════════════════════════════════════════════
        관리자 보고 누락 섹션
     ══════════════════════════════════════════════════════════ */
     function renderManagerAlerts() {
@@ -2160,9 +2122,7 @@ const DashboardModule = (function() {
     }
 
     /* ══════════════════════════════════════════════════════════
-       초중종물 기준 발행 누락 — 대시보드는 최근 7일만 타일로 표시
-       미발행 정의: 연결된 quality_issue에 printedAt/발행완료가 없음
-       (계획 시작 5분 후 자동 생성되는 문서는 기본값이 '발행대기')
+       초중종물 DATA 미입력 — 대시보드는 최근 7일만 타일로 표시
     ══════════════════════════════════════════════════════════ */
     function renderQualityStdWarnings() {
         const el = document.getElementById('dashQualityStdWarnings');
@@ -2177,6 +2137,7 @@ const DashboardModule = (function() {
 
         const ISSUE_KIND    = 'quality_issue';
         const TEMPLATE_KIND = 'quality_template';
+        const RECORD_KIND   = 'quality_measure_record';
         const LOOKBACK_DAYS = 7;
 
         function _normText(v) { return String(v || '').trim(); }
@@ -2200,29 +2161,18 @@ const DashboardModule = (function() {
                 _normText(x.color)
             ].join('|').toLowerCase();
         }
-        function _isPrinted(issue) {
-            if (!issue) return false;
-            if (issue.printedAt) return true;
-            return String(issue.status || '') === '발행완료';
-        }
-        function _rank(issue) {
-            if (!issue) return 0;
-            let n = 0;
-            if (_isPrinted(issue)) n += 20;
-            if (issue.workId) n += 5;
-            return n;
-        }
-        function _best(list) {
-            return (list || []).reduce(function(best, cur) {
-                if (!best) return cur;
-                if (_rank(cur) !== _rank(best)) return _rank(cur) > _rank(best) ? cur : best;
-                return String(cur.updatedAt || cur.createdAt || cur.id || '') >
-                    String(best.updatedAt || best.createdAt || best.id || '') ? cur : best;
-            }, null);
-        }
-
         const templates = qAll.filter(d => d && d._docKind === TEMPLATE_KIND);
         const issues = qAll.filter(d => d && (d._docKind || ISSUE_KIND) === ISSUE_KIND);
+        const records = qAll.filter(d => d && d._docKind === RECORD_KIND);
+        const recordByIssue = new Map();
+        records.forEach(function(r) {
+            if (!r.issueId) return;
+            const key = String(r.issueId);
+            const prev = recordByIssue.get(key);
+            if (!prev || String(r.updatedAt || r.createdAt || '') > String(prev.updatedAt || prev.createdAt || '')) {
+                recordByIssue.set(key, r);
+            }
+        });
 
         function _templateFor(carModel, color) {
             const car = _normText(carModel);
@@ -2235,31 +2185,48 @@ const DashboardModule = (function() {
             return rows.find(t => !_normText(t.color)) || rows[0] || null;
         }
 
-        const byWork = {};
-        const byPlan = {};
-        const byFp = {};
+        const byWork = new Map();
+        const byPlan = new Map();
+        const byFp = new Map();
         issues.forEach(function(i) {
-            if (i.workId) {
-                const k = String(i.workId);
-                (byWork[k] = byWork[k] || []).push(i);
-            }
-            if (i.planId) {
-                const k = String(i.planId);
-                (byPlan[k] = byPlan[k] || []).push(i);
-            }
+            if (i.workId) byWork.set(String(i.workId), i);
+            if (i.planId) byPlan.set(String(i.planId), i);
             const fp = _fp(i);
-            if (fp && _dayOf(i.date)) {
-                (byFp[fp] = byFp[fp] || []).push(i);
-            }
+            if (fp && _dayOf(i.date)) byFp.set(fp, i);
         });
 
         function _issueFor(src) {
-            const cands = [];
-            if (src && src.id && byWork[String(src.id)]) cands.push(_best(byWork[String(src.id)]));
-            if (src && src.planId && byPlan[String(src.planId)]) cands.push(_best(byPlan[String(src.planId)]));
-            const fp = _fp(src);
-            if (fp && byFp[fp]) cands.push(_best(byFp[fp]));
-            return _best(cands.filter(Boolean));
+            if (!src) return null;
+            return (src.id && byWork.get(String(src.id)))
+                || (src.planId && byPlan.get(String(src.planId)))
+                || byFp.get(_fp(src))
+                || null;
+        }
+
+        function _measurementItems(issue) {
+            const template = _templateFor(issue?.carModel, issue?.color);
+            const source = issue && Array.isArray(issue.items) && issue.items.length
+                ? issue.items : (template && Array.isArray(template.items) ? template.items : []);
+            return source.filter(function(item) {
+                const text = String(item && item.key || '') + ' ' + String(item && item.label || '') + ' ' + String(item && item.method || '');
+                return ['color', 'gloss', 'film'].includes(String(item && item.measureGroup || '').toLowerCase())
+                    || /색차|△L|△a|△b|광택|color|gloss|도막|두께|film/i.test(text);
+            });
+        }
+
+        function _completion(issue) {
+            const items = _measurementItems(issue);
+            const record = recordByIssue.get(String(issue && issue.id || ''));
+            if (!record) return { entered: 0, total: items.length };
+            const saved = Array.isArray(record.items) ? record.items : [];
+            let entered = 0;
+            items.forEach(function(item) {
+                const key = String(item.key || item.label || '');
+                const row = saved.find(function(v) { return String(v.key || v.label || '') === key; });
+                const values = row && row.values ? row.values : {};
+                if (Object.values(values).some(function(v) { return v !== '' && v !== null && v !== undefined; })) entered++;
+            });
+            return { entered: entered, total: items.length };
         }
 
         const today = UIUtils.today();
@@ -2273,39 +2240,42 @@ const DashboardModule = (function() {
             if (day && day < fromDate) return;
             if (!_templateFor(w.carModel, w.color)) return;
             const issue = _issueFor(w);
-            if (_isPrinted(issue)) return;
-            seen.add(w.id);
-            if (w.planId) seen.add('plan:' + w.planId);
-            missing.push({ date: day, issue: issue });
+            if (!issue) return;
+            const completion = _completion(issue);
+            if (completion.total <= 0 || completion.entered >= completion.total) return;
+            seen.add(String(issue.id));
+            if (issue.workId) seen.add(String(issue.workId));
+            if (issue.planId) seen.add('plan:' + issue.planId);
+            missing.push({ date: day, issue: issue, completion: completion });
         });
 
         issues.forEach(function(issue) {
-            if (_isPrinted(issue)) return;
             const day = _dayOf(issue.date);
             if (day && day < fromDate) return;
             const key = issue.workId || (issue.planId ? 'plan:' + issue.planId : issue.id);
             if (seen.has(key) || (issue.workId && seen.has(String(issue.workId))) ||
                 (issue.planId && seen.has('plan:' + issue.planId))) return;
             if (!_templateFor(issue.carModel, issue.color) && !(issue.items || []).length) return;
-            if (_isPrinted(_issueFor(issue))) return;
+            const completion = _completion(issue);
+            if (completion.total <= 0 || completion.entered >= completion.total) return;
             seen.add(key);
-            missing.push({ date: day, issue: issue });
+            missing.push({ date: day, issue: issue, completion: completion });
         });
 
         if (!missing.length) { el.innerHTML = ''; return; }
 
         const overdue = missing.filter(function(w) { return w.date && w.date < today; }).length;
-        const color = overdue ? '#ef4444' : '#f59e0b';
+        const color = '#ef4444';
         el.innerHTML = `
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,240px));gap:8px;">
                 ${_tile({
-                    icon: 'checklist',
-                    title: '초중종물 기준 발행',
+                    icon: 'warning',
+                    title: '초중종물 DATA 미입력',
                     value: missing.length + '건',
                     valueColor: color,
-                    sub: overdue ? ('전일 이전 ' + overdue + '건 · 최근 7일') : '최근 7일 발행 필요',
+                    sub: overdue ? ('전일 이전 ' + overdue + '건 · 입력 확인 필요') : '미입력/부분입력 · 입력 확인 필요',
                     size: 'sm',
-                    badge: '미발행',
+                    badge: '경고',
                     onClick: "Router.navigate('prod-quality')"
                 })}
             </div>`;
@@ -2324,7 +2294,6 @@ const DashboardModule = (function() {
         const paintWork = Storage.getAll(STORE.PAINTING_WORK);
         const paintInsp = Storage.getAll(STORE.PAINTING_INSPECTIONS);
         const prodInv   = Storage.getAll(STORE.PRODUCT_INVENTORY);
-        const standby   = Storage.getAll(STORE.SHIPPING_STANDBY);
 
         const todayPlans  = _summary ? Number(_summary.todayPlans) || 0 : plans.filter(p => p.date === todayStr).length;
         const injTotal    = _summary ? Number(_summary.injectionInventory) || 0 : injInv.reduce((s,i) => s + (Number(i.quantity) || 0), 0);
@@ -2333,7 +2302,6 @@ const DashboardModule = (function() {
         const paintTodayB = _summary ? Number(_summary.paintingTodayB) || 0 : paintTodayRows.filter(p => /도장[-\s]?B|\(B\)|B\s*라인|^B$/i.test(String(p.line || '').trim())).length;
         const defectToday = _summary ? Number(_summary.defectToday) || 0 : paintInsp.filter(p => p.date === todayStr).reduce((s,d) => s + (Number(d.defectCount) || 0), 0);
         const prodTotal   = _summary ? Number(_summary.productInventory) || 0 : prodInv.reduce((s,i) => s + (Number(i.quantity) || 0), 0);
-        const sbCount     = _summary ? Number(_summary.shippingWaiting) || 0 : standby.filter(s => s.status === '대기').length;
 
         el.innerHTML = `
         <div class="card" style="margin-bottom:0;padding:8px 12px 10px;">
@@ -2342,7 +2310,7 @@ const DashboardModule = (function() {
                 <span class="material-symbols-outlined" style="font-size:13px;">factory</span>
                 생산 현황
             </div>
-            <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;">
+            <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;">
                 ${_tile({ icon:'assignment',     title:'생산 계획 지시서', value: todayPlans,
                           valueColor:'#3b82f6',  sub:'오늘 계획 건수',    size:'sm',
                           onClick:"Router.navigate('production-plan')" })}
@@ -2363,11 +2331,6 @@ const DashboardModule = (function() {
                 ${_tile({ icon:'inventory_2',    title:'제품 창고 재고',   value: UIUtils.formatNumber(prodTotal),
                           valueColor:'#10b981',  sub:'전체 재고 (EA)',    size:'sm',
                           onClick:"Router.navigate('product-warehouse')" })}
-                ${_tile({ icon:'local_shipping', title:'출하검사 대기',    value: sbCount,
-                          valueColor: sbCount > 0 ? '#f59e0b' : '#22c55e',
-                          sub:'출하 대기 건',    size:'sm',
-                          onClick:"Router.navigate('shipping-standby')",
-                          badge: sbCount > 0 ? '대기' : '' })}
             </div>
         </div>`;
     }

@@ -387,6 +387,13 @@ const UIUtils = (function () {
     }
 
     function openModal(options) {
+        // replace: 열린 창을 스택에 쌓지 않고 그 자리에서 교체한다(같은 상세창을 수정·삭제 후 다시 그릴 때).
+        // 쌓아 두면 '닫기' 시 갱신 전 스냅샷이 복원되어 새로고침해야 반영된 것처럼 보인다.
+        // 교체 전 창이 열린 시점의 변경 버전을 이어받아, 최종 닫기 때 페이지 갱신 판단이 누락되지 않게 한다.
+        if (options && typeof options === 'object' && options.replace && _modalCurrentOptions &&
+            options._storageMutationVersionAtOpen == null && _modalCurrentOptions._storageMutationVersionAtOpen != null) {
+            options._storageMutationVersionAtOpen = _modalCurrentOptions._storageMutationVersionAtOpen;
+        }
         if (options && typeof options === 'object' && options._storageMutationVersionAtOpen == null &&
             typeof Storage !== 'undefined' && typeof Storage.getMutationVersion === 'function') {
             options._storageMutationVersionAtOpen = Storage.getMutationVersion();
@@ -398,7 +405,7 @@ const UIUtils = (function () {
         if (!overlay) return;
 
         // 이미 열린 모달이 있으면 스택에 보존 후 교체 (입력값 포함)
-        if (overlay.classList.contains('active')) {
+        if (overlay.classList.contains('active') && !options.replace) {
             const snap = _captureModalSnapshot();
             if (snap) _modalStack.push(snap);
         }

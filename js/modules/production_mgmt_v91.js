@@ -4398,43 +4398,13 @@ var ProdStandardsModule = (function() {
     }
 
     async function _renderColorGlossPage(el) {
-        const TEMPLATE_KIND = 'quality_template';
-        const all = Storage.getAll(DB.STORES.PROD_QUALITY_CHECK) || [];
-        const templates = all.filter(d => d._docKind === TEMPLATE_KIND);
+        // ProdStandardsModule 스코프에는 _normText가 없으므로 지역 헬퍼 사용
+        const _normText = (v) => String(v || '').trim();
         const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
         const history = (await Storage.getConfigValue('color_gloss_std_history')) || [];
-
-        const findItem = (items, key) => (items || []).find(i => String(i.key || '') === key);
-
-        const colorRangeStr = (item) => {
-            if (!item) return '';
-            const u = String(item.upperSpec ?? '').trim();
-            const l = String(item.lowerSpec ?? '').trim();
-            if (u !== '' && l !== '') return `+${u} / −${l}`;
-            return String(item.spec || '').trim();
-        };
-        const glossStr = (item) => {
-            if (!item) return '';
-            const t = String(item.targetSpec ?? '').trim();
-            const tol = String(item.toleranceSpec ?? '').trim();
-            if (t !== '' && tol !== '') return `${t} ± ${tol} GU`;
-            const u = parseFloat(item.upperSpec ?? ''), l = parseFloat(item.lowerSpec ?? '');
-            if (!isNaN(u) && !isNaN(l)) {
-                const fmt = v => v % 1 === 0 ? String(v) : String(Math.round(v * 10) / 10);
-                return `${fmt((u + l) / 2)} ± ${fmt((u - l) / 2)} GU`;
-            }
-            return String(item.spec || '').trim();
-        };
-        const getRaw = (item, isGloss = false) => {
-            if (!item || !_hasSpecValue(item)) return '';
-            if (isGloss) {
-                const t = String(item.targetSpec ?? '').trim(), tol = String(item.toleranceSpec ?? '').trim();
-                if (t && tol) return `${t}±${tol}`;
-            }
-            const u = String(item.upperSpec ?? '').trim(), l = String(item.lowerSpec ?? '').trim();
-            if (u && l) return `${u}/${l}`;
-            return String(item.spec || '').trim();
-        };
+        // 데이터 출처: 초중종물 관리 > 품목별 기준 (도장 공정 제품 × 품목별 관리항목 기준값)
+        const groups = (window.ProdQualityModule && typeof ProdQualityModule.getColorGlossStandardRows === 'function')
+            ? ProdQualityModule.getColorGlossStandardRows() : [];
 
         const typeOrder = (t) => t === '양산품' ? 0 : (t && String(t).startsWith('A')) ? 1 : t === '개발품' ? 2 : 3;
         const productsByCar = {};
@@ -4463,181 +4433,133 @@ var ProdStandardsModule = (function() {
             return '';
         };
 
-        // 그룹: car||color 단위로 집계 (색차/광택은 컬러 단위 기준)
-        const groupMap = new Map();
-        templates.forEach(t => {
-            const car = _normText(t.carModel || '');
-            if (!car) return;
-            const color = _normText(t.color || '');
-            if (!color) return;
-            const items = t.items || [];
-            const clItem = findItem(items, 'color_l');
-            const caItem = findItem(items, 'color_a');
-            const cbItem = findItem(items, 'color_b');
-            const glossItem = findItem(items, 'gloss');
-            if (!clItem && !caItem && !cbItem && !glossItem) return;
-            const key = car + '||' + color;
-            if (!groupMap.has(key)) groupMap.set(key, { car, color, entries: [] });
-            groupMap.get(key).entries.push({
-                partName: _normText(t.partName || '-'),
-                color_l: clItem, color_a: caItem, color_b: cbItem, gloss: glossItem,
-            });
-        });
-
-        if (!groupMap.size) {
+        if (!groups.length) {
             el.innerHTML = `<div style="text-align:center;padding:48px 20px;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
                 <span class="material-symbols-outlined" style="font-size:36px;display:block;margin-bottom:8px;">inventory_2</span>
-                <div style="font-size:.85rem;">초중종물 관리 &gt; 품목별 항목 기준에 등록된 데이터가 없습니다.</div>
+                <div style="font-size:.85rem;">도장 공정이 있는 제품(차종·컬러)이 없습니다. 제품 기본정보와 초중종물 관리 &gt; 품목별 기준을 확인하세요.</div>
             </div>`;
             return;
         }
 
-        // 불일치 감지 + 대표값 선택
-        const conflicts = [];
-        groupMap.forEach(g => {
-            const lRaws = new Set(g.entries.map(e => getRaw(e.color_l)).filter(Boolean));
-            const aRaws = new Set(g.entries.map(e => getRaw(e.color_a)).filter(Boolean));
-            const bRaws = new Set(g.entries.map(e => getRaw(e.color_b)).filter(Boolean));
-            const gRaws = new Set(g.entries.map(e => getRaw(e.gloss, true)).filter(Boolean));
-            const lC = lRaws.size > 1, aC = aRaws.size > 1, bC = bRaws.size > 1, gC = gRaws.size > 1;
-            g.conflict = lC || aC || bC || gC;
-            if (g.conflict) {
-                conflicts.push({ car: g.car, color: g.color, entries: g.entries,
-                    lC, aC, bC, gC, lRaws, aRaws, bRaws, gRaws });
-            }
-            // 대표값: 가장 많이 채워진 항목
-            const scored = g.entries.map(e => ({
-                e, score: [e.color_l, e.color_a, e.color_b, e.gloss].filter(i => i && _hasSpecValue(i)).length
-            })).sort((a, b) => b.score - a.score);
-            g.rep = scored[0].e;
-        });
+        const FIELDS = [
+            { id: 'l', label: '△L' },
+            { id: 'a', label: '△a' },
+            { id: 'b', label: '△b' },
+            { id: 'gloss', label: '광택' }
+        ];
 
         // 정렬: 양산 → A/S → 개발, 같은 품종 내 차종명순, 컬러순
-        const rows = [...groupMap.values()].sort((a, b) => {
-            const oa = typeOrder(carRepItemType(a.car)), ob = typeOrder(carRepItemType(b.car));
+        const rows = groups.slice().sort((a, b) => {
+            const oa = typeOrder(carRepItemType(a.carModel)), ob = typeOrder(carRepItemType(b.carModel));
             if (oa !== ob) return oa - ob;
-            const c = a.car.localeCompare(b.car, 'ko');
+            const c = a.carModel.localeCompare(b.carModel, 'ko');
             if (c !== 0) return c;
             return a.color.localeCompare(b.color, 'ko');
         });
-
-        // 차종별 rowspan 그룹 구성
         const carGroupsOrdered = [];
-        const seenCars = new Set();
         rows.forEach(r => {
-            if (!seenCars.has(r.car)) { seenCars.add(r.car); carGroupsOrdered.push({ car: r.car, rows: [] }); }
-            carGroupsOrdered[carGroupsOrdered.length - 1].rows.push(r);
+            const last = carGroupsOrdered[carGroupsOrdered.length - 1];
+            if (last && last.car === r.carModel) last.rows.push(r);
+            else carGroupsOrdered.push({ car: r.carModel, rows: [r] });
         });
 
+        const cellBase = 'padding:7px 12px;border:1px solid #e2e8f0;font-size:.8rem;white-space:nowrap;';
         const th = (txt, align = 'center') => `<th style="padding:7px 12px;border:1px solid #e2e8f0;font-size:.76rem;font-weight:700;text-align:${align};background:#f8fafc;white-space:nowrap;">${txt}</th>`;
-        const td = (val, align = 'center') => {
-            const s = `padding:7px 12px;border:1px solid #e2e8f0;font-size:.8rem;text-align:${align};white-space:nowrap;`;
-            return val ? `<td style="${s}">${_esc(val)}</td>` : `<td style="${s}color:#cbd5e1;">/ </td>`;
+        const valueTd = (r, f) => {
+            const v = r.values[f.id];
+            const conflict = r.conflicts[f.id];
+            const title = conflict ? ` title="품명별 값 불일치: ${_esc(conflict.join('  |  '))}"` : '';
+            const mark = conflict ? `<span style="margin-left:4px;color:#dc2626;font-size:.7rem;font-weight:700;">⚠</span>` : '';
+            if (!v) return `<td style="${cellBase}text-align:center;color:#cbd5e1;">-</td>`;
+            return `<td style="${cellBase}text-align:center;"${title}>${_esc(v)}${mark}</td>`;
+        };
+        const statusTd = (r) => {
+            const badge = (txt, bg) => `<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:center;white-space:nowrap;"><span style="font-size:.7rem;color:#fff;background:${bg};border-radius:6px;padding:1px 6px;font-weight:700;">${txt}</span></td>`;
+            const filled = FIELDS.filter(f => r.values[f.id]).length;
+            if (Object.keys(r.conflicts).length) return badge('불일치', '#dc2626');
+            if (filled === FIELDS.length) return badge('완료', '#16a34a');
+            if (filled) return badge('일부', '#2563eb');
+            return `<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:center;color:#94a3b8;font-size:.75rem;white-space:nowrap;">미입력</td>`;
         };
         const carCellStyle = `padding:7px 12px;border:1px solid #e2e8f0;font-size:.83rem;font-weight:800;color:#1e293b;background:#f1f5f9;white-space:nowrap;vertical-align:middle;text-align:left;`;
 
         const bodyRowsHtml = carGroupsOrdered.map(({ car, rows: carRows }) => {
-            const repType = carRepItemType(car);
-            const typeBadge = itemTypeBadge(repType);
+            const typeBadge = itemTypeBadge(carRepItemType(car));
             return carRows.map((r, idx) => {
                 const carCell = idx === 0
-                    ? `<td rowspan="${carRows.length}" style="${carCellStyle}">
-                            <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
-                                <span>${_esc(car)}</span>${typeBadge}
-                            </div>
-                       </td>` : '';
-                const conflictMark = r.conflict
-                    ? `<span style="margin-left:4px;color:#dc2626;font-size:.7rem;font-weight:700;vertical-align:middle;" title="값 불일치">⚠</span>` : '';
-                const allFilled = [r.rep.color_l, r.rep.color_a, r.rep.color_b, r.rep.gloss].every(i => i && _hasSpecValue(i));
-                const anyFilled = [r.rep.color_l, r.rep.color_a, r.rep.color_b, r.rep.gloss].some(i => i && _hasSpecValue(i));
-                const statusCell = r.conflict
-                    ? `<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:center;"><span style="font-size:.7rem;color:#fff;background:#dc2626;border-radius:6px;padding:1px 6px;font-weight:700;">불일치</span></td>`
-                    : allFilled
-                        ? `<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:center;"><span style="font-size:.7rem;color:#fff;background:#16a34a;border-radius:6px;padding:1px 6px;font-weight:700;">완료</span></td>`
-                        : anyFilled
-                            ? `<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:center;"><span style="font-size:.7rem;color:#fff;background:#2563eb;border-radius:6px;padding:1px 6px;font-weight:700;">일부</span></td>`
-                            : `<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:center;color:#94a3b8;font-size:.75rem;">미입력</td>`;
+                    ? `<td rowspan="${carRows.length}" style="${carCellStyle}"><span>${_esc(car)}</span>${typeBadge}</td>` : '';
+                const partNames = [...new Set(r.parts.map(p => p.partName))];
+                const partsText = partNames.join(', ');
                 return `<tr>
                     ${carCell}
-                    <td style="padding:7px 12px;border:1px solid #e2e8f0;font-size:.8rem;text-align:left;white-space:nowrap;">${_esc(r.color)}${conflictMark}</td>
-                    ${td(colorRangeStr(r.rep.color_l))}
-                    ${td(colorRangeStr(r.rep.color_a))}
-                    ${td(colorRangeStr(r.rep.color_b))}
-                    ${td(glossStr(r.rep.gloss))}
-                    ${statusCell}
+                    <td style="${cellBase}text-align:left;font-weight:700;">${_esc(r.color)}</td>
+                    ${FIELDS.map(f => valueTd(r, f)).join('')}
+                    ${statusTd(r)}
+                    <td style="${cellBase}text-align:left;color:#64748b;font-size:.74rem;max-width:360px;overflow:hidden;text-overflow:ellipsis;" title="${_esc(partsText)}">${partNames.length}종 · ${_esc(partsText)}</td>
                 </tr>`;
             }).join('');
         }).join('');
 
-        // 불일치 배너
-        const conflictBanner = conflicts.length ? `
-            <div style="margin-bottom:14px;padding:12px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#991b1b;font-size:.82rem;">
-                <div style="display:flex;align-items:center;gap:6px;font-weight:800;margin-bottom:4px;">
+        const conflictRows = rows.filter(r => Object.keys(r.conflicts).length);
+        const conflictBanner = conflictRows.length ? `
+            <div style="margin-bottom:14px;padding:10px 14px;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;color:#991b1b;font-size:.8rem;">
+                <div style="display:flex;align-items:center;gap:6px;font-weight:800;">
                     <span class="material-symbols-outlined" style="font-size:18px;">warning</span>
-                    동일 차종/컬러에서 색차·광택 값 불일치 ${conflicts.length}건
+                    같은 차종·컬러인데 품명별 기준값이 다른 항목 ${conflictRows.length}건 (⚠ 표시 셀에 마우스를 올리면 값 확인)
                 </div>
-                <div style="font-size:.74rem;color:#7f1d1d;margin-bottom:10px;">
-                    같은 차종·컬러에 속한 품명들의 기준값이 일치하지 않습니다.
-                    <strong>초중종물 관리 &gt; 품목별 항목 기준</strong>에서 수정하세요.
-                </div>
-                <div style="display:flex;flex-direction:column;gap:8px;">
-                ${conflicts.map(c => {
-                    const fields = [];
-                    if (c.lC) fields.push(`△L: ${[...c.lRaws].join(' vs ')}`);
-                    if (c.aC) fields.push(`△a: ${[...c.aRaws].join(' vs ')}`);
-                    if (c.bC) fields.push(`△b: ${[...c.bRaws].join(' vs ')}`);
-                    if (c.gC) fields.push(`광택: ${[...c.gRaws].join(' vs ')}`);
-                    return `<div style="background:#fff;border:1px solid #fecaca;border-radius:8px;padding:8px 12px;font-size:.78rem;">
-                        <div style="font-weight:700;margin-bottom:4px;color:#7f1d1d;">${_esc(c.car)} / ${_esc(c.color)}</div>
-                        <div style="color:#991b1b;margin-bottom:3px;">${fields.join(' · ')}</div>
-                        <div style="font-size:.72rem;color:#7f1d1d;">품명: ${c.entries.map(e => _esc(e.partName)).join(', ')}</div>
-                    </div>`;
-                }).join('')}
-                </div>
+                <div style="font-size:.74rem;color:#7f1d1d;margin-top:4px;">표에는 가장 많이 쓰인 값을 대표로 표시합니다. <strong>초중종물 관리 &gt; 품목별 기준</strong>에서 맞춰 주세요.</div>
             </div>` : '';
 
+        const filledCount = rows.filter(r => FIELDS.some(f => r.values[f.id])).length;
         const fmtDt = (iso) => { const d = new Date(iso), p = n => String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
         const historyHtml = `<div style="margin-top:28px;border-top:1px solid #e2e8f0;padding-top:16px;">
             <div style="font-size:.78rem;font-weight:700;color:#64748b;margin-bottom:8px;display:flex;align-items:center;gap:6px;">
                 <span class="material-symbols-outlined" style="font-size:15px;">history</span>업데이트 이력
             </div>
             ${history.length
-                ? `<table style="border-collapse:collapse;min-width:260px;">
+                ? `<table style="border-collapse:collapse;width:max-content;table-layout:auto;">
                     <thead><tr>
-                        <th style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.73rem;font-weight:700;background:#f8fafc;width:44px;">No</th>
-                        <th style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.73rem;font-weight:700;background:#f8fafc;">일시</th>
+                        <th style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.73rem;font-weight:700;background:#f8fafc;white-space:nowrap;">No</th>
+                        <th style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.73rem;font-weight:700;background:#f8fafc;white-space:nowrap;">일시</th>
                     </tr></thead>
                     <tbody>${history.map((h, i) => `<tr>
                         <td style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.78rem;text-align:center;color:#94a3b8;">${i+1}</td>
-                        <td style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.78rem;">${_esc(fmtDt(h.date))}</td>
+                        <td style="padding:5px 12px;border:1px solid #e2e8f0;font-size:.78rem;white-space:nowrap;">${_esc(fmtDt(h.date))}</td>
                     </tr>`).join('')}</tbody>
                    </table>`
                 : `<div style="font-size:.78rem;color:#94a3b8;">이력 없음</div>`}
         </div>`;
 
         el.innerHTML = `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
-                <div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
+                <div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                     <span class="material-symbols-outlined" style="font-size:14px;">link</span>
-                    상위 문서: <strong>초중종물 관리 &gt; 품목별 항목 기준</strong> · 색차(△L/a/b) / 광택
+                    데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 색차(△L/△a/△b) / 광택
+                    <span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filledCount}건 (임시 보기용)</span>
                 </div>
                 <button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._confirmColorGlossStdUpdate()" style="display:inline-flex;align-items:center;gap:6px;">
                     <span class="material-symbols-outlined" style="font-size:15px;">sync</span>값 업데이트
                 </button>
             </div>
             ${conflictBanner}
-            <table style="width:100%;border-collapse:collapse;">
-                <thead><tr>
-                    ${th('차종','left')}
-                    ${th('컬러','left')}
-                    ${th('색차 △L')}
-                    ${th('색차 △a')}
-                    ${th('색차 △b')}
-                    ${th('광택 G')}
-                    ${th('상태')}
-                </tr></thead>
-                <tbody>${bodyRowsHtml}</tbody>
-            </table>
+            <div style="overflow-x:auto;">
+                <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
+                    <thead><tr>
+                        ${th('차종','left')}
+                        ${th('컬러','left')}
+                        ${th('색차 △L')}
+                        ${th('색차 △a')}
+                        ${th('색차 △b')}
+                        ${th('광택')}
+                        ${th('상태')}
+                        ${th('적용 품명','left')}
+                    </tr></thead>
+                    <tbody>${bodyRowsHtml}</tbody>
+                </table>
+            </div>
+            <div style="margin-top:8px;font-size:.72rem;color:#94a3b8;">
+                △L/△a/△b는 표준색 대비 허용 공차(+상한 / −하한, 기준값이 있으면 함께 표시), 광택은 기준값 ± 허용오차입니다. '-'는 품목별 기준에 값이 없는 항목입니다.
+            </div>
             ${historyHtml}`;
     }
 
@@ -25204,6 +25126,63 @@ var ProdQualityModule = (function() {
             .filter(Boolean);
     }
 
+    /**
+     * 제조관리 표준 > 색차/광택 기준서 — 초중종물 품목별 기준을 차종·컬러 단위로 묶는다.
+     * 도장 공정 제품(품목별 기준 목록과 같은 공정별 컬러 해석)을 기준으로 행을 만들고,
+     * 같은 차종·컬러의 품명들 기준값(△L/△a/△b/광택)을 모아 대표값·불일치를 계산한다.
+     */
+    function getColorGlossStandardRows() {
+        const FIELDS = [
+            { id: 'l', key: 'color_l', re: /△L|ΔL|Luminosity/i },
+            { id: 'a', key: 'color_a', re: /△a|Δa/ },
+            { id: 'b', key: 'color_b', re: /△b|Δb/ },
+            { id: 'gloss', key: 'gloss', re: /광택|gloss/i }
+        ];
+        const pickItem = (items, f) => items.find(i => String(i.key || '') === f.key)
+            || items.find(i => f.re.test(`${i.key || ''} ${i.label || ''}`));
+        const valueText = (item) => {
+            if (!item) return '';
+            if (item.notApplicable === true) return '해당 없음';
+            return _composeRangeSpec(item) || '';
+        };
+        const groups = new Map();
+        _paintProcessProductRows('').forEach(p => {
+            if (!p.color) return;
+            const items = _productSpecItems(p.carModel, p.partName, p.color, {
+                fallbackToMaster: false,
+                paintProcess: p.paintProcess || '',
+                fallbackColors: p.fallbackColors || []
+            }) || [];
+            const key = `${p.carModel}||${p.color}`;
+            if (!groups.has(key)) groups.set(key, { carModel: p.carModel, color: p.color, itemTypes: new Set(), parts: [] });
+            const g = groups.get(key);
+            if (p.itemType) g.itemTypes.add(p.itemType);
+            const values = {};
+            FIELDS.forEach(f => { values[f.id] = valueText(pickItem(items, f)); });
+            if (!g.parts.some(x => x.partName === p.partName && x.paintProcess === (p.paintProcess || ''))) {
+                g.parts.push({ partName: p.partName, paintProcess: p.paintProcess || '', values });
+            }
+        });
+        return [...groups.values()].map(g => {
+            const values = {}, conflicts = {};
+            FIELDS.forEach(f => {
+                const counts = {};
+                g.parts.forEach(pt => { const v = pt.values[f.id]; if (v) counts[v] = (counts[v] || 0) + 1; });
+                const distinct = Object.keys(counts);
+                values[f.id] = distinct.sort((x, y) => counts[y] - counts[x])[0] || '';
+                if (distinct.length > 1) conflicts[f.id] = distinct;
+            });
+            return {
+                carModel: g.carModel,
+                color: g.color,
+                itemTypes: [...g.itemTypes],
+                parts: g.parts.sort((x, y) => x.partName.localeCompare(y.partName, 'ko')),
+                values,
+                conflicts
+            };
+        });
+    }
+
     function getMeasureHistoryRows(opts = {}) {
         const kind = opts.kind || 'colorGloss';
         const start = opts.start || '';
@@ -28372,6 +28351,7 @@ window.addEventListener('afterprint', () => {
         ,removeMeasureFilmData
         ,getMeasureHistoryRows
         ,getColorManagedCatalog
+        ,getColorGlossStandardRows
         ,getFilmManagedCatalog
         ,openMeasureHistory
         ,renderMeasureHistoryTable
