@@ -1268,17 +1268,63 @@ var PaintLayoutModule = (function () {
     min-height:100vh;
   }
 
-  @page { size: A3 landscape; margin: 8mm; }
+  @page { size: A3 landscape; margin: 0; }
+  .print-paper {
+    position:relative;
+    width:min(96vw, 1587px);
+    aspect-ratio:420 / 297;
+    background:#fff;
+    overflow:hidden;
+    box-shadow:0 4px 20px rgba(0,0,0,0.15);
+  }
+  .mes-print-frame-svg {
+    position:absolute; inset:0;
+    width:100%; height:100%;
+    pointer-events:none;
+    z-index:0;
+  }
+  .mes-print-logo {
+    position:absolute; left:42%; bottom:2.5%; width:16%; height:5.5%;
+    display:flex; align-items:flex-end; justify-content:center; gap:2%;
+    background:#fff; z-index:11;
+  }
+  .mes-print-logo img { display:block; object-fit:contain; }
+  .mes-print-logo-mark { width:23%; height:100%; }
+  .mes-print-logo-wordmark { width:75%; height:78%; margin-bottom:2%; }
+  #scaleWrap {
+    position:absolute; left:50%; top:47%;
+    width:${CANVAS_W}px; height:${CANVAS_H}px;
+    transform-origin:center center;
+    overflow:hidden;
+    border-radius:0;
+    box-shadow:none;
+    z-index:1;
+  }
+  #canvasInner {
+    position:absolute; top:0; left:0;
+    width:${CANVAS_W}px; height:${CANVAS_H}px;
+    background:#fff;
+  }
   @media print {
-    html, body { background:#fff !important; }
-    body { padding:0; justify-content:flex-start; }
+    html, body { width:420mm; height:297mm; background:#fff !important; }
+    body { padding:0; display:block; min-height:0; }
     .no-print { display:none !important; }
-    #scaleWrap { width:${CANVAS_W}px !important; height:${CANVAS_H}px !important; }
+    .print-paper {
+      width:420mm !important;
+      height:297mm !important;
+      min-width:420mm !important;
+      min-height:297mm !important;
+      box-shadow:none !important;
+    }
+    #scaleWrap {
+      width:${CANVAS_W}px !important;
+      height:${CANVAS_H}px !important;
+      transform:translate(-50%,-50%) scale(0.98) !important;
+    }
     #canvasInner {
       transform:none !important;
-      background-color:#d1d5db !important;
+      background:#fff !important;
     }
-    .footer-bar { margin-top:6px; }
   }
 
   .top-bar {
@@ -1288,25 +1334,6 @@ var PaintLayoutModule = (function () {
     font-size:12px; color:#64748b;
     background:#fff; border:1px solid #e2e8f0; border-radius:6px;
     padding:6px 12px;
-  }
-
-  #scaleWrap {
-    position:relative;
-    overflow:hidden;
-    flex-shrink:0;
-    border-radius:8px;
-    box-shadow:0 4px 20px rgba(0,0,0,0.15);
-  }
-
-  #canvasInner {
-    position:absolute; top:0; left:0;
-    width:${CANVAS_W}px; height:${CANVAS_H}px;
-    transform-origin:top left;
-    background:#d1d5db;
-    background-image:
-      linear-gradient(rgba(0,0,0,0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(0,0,0,0.04) 1px, transparent 1px);
-    background-size:50px 50px;
   }
 
   .footer-bar {
@@ -1331,13 +1358,17 @@ var PaintLayoutModule = (function () {
     <span>${today} 출력</span>
   </div>
 
-  <div id="scaleWrap">
-    <div id="canvasInner">${paintSvg}${boxesHtml}${arrowsSvg}</div>
-  </div>
+  <div class="print-paper" data-mes-print-design="manual">
+    ${PrintDesign.frameMarkup(true)}
 
-  <div class="footer-bar">
+    <div id="scaleWrap">
+      <div id="canvasInner">${paintSvg}${boxesHtml}${arrowsSvg}</div>
+    </div>
+    ${PrintDesign.logoMarkup()}
+  </div>
+  <div class="footer-bar no-print">
     <span>도료 보관 창고 &nbsp;LAY-OUT</span>
-    <button class="btn-print no-print" onclick="window.print()">
+    <button class="btn-print" onclick="window.print()">
       🖨 &nbsp;인쇄 / PDF 저장
     </button>
     <span>출력일: ${today}</span>
@@ -1346,19 +1377,13 @@ var PaintLayoutModule = (function () {
 <script>
 (function() {
   var CW = ${CANVAS_W}, CH = ${CANVAS_H};
-  var PAD = 24, TOP = 100, BOT = 60;
 
   function applyScale() {
-    var availW = window.innerWidth  - PAD;
-    var availH = window.innerHeight - TOP - BOT;
-    var scale  = Math.min(availW / CW, availH / CH, 1);
-
+    var paper = document.querySelector('.print-paper');
+    var scale = Math.min(paper.clientWidth * 0.88 / CW,
+                         paper.clientHeight * 0.82 / CH, 1);
     var wrap  = document.getElementById('scaleWrap');
-    var inner = document.getElementById('canvasInner');
-
-    wrap.style.width  = Math.round(CW * scale) + 'px';
-    wrap.style.height = Math.round(CH * scale) + 'px';
-    inner.style.transform = 'scale(' + scale + ')';
+    wrap.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
   }
 
   applyScale();

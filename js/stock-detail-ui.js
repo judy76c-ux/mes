@@ -245,7 +245,9 @@ var StockDetailUI = (function() {
                 ${lotCell}
                 ${adjustOnly
                     ? `<td style="text-align:right;white-space:nowrap;">
-                        <div style="font-weight:600;color:var(--text-muted);">±0</div>
+                        ${qty > 0 && !isOut
+                            ? `<div style="font-weight:600;color:var(--accent-green);">+${_formatStockQty(qty)}</div>`
+                            : `<div style="font-weight:600;color:var(--text-muted);">±0</div>`}
                         ${unmatchedHandled > 0 ? `<div style="font-size:0.68rem;color:var(--accent-red);font-weight:700;">미차감 −${_formatStockQty(unmatchedHandled)}</div>` : ''}
                        </td>`
                     : `<td style="text-align:right;font-weight:600;color:${isOut ? 'var(--accent-red)' : 'var(--accent-green)'};white-space:nowrap;">

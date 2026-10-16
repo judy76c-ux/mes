@@ -7815,24 +7815,29 @@ var LaserStandbyModule = (function() {
             ...((item.outRecords || []).map(r => ({ kind: 'out', ...r })))
         ];
 
-        // 미차감 처리(리셋 clear / 반영 absorb): 이력에 보정 기록만 남기고 입출고 델타는 0.
-        //  - clear  : 미차감만 0. 표시 재고 그대로.
-        //  - absorb : LOT에서 미차감분을 FIFO 차감(표시 재고 −N) + 미차감 −N.
-        // 어느 쪽도 "입출고 누적(입고−출고)"은 바꾸지 않으므로(원인 출고는 이미 이력에 있음)
-        // qty=0으로 넣어야 재생값과 표시 재고 검증(_computeReplayMismatch)이 그대로 맞는다.
-        // 예전에는 clear만 이력에 남겨서, 반영(absorb)으로 LOT이 줄어도 이력에 아무 흔적이
-        // 없어 "누가 언제 재고를 깎았는지" 추적이 안 되는 문제가 있었다.
+        // 미차감 처리(리셋 clear / 반영 absorb)도 이력에 보정 기록으로 남긴다.
+        //  - clear  : 미차감만 0, 표시 재고(LOT 합계) 그대로. 이력 재생값은 그동안 "표시 재고 − 미차감"
+        //             이었으므로, 리셋 행이 실제로 정리한 미차감만큼 더해야 재생값 = 표시 재고가 된다.
+        //             (qty=0으로 두면 리셋 직후 미차감 보정이 사라져 '이력과 재고 불일치'가 뜬다.)
+        //             정리 수량은 LOT 엔진이 그 시점에 실제로 정리한 값(clearedById)을 쓴다.
+        //  - absorb : LOT에서 미차감분을 FIFO 차감 + 미차감 −N. 입출고 누적은 그대로라 qty=0.
+        let clearedById = null;
         _getUnmatchedActionsForKey(key).forEach(function(act) {
             if (!act) return;
             const isAbsorb = act.unmatchedAction === 'absorb';
             if (!isAbsorb && act.unmatchedAction !== 'clear') return;
             const label = isAbsorb ? '미차감 반영' : '미차감 리셋';
             const stamp = act.createdAt || act.date || '';
+            let clearedQty = 0;
+            if (!isAbsorb) {
+                if (!clearedById) clearedById = (_buildLotBalanceRows(key, item).clearedById) || {};
+                clearedQty = Math.max(0, Number(clearedById[act.id || '']) || 0);
+            }
             allRows.push({
-                kind: 'adj',
+                kind: clearedQty > 0 ? 'in' : 'adj',
                 date: act.date || String(stamp).replace('T', ' ').slice(0, 16),
                 eventStamp: _eventStamp(stamp),
-                qty: 0,
+                qty: clearedQty,
                 unmatchedHandled: Math.max(0, Number(act.quantity) || 0),
                 sourceType: isAbsorb ? 'unmatched_absorb' : 'unmatched_clear',
                 sourceId: act.id || '',
@@ -8296,7 +8301,10 @@ var LaserStandbyModule = (function() {
             return remaining;
         }
 
-        function applyUnmatchedAction(action, quantity) {
+        // 리셋(clear)이 실제로 정리한 미차감 수량 — 이력 재생에서 리셋 행의 입고 수량으로 쓴다.
+        const clearedById = {};
+
+        function applyUnmatchedAction(action, quantity, actionId) {
             if (action !== 'clear' && action !== 'absorb') return;
             const declared = Math.max(0, Number(quantity) || 0);
             const amount = declared > 0 ? Math.min(declared, unmatched) : unmatched;
@@ -8304,6 +8312,7 @@ var LaserStandbyModule = (function() {
                 unmatched = 0;
                 return;
             }
+            if (action === 'clear' && actionId) clearedById[actionId] = (clearedById[actionId] || 0) + amount;
             if (action === 'absorb') {
                 // 반영은 과거 과다출고를 현재 재고에 반영하는 처리이므로,
                 // 미차감 수량이 LOT 잔량보다 커도 현재 보유 LOT을 전부 소진한다.
@@ -8451,6 +8460,7 @@ var LaserStandbyModule = (function() {
             events.push({
                 kind: 'unmatched',
                 stamp: stamp,
+                id: act.id || '',
                 action: act.unmatchedAction,
                 quantity: Number(act.quantity) || 0
             });
@@ -8481,7 +8491,7 @@ var LaserStandbyModule = (function() {
                 return;
             }
             if (ev.kind === 'unmatched') {
-                applyUnmatchedAction(ev.action, ev.quantity);
+                applyUnmatchedAction(ev.action, ev.quantity, ev.id);
             }
         });
 
@@ -8494,6 +8504,7 @@ var LaserStandbyModule = (function() {
                 qty: Math.round(row.qty * 1000) / 1000
             }));
         lots.unmatched = Math.round(unmatched * 1000) / 1000;
+        lots.clearedById = clearedById;
         return lots;
     }
 
