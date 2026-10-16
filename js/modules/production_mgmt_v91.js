@@ -25148,13 +25148,15 @@ var ProdQualityModule = (function() {
         const groups = new Map();
         _paintProcessProductRows('').forEach(p => {
             if (!p.color) return;
+            // A/S 품목은 색차/광택 기준서 대상에서 제외
+            if (String(p.itemType || '').startsWith('A')) return;
             const items = _productSpecItems(p.carModel, p.partName, p.color, {
                 fallbackToMaster: false,
                 paintProcess: p.paintProcess || '',
                 fallbackColors: p.fallbackColors || []
             }) || [];
-            // 색차(△L/△a/△b) 관리항목이 없는 품명은 기준서 대상이 아니므로 제외
-            if (!FIELDS.slice(0, 3).some(f => pickItem(items, f))) return;
+            // 색차(△L/△a/△b) 관리항목이 없거나 모두 '해당 없음'인 품명은 기준서 대상이 아니므로 제외
+            if (!FIELDS.slice(0, 3).some(f => { const it = pickItem(items, f); return it && it.notApplicable !== true; })) return;
             const key = `${p.carModel}||${p.color}`;
             if (!groups.has(key)) groups.set(key, { carModel: p.carModel, color: p.color, itemTypes: new Set(), parts: [] });
             const g = groups.get(key);
