@@ -2103,16 +2103,12 @@ var ProdStandardsModule = (function() {
         const def = _customStdDefs.find(d => d.id === id);
         if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
         const imgData = await _loadCustomStdImage(id);
-        const zoneId = 'cstdPasteZone_' + id;
-        const uploadBtn = _processStandardMoveEdit
-            ? `<button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._armCustomStdPaste('${_jsArg(id)}','${_jsArg(zoneId)}')"
-                style="display:inline-flex;align-items:center;gap:6px;">
-                <span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 이미지 업로드 (Ctrl+V)
-               </button>`
-            : '';
+        const printBtn = `<button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._printCustomUploadStd('${_jsArg(id)}')"
+            style="display:inline-flex;align-items:center;gap:6px;">
+            <span class="material-symbols-outlined" style="font-size:15px;">print</span> 인쇄
+           </button>`;
         const body = `
             <div>
-                <div id="${zoneId}" tabindex="0" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;" aria-hidden="true"></div>
                 ${imgData
                     ? `<div style="text-align:center;">
                            <img src="${imgData}" alt="${_esc(def.title)}"
@@ -2129,9 +2125,36 @@ var ProdStandardsModule = (function() {
         UIUtils.showModal(
             def.title,
             body,
-            `${uploadBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
+            `${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
             'xl'
         );
+    }
+
+    async function _printCustomUploadStd(id) {
+        const def = _customStdDefs.find(d => d.id === id);
+        const imgData = await _loadCustomStdImage(id);
+        if (!def || !imgData) {
+            UIUtils.toast('인쇄할 기준서 이미지가 없습니다.', 'warning');
+            return;
+        }
+        const win = window.open('', 'custom_standard_print', 'width=1200,height=900');
+        if (!win) {
+            UIUtils.toast('인쇄 창을 열 수 없습니다.', 'warning');
+            return;
+        }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(def.title)}</title>
+            <style>
+                @page { size: A4 landscape; margin: 4mm; }
+                html,body { margin:0; padding:0; background:#fff; }
+                body { display:flex; align-items:flex-start; justify-content:center; }
+                img { display:block; max-width:289mm; max-height:202mm; width:auto; height:auto; object-fit:contain; }
+            </style></head><body><img src="${imgData}" alt="${_esc(def.title)}"></body></html>`);
+        win.document.close();
+        win.focus();
+        const img = win.document.querySelector('img');
+        if (img) img.onload = () => win.print();
+        else win.print();
     }
 
     function _armCustomStdPaste(id, zoneId) {
@@ -2208,7 +2231,11 @@ var ProdStandardsModule = (function() {
                     <button class="btn btn-sm btn-outline" onclick="ProdStandardsModule._webStdAddSection('table')" style="display:inline-flex;align-items:center;gap:4px;font-size:.78rem;">
                         <span class="material-symbols-outlined" style="font-size:14px;">table</span>표
                     </button>
+                    <button class="btn btn-sm btn-outline" onclick="ProdStandardsModule._webStdOpenDbPicker()" style="display:inline-flex;align-items:center;gap:4px;font-size:.78rem;border-color:#7c3aed;color:#6d28d9;">
+                        <span class="material-symbols-outlined" style="font-size:14px;">database</span>DB에서 불러오기
+                    </button>
                 </div>
+                <div id="webStdDbPicker"></div>
                 <div id="webStdSectionsBody" style="display:flex;flex-direction:column;gap:8px;">
                     ${_buildWebStdSectionsHtml(_webStdEditorSections)}
                 </div>
@@ -2322,7 +2349,7 @@ var ProdStandardsModule = (function() {
         let added = 0;
         let removed = 0;
         _webStdEditorSections.forEach(section => {
-            if (section.type !== 'table') return;
+            if (section.type !== 'table' || section.dbSource) return;
             const headers = section.headers || [];
             const carCol = headers.findIndex(header => String(header || '').replace(/\s/g, '') === '차종');
             const partCol = headers.findIndex(header => String(header || '').replace(/\s/g, '') === '품명');
@@ -2433,7 +2460,7 @@ var ProdStandardsModule = (function() {
             } catch (e) { continue; }
             const sections = Array.isArray(content) ? content : [];
             for (const section of sections) {
-                if (section.type !== 'table') continue;
+                if (section.type !== 'table' || section.dbSource) continue;
                 const headers = section.headers || [];
                 const carCol = headers.findIndex(h => String(h || '').replace(/\s/g, '') === '차종');
                 const partCol = headers.findIndex(h => String(h || '').replace(/\s/g, '') === '품명');
@@ -2633,16 +2660,25 @@ var ProdStandardsModule = (function() {
                     ).join('')}</tr>`
                 ).join('');
                 const _hdrKeys = (sec.headers || []).map(h => String(h || '').replace(/\s/g, ''));
-                const mergeBtn = (_hdrKeys.includes('차종') && _hdrKeys.includes('품명'))
+                const dbLabel = sec.dbSource ? (_webStdDbSources()[sec.dbSource.source]?.label || 'DB') : '';
+                const dbBadge = sec.dbSource
+                    ? `<span style="font-size:.68rem;font-weight:700;color:#6d28d9;background:#ede9fe;border-radius:4px;padding:1px 6px;" title="불러온 시각: ${_esc(String(sec.dbSource.importedAt || '').slice(0, 16).replace('T', ' '))}">${_esc(dbLabel)}에서 불러옴${sec.dbSource.keyword ? ' · 검색어 "' + _esc(sec.dbSource.keyword) + '"' : ''}</span>`
+                    : '';
+                const reloadBtn = sec.dbSource
+                    ? `<button type="button" onclick="ProdStandardsModule._webStdReloadDbTable(${idx})" title="DB의 현재 값으로 표를 다시 채웁니다"
+                           style="font-size:.7rem;padding:2px 7px;border:1px solid #c4b5fd;border-radius:4px;background:#f5f3ff;color:#6d28d9;cursor:pointer;line-height:1.4;">DB 다시 불러오기</button>`
+                    : '';
+                const mergeBtn = (!sec.dbSource && _hdrKeys.includes('차종') && _hdrKeys.includes('품명'))
                     ? `<button type="button" onclick="ProdStandardsModule._webStdMergeSimilarRows(${idx})" title="컬러만 다른 유사 품목을 한 행으로 병합"
                            style="font-size:.7rem;padding:2px 7px;border:1px solid #93c5fd;border-radius:4px;background:#eff6ff;color:#1d4ed8;cursor:pointer;line-height:1.4;">유사 품목 병합</button>`
                     : '';
                 return `<div style="border:1px solid #e2e8f0;border-radius:6px;overflow:hidden;">
                     <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 8px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;flex-wrap:wrap;gap:4px;">
-                        <span style="font-size:.75rem;font-weight:700;color:#64748b;display:flex;align-items:center;gap:4px;"><span class="material-symbols-outlined" style="font-size:13px;">table</span>표 (${cols}열)
+                        <span style="font-size:.75rem;font-weight:700;color:#64748b;display:flex;align-items:center;gap:4px;"><span class="material-symbols-outlined" style="font-size:13px;">table</span>표 (${cols}열) ${dbBadge}
                             <span data-sel-hint="${idx}" style="font-weight:400;color:#94a3b8;">· 드래그 또는 Ctrl+클릭으로 여러 셀 선택 후 Ctrl+C / Ctrl+V</span>
                         </span>
                         <div style="display:flex;align-items:center;gap:4px;">
+                            ${reloadBtn}
                             ${mergeBtn}
                             <button type="button" onclick="ProdStandardsModule._webStdTableAddRow(${idx})" style="font-size:.7rem;padding:2px 7px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;line-height:1.4;">+ 행</button>
                             <button type="button" onclick="ProdStandardsModule._webStdTableRemoveRow(${idx})" style="font-size:.7rem;padding:2px 7px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;line-height:1.4;">- 행</button>
@@ -2676,7 +2712,7 @@ var ProdStandardsModule = (function() {
                            title="편집 화면에서만 보이는 병합 기준 입력 열입니다. 값을 입력하면 유사 품목 병합 시 이 값 기준으로 묶입니다."
                            style="${style}background:#fffbeb;color:#92400e;">`;
         }
-        if (header !== '차종' && header !== '품명') {
+        if ((header !== '차종' && header !== '품명') || sec.dbSource) {
             return `<input ${common} value="${_esc(value || '')}" style="${style}">`;
         }
 
@@ -2741,7 +2777,7 @@ var ProdStandardsModule = (function() {
             .filter(product => _pfmeaProductProcesses(product).includes(targetProcess))
             .map(product => `${String(product.carModel || '').trim().toUpperCase()}||${String(product.partName || '').trim().toUpperCase()}`));
         _webStdEditorSections.forEach(section => {
-            if (section.type !== 'table') return;
+            if (section.type !== 'table' || section.dbSource) return;
             const headers = section.headers || [];
             const lineCol = headers.findIndex(header => String(header || '').replace(/\s/g, '') === '라인');
             const carCol = headers.findIndex(header => String(header || '').replace(/\s/g, '') === '차종');
@@ -2969,6 +3005,175 @@ var ProdStandardsModule = (function() {
             });
         }
         _webStdRenderSections();
+    }
+
+    // ── DB에서 불러오기: MES 마스터 데이터를 WEB 기준서 표로 가져온다 ─────────
+    // 가져온 표는 불러온 시점의 값이 복사된 일반 표(dbSource 표시)로, 이후 손으로 고칠 수 있다.
+    // 제품 라인 자동 동기화(차종/품명 추가·제거)의 대상에서는 빠진다.
+    const _WEB_STD_DEFECT_TYPE_LABELS = { injection: '사출', plating: '도금', painting: '도장', laser: '레이져', printing: '인쇄' };
+
+    function _webStdDbSources() {
+        return {
+            paint_materials: {
+                label: '도료 마스터', store: DB.STORES.PAINT_MATERIALS,
+                fields: [
+                    { key: 'name', label: '도료명', def: true },
+                    { key: 'manufacturer', label: '제조사', def: true },
+                    { key: 'supplier', label: '공급사' },
+                    { key: 'paintType', label: '도료 종류', def: true },
+                    { key: 'paintSpec', label: '사양', def: true },
+                    { key: 'packUnit', label: '포장 단위', def: true },
+                    { key: 'shelfLife', label: '유효기간', def: true },
+                    { key: 'itemType', label: '구분' },
+                    { key: 'usage', label: '용도' },
+                    { key: 'feature', label: '특징' },
+                    { key: 'carModel', label: '차종' },
+                    { key: 'customer', label: '고객사' }
+                ]
+            },
+            products: {
+                label: '제품 마스터', store: DB.STORES.PRODUCTS,
+                fields: [
+                    { key: 'carModel', label: '차종', def: true },
+                    { key: 'partName', label: '품명', def: true },
+                    { key: 'color', label: '컬러', def: true },
+                    { key: 'itemType', label: '구분', def: true },
+                    { key: 'processes', label: '제조공정', def: true, get: p => _pfmeaProductProcesses(p).join(', ') },
+                    { key: 'customer', label: '고객사' },
+                    { key: 'packUnit', label: '포장 단위' },
+                    { key: 'code', label: '품번' }
+                ]
+            },
+            defect_types: {
+                label: '불량 유형', store: DB.STORES.DEFECT_TYPES,
+                fields: [
+                    { key: 'type', label: '공정', def: true, get: d => _WEB_STD_DEFECT_TYPE_LABELS[d.type] || '기타' },
+                    { key: 'name', label: '불량명', def: true },
+                    { key: 'description', label: '설명', def: true },
+                    { key: 'countermeasure', label: '대책' }
+                ]
+            }
+        };
+    }
+
+    function _webStdBuildDbTable(sourceKey, fieldKeys, keyword) {
+        const source = _webStdDbSources()[sourceKey];
+        if (!source) return null;
+        const fields = fieldKeys.map(key => source.fields.find(f => f.key === key)).filter(Boolean);
+        if (!fields.length) return null;
+        const kw = String(keyword || '').trim().toLowerCase();
+        const seen = new Set();
+        const rows = [];
+        (Storage.getAll(source.store) || []).forEach(record => {
+            const row = fields.map(f => String((f.get ? f.get(record) : record[f.key]) ?? '').trim());
+            if (row.every(cell => !cell)) return;
+            if (kw && !row.some(cell => cell.toLowerCase().includes(kw))) return;
+            const key = row.join('\u0001');
+            if (seen.has(key)) return;
+            seen.add(key);
+            rows.push(row);
+        });
+        rows.sort((a, b) => {
+            for (let i = 0; i < a.length; i++) {
+                const cmp = a[i].localeCompare(b[i], 'ko', { numeric: true });
+                if (cmp) return cmp;
+            }
+            return 0;
+        });
+        return { headers: fields.map(f => f.label), rows, fields: fields.map(f => f.key) };
+    }
+
+    function _webStdOpenDbPicker(sourceKey) {
+        const el = document.getElementById('webStdDbPicker');
+        if (!el) return;
+        const sources = _webStdDbSources();
+        const key = sources[sourceKey] ? sourceKey : 'paint_materials';
+        const source = sources[key];
+        el.innerHTML = `
+            <div style="margin-bottom:12px;padding:10px 12px;border:1px solid #c4b5fd;border-radius:8px;background:#f5f3ff;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                    <span style="font-size:.8rem;font-weight:800;color:#6d28d9;white-space:nowrap;">데이터</span>
+                    <select id="webStdDbSource" class="form-select" onchange="ProdStandardsModule._webStdOpenDbPicker(this.value)"
+                            style="width:160px;height:32px;font-size:.8rem;">
+                        ${Object.entries(sources).map(([k, s]) => `<option value="${k}" ${k === key ? 'selected' : ''}>${_esc(s.label)}</option>`).join('')}
+                    </select>
+                    <span style="font-size:.8rem;font-weight:800;color:#6d28d9;white-space:nowrap;margin-left:6px;">검색어</span>
+                    <input id="webStdDbKeyword" class="form-input" placeholder="포함된 행만 (선택)" oninput="ProdStandardsModule._webStdDbPickerPreview()"
+                           style="width:180px;height:32px;font-size:.8rem;">
+                    <span id="webStdDbCount" style="font-size:.76rem;color:#6d28d9;font-weight:700;"></span>
+                </div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px 14px;margin-bottom:10px;">
+                    ${source.fields.map(f => `
+                        <label style="display:inline-flex;align-items:center;gap:4px;font-size:.78rem;white-space:nowrap;cursor:pointer;">
+                            <input type="checkbox" data-db-field="${f.key}" ${f.def ? 'checked' : ''} onchange="ProdStandardsModule._webStdDbPickerPreview()" style="accent-color:#7c3aed;">${_esc(f.label)}
+                        </label>`).join('')}
+                </div>
+                <div style="display:flex;gap:6px;justify-content:flex-end;">
+                    <button type="button" class="btn btn-secondary btn-sm" onclick="ProdStandardsModule._webStdCloseDbPicker()">닫기</button>
+                    <button type="button" class="btn btn-primary btn-sm" onclick="ProdStandardsModule._webStdImportDbTable()"
+                            style="background:#7c3aed;border-color:#7c3aed;display:inline-flex;align-items:center;gap:4px;">
+                        <span class="material-symbols-outlined" style="font-size:14px;">add</span>표로 추가
+                    </button>
+                </div>
+            </div>`;
+        _webStdDbPickerPreview();
+    }
+
+    function _webStdDbPickerState() {
+        const sourceKey = document.getElementById('webStdDbSource')?.value || '';
+        const keyword = document.getElementById('webStdDbKeyword')?.value || '';
+        const fieldKeys = [...document.querySelectorAll('#webStdDbPicker [data-db-field]')]
+            .filter(cb => cb.checked).map(cb => cb.dataset.dbField);
+        return { sourceKey, keyword, fieldKeys };
+    }
+
+    function _webStdDbPickerPreview() {
+        const countEl = document.getElementById('webStdDbCount');
+        if (!countEl) return;
+        const { sourceKey, keyword, fieldKeys } = _webStdDbPickerState();
+        const table = _webStdBuildDbTable(sourceKey, fieldKeys, keyword);
+        countEl.textContent = table ? `${table.rows.length}행 · ${table.headers.length}열` : '열을 1개 이상 선택하세요';
+    }
+
+    function _webStdCloseDbPicker() {
+        const el = document.getElementById('webStdDbPicker');
+        if (el) el.innerHTML = '';
+    }
+
+    function _webStdImportDbTable() {
+        const { sourceKey, keyword, fieldKeys } = _webStdDbPickerState();
+        const table = _webStdBuildDbTable(sourceKey, fieldKeys, keyword);
+        if (!table) { UIUtils.toast('표에 넣을 열을 1개 이상 선택하세요.', 'warning'); return; }
+        if (!table.rows.length) { UIUtils.toast('조건에 맞는 데이터가 없습니다.', 'warning'); return; }
+        _webStdSyncEditorState();
+        _webStdEditorSections.push({
+            type: 'table',
+            headers: table.headers,
+            rows: table.rows,
+            dbSource: { source: sourceKey, fields: table.fields, keyword: String(keyword || '').trim(), importedAt: new Date().toISOString() }
+        });
+        _webStdCloseDbPicker();
+        _webStdRenderSections();
+        const label = _webStdDbSources()[sourceKey]?.label || '';
+        UIUtils.toast(`${label}에서 ${table.rows.length}행을 불러왔습니다. 저장 버튼을 눌러야 반영됩니다.`, 'success');
+    }
+
+    // 불러온 표를 현재 DB 값으로 다시 채운다. 직접 고친 셀 값은 덮어쓴다(머리글 이름은 유지).
+    function _webStdReloadDbTable(secIdx) {
+        _webStdSyncEditorState();
+        const sec = _webStdEditorSections[secIdx];
+        const src = sec && sec.dbSource;
+        if (!src) return;
+        if (!confirm('DB의 현재 값으로 표를 다시 채웁니다.\n표에서 직접 고친 값은 사라집니다. 계속할까요?')) return;
+        const table = _webStdBuildDbTable(src.source, src.fields || [], src.keyword);
+        if (!table) { UIUtils.toast('불러올 데이터 정의를 찾을 수 없습니다.', 'error'); return; }
+        const headers = table.headers.map((h, i) => String((sec.headers || [])[i] || '').trim() || h);
+        sec.headers = headers;
+        sec.rows = table.rows.length ? table.rows : [Array(headers.length).fill('')];
+        src.fields = table.fields;
+        src.importedAt = new Date().toISOString();
+        _webStdRenderSections();
+        UIUtils.toast(`DB에서 ${table.rows.length}행을 다시 불러왔습니다. 저장 버튼을 눌러야 반영됩니다.`, 'success');
     }
 
     function _webStdRemoveSection(idx) {
@@ -3202,9 +3407,11 @@ var ProdStandardsModule = (function() {
             const buttonReset = _processStandardMoveEdit ? '' : 'appearance:none;width:100%;font:inherit;';
             const kind = std.linkKind || (std.templateId || '').split(':')[0] || 'page';
             const target = std.linkTarget || (std.templateId || '').split(':').slice(1).join(':');
-            const clickAction = kind === 'custom-web'
-                ? `ProdStandardsModule._openCustomWebStdViewer('${_jsArg(target)}','${_jsArg(process)}')`
-                : std.action;
+            const clickAction = kind === 'custom-upload'
+                ? `ProdStandardsModule._openCustomUploadStdViewer('${_jsArg(target)}')`
+                : kind === 'custom-web'
+                    ? `ProdStandardsModule._openCustomWebStdViewer('${_jsArg(target)}','${_jsArg(process)}')`
+                    : (std.action || `ProdStandardsModule._openProcessStandardItem('${_jsArg(kind)}','${_jsArg(target)}','${_jsArg(std.linkLine || '')}')`);
             return `
             <${tagStart} ${_processStandardMoveEdit ? `draggable="true" ondragstart="ProdStandardsModule._stdMenuDragStart('${_jsArg(std.id)}',event)" ${dropAttrs(process, station, std.id)}` : ''}
                 data-std-link-kind="${_esc(kind)}"
@@ -3221,11 +3428,6 @@ var ProdStandardsModule = (function() {
                     <span style="font-size:.6rem;background:${std.badgeColor || std.accent};color:#fff;border-radius:3px;padding:1px 4px;font-weight:700;white-space:nowrap;">
                         ${std.count == null ? std.badge : `${std.count.toLocaleString()}건`}
                     </span>
-                    ${_processStandardMoveEdit && std.linkKind === 'custom-upload' ? `<button type="button" title="이미지 업로드" onclick="event.stopPropagation();ProdStandardsModule._openCustomUploadStdViewer('${_jsArg(std.linkTarget)}')"
-                        style="border:1px solid rgba(37,99,235,.35);background:#fff;color:#2563eb;border-radius:4px;
-                               width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;">
-                        <span class="material-symbols-outlined" style="font-size:12px;">upload_file</span>
-                    </button>` : ''}
                     ${_processStandardMoveEdit && std.linkKind === 'custom-web' ? `<button type="button" title="내용 편집" onclick="event.stopPropagation();ProdStandardsModule._openCustomWebStdEditor('${_jsArg(std.linkTarget)}','${_jsArg(process)}')"
                         style="border:1px solid rgba(13,148,136,.35);background:#fff;color:#0d9488;border-radius:4px;
                                width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;">
@@ -12942,6 +13144,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _stationDragOver,
         _stationDrop,
         _openCustomUploadStdViewer,
+        _printCustomUploadStd,
         _armCustomStdPaste,
         _handleNewCustomStdPaste,
         _handleNewCustomStdFile,
@@ -12949,6 +13152,11 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _openCustomWebStdEditor,
         _confirmColorGlossStdUpdate,
         _webStdAddSection,
+        _webStdOpenDbPicker,
+        _webStdDbPickerPreview,
+        _webStdCloseDbPicker,
+        _webStdImportDbTable,
+        _webStdReloadDbTable,
         _webStdRemoveSection,
         _webStdMoveSection,
         _webStdTableAddRow,
