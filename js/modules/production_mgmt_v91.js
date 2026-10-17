@@ -496,6 +496,7 @@ var ProdStandardsModule = (function() {
     let _extraRows   = [];   // 추가 파라미터 행 [{ key, label, unit }]
     let _pendingDrawing = null; // 업로드 대기 중인 도면 { name, data(base64) }
     const PROCESS_STANDARD_MENU_LAYOUT_KEY = 'processStandardMenuLayout';
+    const PROCESS_STANDARD_MENU_LAYOUT_DOC_KEY = 'process_standard_menu_layout_v1';
     let _processStandardMenuLayout = null;
     let _processStandardMenuLayoutLoaded = false;
     let _processStandardMenuLayoutDirty = false;
@@ -1308,11 +1309,13 @@ var ProdStandardsModule = (function() {
         if (_processStandardMenuLayoutLoaded) return;
         _processStandardMenuLayoutLoaded = true;
         Promise.all([
+            Storage.getConfigDoc(PROCESS_STANDARD_MENU_LAYOUT_DOC_KEY),
             Storage.getConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY),
             Storage.getConfigValue(CUSTOM_STD_DEFS_KEY),
             Storage.getConfigValue('paint_common_standards_v1'),
             Storage.getConfigValue('paint_common_migrated_v1')
-        ]).then(([saved, customDefs, commonStandards, commonMigrated]) => {
+        ]).then(([savedDoc, savedLegacy, customDefs, commonStandards, commonMigrated]) => {
+            const saved = Array.isArray(savedDoc) ? savedDoc : savedLegacy;
             // 초기 설정을 읽는 동안 사용자가 기준서를 추가했으면
             // 늦게 도착한 서버 응답으로 방금 추가한 배치를 덮어쓰지 않는다.
             if (Array.isArray(saved) && !_processStandardMenuLayoutDirty) _processStandardMenuLayout = saved;
@@ -1364,7 +1367,7 @@ var ProdStandardsModule = (function() {
     function _saveProcessStandardMenuLayout(nextLayout) {
         _processStandardMenuLayout = nextLayout;
         _processStandardMenuLayoutDirty = true;
-        Storage.setConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY, nextLayout).catch(err => {
+        Storage.setConfigDoc(PROCESS_STANDARD_MENU_LAYOUT_DOC_KEY, nextLayout).catch(err => {
             console.error('Process standard menu layout save failed:', err);
             UIUtils.toast('메뉴 배치 저장 실패', 'error');
         });
@@ -2061,10 +2064,10 @@ var ProdStandardsModule = (function() {
         });
     }
 
-    function _standardTargetProcesses(process) {
-        return process === '도장(A)' || process === '도장(B)'
-            ? ['도장(A)', '도장(B)']
-            : [process];
+    // 기준서 메뉴에서 "+ 기준서"를 누른 공정에만 추가한다 (도장(A)/(B) 연동 없음).
+    // 같은 이름의 문서 유형용 _standardTargetProcesses 가 아래에 따로 있어 이름이 겹치면 이 함수가 덮어써지므로 이름을 분리했다.
+    function _menuStandardTargetProcesses(process) {
+        return [process];
     }
 
     function _deleteCustomStandard(templateId) {
@@ -2211,7 +2214,7 @@ var ProdStandardsModule = (function() {
         const groups = _processStandardLayout();
         const current = _flattenProcessStandardLayout(groups);
         const next = [...savedRows];
-        _standardTargetProcesses(process).forEach(targetProcess => {
+        _menuStandardTargetProcesses(process).forEach(targetProcess => {
             const alreadyAdded = next.some(row => row.process === targetProcess
                 && row.station === station && row.templateId === templateId);
             if (!alreadyAdded) {
@@ -2229,9 +2232,7 @@ var ProdStandardsModule = (function() {
         _saveProcessStandardMenuLayout(next);
         UIUtils.closeModal();
         _refreshProcessStandardStatus();
-        UIUtils.toast((process === '도장(A)' || process === '도장(B)')
-            ? '도장(A)·도장(B)에 공통 기준서가 등록되었습니다.'
-            : '기준서가 등록되었습니다.', 'success');
+        UIUtils.toast(`${process} / ${station} 기준서가 등록되었습니다.`, 'success');
     }
 
     function _removeCommonProcessStandardMenuItem(station, templateId) {
@@ -2266,7 +2267,7 @@ var ProdStandardsModule = (function() {
 
     function _resetProcessStandardMenuLayout() {
         _processStandardMenuLayout = [];
-        Storage.setConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY, []).catch(() => {});
+        Storage.setConfigDoc(PROCESS_STANDARD_MENU_LAYOUT_DOC_KEY, []).catch(() => {});
         _refreshProcessStandardStatus();
         UIUtils.toast('기준서 메뉴 배치를 초기화했습니다.', 'success');
     }
@@ -2509,6 +2510,10 @@ var ProdStandardsModule = (function() {
         const selected = new Set(order);
         const keyword = String((query && query.keyword) || '');
         const groupBy = Array.isArray(query && query.groupBy) ? query.groupBy : [];
+        const excludes = (Array.isArray(query && query.excludes) ? query.excludes : [])
+            .filter(rule => rule && validKeys.has(rule.field) && String(rule.value || '').trim())
+            .map(rule => ({ field: rule.field, value: String(rule.value).trim() }));
+        el._dbqExcludes = excludes;
         const cid = _jsArg(containerId);
         el.innerHTML = `
             <div style="padding:10px 12px;border:1px solid #c4b5fd;border-radius:8px;background:#f5f3ff;">
@@ -2543,7 +2548,20 @@ var ProdStandardsModule = (function() {
                             ${source.fields.map(f => `<option value="${f.key}" ${groupBy[n] === f.key ? 'selected' : ''}>${n === 0 ? '1차' : '2차'}: ${_esc(f.label)}</option>`).join('')}
                         </select>`).join('')}
                 </div>
+                <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #c4b5fd;">
+                    <div style="font-size:.8rem;font-weight:800;color:#6d28d9;margin-bottom:6px;">조회 예외 <span style="font-weight:500;color:#7c3aed;">(해당 값을 포함한 행 제외)</span></div>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <select data-dbq="exclude-field" class="form-select" style="width:140px;height:30px;font-size:.78rem;">
+                            ${source.fields.map(f => `<option value="${f.key}">${_esc(f.label)}</option>`).join('')}
+                        </select>
+                        <input data-dbq="exclude-value" class="form-input" placeholder="제외할 값 입력" style="width:190px;height:30px;font-size:.78rem;"
+                               onkeydown="if(event.key==='Enter'){event.preventDefault();ProdStandardsModule._dbQueryAddExclude('${cid}');}">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="ProdStandardsModule._dbQueryAddExclude('${cid}')" style="height:30px;font-size:.75rem;">+ 예외 추가</button>
+                    </div>
+                    <div data-dbq="exclude-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;"></div>
+                </div>
             </div>`;
+        _dbQueryRenderExcludes(containerId);
         _dbQueryPickerPreview(containerId);
     }
 
@@ -2563,7 +2581,55 @@ var ProdStandardsModule = (function() {
         const order = (el._dbqOrder || []).filter(k => checked.has(k) && valid.has(k));
         checked.forEach(k => { if (valid.has(k) && !order.includes(k)) order.push(k); });
         el._dbqOrder = order;
-        return { source, fields: order.slice(), keyword, groupBy };
+        const excludes = (Array.isArray(el._dbqExcludes) ? el._dbqExcludes : [])
+            .filter(rule => rule && valid.has(rule.field) && String(rule.value || '').trim())
+            .map(rule => ({ field: rule.field, value: String(rule.value).trim() }));
+        return { source, fields: order.slice(), keyword, groupBy, excludes };
+    }
+
+    function _dbQueryRenderExcludes(containerId) {
+        const el = document.getElementById(containerId);
+        const box = el && el.querySelector('[data-dbq="exclude-list"]');
+        if (!box) return;
+        const sourceKey = el.querySelector('[data-dbq="source"]')?.value || '';
+        const source = _webStdDbSources()[sourceKey];
+        const label = key => source?.fields.find(field => field.key === key)?.label || key;
+        const rules = Array.isArray(el._dbqExcludes) ? el._dbqExcludes : [];
+        box.innerHTML = rules.length ? rules.map((rule, index) => `
+            <span style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border:1px solid #fca5a5;border-radius:12px;background:#fff1f2;color:#be123c;font-size:.74rem;font-weight:700;">
+                ${_esc(label(rule.field))}: ${_esc(rule.value)}
+                <button type="button" title="예외 삭제" onclick="ProdStandardsModule._dbQueryRemoveExclude('${_jsArg(containerId)}',${index})"
+                    style="border:0;background:transparent;color:#e11d48;cursor:pointer;padding:0;font-size:13px;line-height:1;">×</button>
+            </span>`).join('') : '<span style="font-size:.74rem;color:#94a3b8;">등록된 조회 예외가 없습니다.</span>';
+    }
+
+    function _dbQueryAddExclude(containerId) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const fieldEl = el.querySelector('[data-dbq="exclude-field"]');
+        const valueEl = el.querySelector('[data-dbq="exclude-value"]');
+        const field = fieldEl?.value || '';
+        const value = String(valueEl?.value || '').trim();
+        if (!field || !value) {
+            UIUtils.toast('조회에서 제외할 열과 값을 입력해 주세요.', 'warning');
+            return;
+        }
+        const rules = Array.isArray(el._dbqExcludes) ? el._dbqExcludes : [];
+        if (!rules.some(rule => rule.field === field && String(rule.value).toLowerCase() === value.toLowerCase())) {
+            el._dbqExcludes = [...rules, { field, value }];
+        }
+        if (valueEl) valueEl.value = '';
+        _dbQueryRenderExcludes(containerId);
+        _dbQueryPickerPreview(containerId);
+    }
+
+    function _dbQueryRemoveExclude(containerId, index) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const rules = Array.isArray(el._dbqExcludes) ? el._dbqExcludes : [];
+        el._dbqExcludes = rules.filter((_, i) => i !== Number(index));
+        _dbQueryRenderExcludes(containerId);
+        _dbQueryPickerPreview(containerId);
     }
 
     function _dbQueryRenderOrder(containerId) {
@@ -2615,7 +2681,7 @@ var ProdStandardsModule = (function() {
         if (!countEl) return;
         const q = _readDbQueryPicker(containerId);
         _dbQueryRenderOrder(containerId);
-        const table = _webStdBuildDbTable(q.source, q.fields, q.keyword, q.groupBy);
+        const table = _webStdBuildDbTable(q.source, q.fields, q.keyword, q.groupBy, q.excludes);
         countEl.textContent = table ? `현재 ${table.rows.length}행 · ${table.headers.length}열` : '열을 1개 이상 선택하세요';
     }
 
@@ -2624,13 +2690,14 @@ var ProdStandardsModule = (function() {
         if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
         const q = def.dbQuery || {};
         const sourceLabel = _webStdDbSources()[q.source]?.label || '';
-        const table = _webStdBuildDbTable(q.source, q.fields || [], q.keyword, q.groupBy);
+        const table = _webStdBuildDbTable(q.source, q.fields || [], q.keyword, q.groupBy, q.excludes);
         const now = new Date();
         const pad = n => String(n).padStart(2, '0');
         const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
         const info = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:.76rem;color:#6d28d9;">
                 <span style="font-weight:800;background:#ede9fe;border-radius:4px;padding:2px 8px;">${_esc(sourceLabel || '데이터 미지정')} 실시간 조회</span>
                 ${q.keyword ? `<span>검색어 "${_esc(q.keyword)}"</span>` : ''}
+                ${Array.isArray(q.excludes) && q.excludes.length ? `<span style="color:#be123c;">조회 예외 ${q.excludes.length}개</span>` : ''}
                 ${table && table.groupCols ? `<span>${_esc(table.headers.slice(0, table.groupCols).join(' > '))} 기준 묶음</span>` : ''}
                 <span>${table ? table.rows.length : 0}건</span>
                 <span style="color:#94a3b8;">조회 ${stamp}</span>
@@ -2644,7 +2711,7 @@ var ProdStandardsModule = (function() {
         const editBtn = _processStandardMoveEdit
             ? `<button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._openCustomDbStdEditor('${_jsArg(id)}')"
                    style="display:inline-flex;align-items:center;gap:6px;background:#7c3aed;border-color:#7c3aed;">
-                   <span class="material-symbols-outlined" style="font-size:15px;">tune</span>조회 조건 편집
+                   <span class="material-symbols-outlined" style="font-size:15px;">tune</span>조회 조건·예외 편집
                </button>`
             : '';
         // replace: 편집 창에서 넘어올 때 이전 창이 스택에 쌓여 닫기를 눌러도 편집 창이 다시 뜨는 것을 막는다.
@@ -3597,7 +3664,7 @@ var ProdStandardsModule = (function() {
 
     // groupBy: 묶을 열 key(최대 2개). 해당 열을 맨 앞으로 옮기고 그 순서대로 정렬한다.
     // 반환값의 groupCols 는 앞쪽 몇 개 열이 병합 대상인지를 나타낸다.
-    function _webStdBuildDbTable(sourceKey, fieldKeys, keyword, groupBy) {
+    function _webStdBuildDbTable(sourceKey, fieldKeys, keyword, groupBy, excludes) {
         const source = _webStdDbSources()[sourceKey];
         if (!source) return null;
         let fields = fieldKeys.map(key => source.fields.find(f => f.key === key)).filter(Boolean);
@@ -3609,9 +3676,19 @@ var ProdStandardsModule = (function() {
         });
         fields = [...groupFields, ...fields.filter(f => !groupFields.includes(f))];
         const kw = String(keyword || '').trim().toLowerCase();
+        const excludeRules = (Array.isArray(excludes) ? excludes : []).map(rule => {
+            const field = source.fields.find(item => item.key === rule?.field);
+            const value = String(rule?.value || '').trim().toLowerCase();
+            return field && value ? { field, value } : null;
+        }).filter(Boolean);
         const seen = new Set();
         const rows = [];
         (Storage.getAll(source.store) || []).forEach(record => {
+            const excluded = excludeRules.some(rule => {
+                const raw = rule.field.get ? rule.field.get(record) : record[rule.field.key];
+                return String(raw ?? '').trim().toLowerCase().includes(rule.value);
+            });
+            if (excluded) return;
             const row = fields.map(f => String((f.get ? f.get(record) : record[f.key]) ?? '').trim());
             if (row.every(cell => !cell)) return;
             if (kw && !row.some(cell => cell.toLowerCase().includes(kw))) return;
@@ -4000,7 +4077,7 @@ var ProdStandardsModule = (function() {
         const current = _flattenProcessStandardLayout(groups);
         const prevHidden = (Array.isArray(_processStandardMenuLayout) ? _processStandardMenuLayout : [])
             .filter(pos => pos && pos.hidden && !pos.type);
-        const newRows = _standardTargetProcesses(process).map(targetProcess => ({
+        const newRows = _menuStandardTargetProcesses(process).map(targetProcess => ({
             id: 'custom-' + id,
             templateId,
             custom: true,
@@ -13819,6 +13896,8 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _dbQueryPickerPreview,
         _dbQueryGroupChanged,
         _dbQueryMoveField,
+        _dbQueryAddExclude,
+        _dbQueryRemoveExclude,
         _openCustomDbStdViewer,
         _openCustomDbStdEditor,
         _saveCustomDbStd,

@@ -18,6 +18,14 @@ const ProductionPlanModule = (function() {
             .replace(/'/g, '&#39;');
     }
 
+    function _escapeJs(value) {
+        return String(value == null ? '' : value)
+            .replace(/\\/g, '\\\\')
+            .replace(/'/g, "\\'")
+            .replace(/\r/g, '')
+            .replace(/\n/g, '\\n');
+    }
+
     const LINE_OPTIONS = ['도장-A', '도장-B'];
 
     // 제품 마스터의 도장 라인 표기(예: "도장 -B", "도장(B)")를 통일한다.
@@ -35,6 +43,56 @@ const ProductionPlanModule = (function() {
         const wanted = _normalizePaintLine(line);
         return [product.process1, product.process2, product.process3, product.process4]
             .some(process => _normalizePaintLine(process) === wanted);
+    }
+
+    function _planJigPhotoSrc(src) {
+        const value = String(src || '').trim();
+        if (!value) return '';
+        if (value.startsWith('data:') || /^https?:/i.test(value)) return value;
+        return (typeof ApiClient !== 'undefined' && ApiClient.photoUrl) ? ApiClient.photoUrl(value) : value;
+    }
+
+    function _planJigTextKey(value) {
+        return String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
+    }
+
+    function _findPlanJig(item, lineName) {
+        if (!item || !item.partName) return null;
+        const carKey = _planJigTextKey(item.carModel);
+        const partKey = _planJigTextKey(item.partName);
+        const lineKey = _normalizePaintLine(lineName);
+        return (Storage.getAll(DB.STORES.JIG_MASTER) || []).find(jig => {
+            const cars = [jig.carModel, ...(Array.isArray(jig.carAliases) ? jig.carAliases : [])]
+                .map(_planJigTextKey).filter(Boolean);
+            const parts = [jig.partName, ...(Array.isArray(jig.partAliases) ? jig.partAliases : [])]
+                .map(_planJigTextKey).filter(Boolean);
+            const lines = (Array.isArray(jig.appliedLines) && jig.appliedLines.length ? jig.appliedLines : [jig.line])
+                .map(_normalizePaintLine).filter(Boolean);
+            return cars.includes(carKey) && parts.includes(partKey) && (!lines.length || lines.includes(lineKey));
+        }) || null;
+    }
+
+    function _planJigPhotoHtml(item, lineName) {
+        const jig = _findPlanJig(item, lineName);
+        const photo = jig && Array.isArray(jig.jigPhotos) ? jig.jigPhotos.find(Boolean) : '';
+        const src = _planJigPhotoSrc(photo);
+        if (!src) return '';
+        return `<img src="${_escapeHtml(src)}" alt="${_escapeHtml(item.partName || '지그')} 지그 사진"
+            title="지그 사진 크게 보기" loading="lazy"
+            onclick="event.stopPropagation();ProductionPlanModule.openPlanJigPhoto('${_escapeJs(src)}','${_escapeJs(item.partName || '지그 사진')}')"
+            style="display:block;width:64px;height:46px;object-fit:contain;margin:0 auto 5px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:zoom-in;">`;
+    }
+
+    function openPlanJigPhoto(src, title) {
+        if (!src) return;
+        UIUtils.showModal({
+            title: `${title || '제품'} — 지그 사진`,
+            body: `<div style="display:flex;justify-content:center;align-items:center;min-height:280px;background:#f8fafc;border-radius:8px;padding:12px;">
+                <img src="${_escapeHtml(src)}" alt="${_escapeHtml(title || '지그 사진')}" style="display:block;max-width:100%;max-height:72vh;object-fit:contain;border-radius:8px;background:#fff;">
+            </div>`,
+            footer: '<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>',
+            size: 'lg'
+        });
     }
 
     let _autoTimer = null; // 자동 상태 갱신 타이머
@@ -680,12 +738,17 @@ const ProductionPlanModule = (function() {
                 </div>
                 <div class="card-body p-0">
                     <div class="mes-grid-container pivoted-grid" id="planGridWrap${suffix}">
-                        <table class="mes-grid" id="planGrid${suffix}">
+                        <table class="mes-grid" id="planGrid${suffix}" style="width:100%;table-layout:fixed;">
+                            <colgroup>
+                                <col style="width:128px;"><col style="width:80px;"><col style="width:260px;">
+                                <col style="width:120px;"><col style="width:90px;"><col>
+                                <col style="width:92px;"><col style="width:60px;">
+                            </colgroup>
                             <thead>
                                 <tr>
-                                    <th class="sticky-col time-col-header" style="width:140px;">시간 (시작~종료)</th>
-                                    <th style="width:80px;">차종</th><th>제품명</th><th>도장 컬러</th>
-                                    <th>수량</th><th class="plan-note-col">전달 사항</th><th>상태</th><th style="width:60px;">작업</th>
+                                    <th class="sticky-col time-col-header">시간 (시작~종료)</th>
+                                    <th>차종</th><th>제품명</th><th>도장 컬러</th>
+                                    <th style="white-space:nowrap;">수량</th><th class="plan-note-col">전달 사항</th><th style="white-space:nowrap;">상태</th><th>작업</th>
                                 </tr>
                             </thead>
                             <tbody id="planGridBody${suffix}"></tbody>
@@ -1025,9 +1088,15 @@ const ProductionPlanModule = (function() {
                 ? '<span style="color:#94a3b8;font-weight:700;">작업 없음</span>'
                 : '';
             if (emptyNotice) emptyNoticeShown = true;
+            const displayedItem = hasData ? item : activeItem;
+            const jigPhotoHtml = !item.isTest && displayedItem
+                ? _planJigPhotoHtml(displayedItem, lineName)
+                : '';
+            const partNameHtml = item.isTest ? '' : (item.partName ? _escapeHtml(item.partName)
+                || (!hasData && activeItem ? `<span style="color:#aaa;">${_escapeHtml(activeItem.partName || '')}</span>` : ''));
             const mergedPlanCells = mergedRowIsCovered ? '' : `
                     <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="font-weight:800;color:#7c3aed;">TEST</span>' : (UIUtils.carModelLabel(item.carModel) || emptyNotice || (!hasData && !activeItem ? '' : (clickable ? '<span style="color:#ccc;">(클릭하여 입력)</span>' : `<span style="color:#aaa;">${UIUtils.carModelLabel(activeItem?.carModel) || ''}</span>`)))}</td>
-                    <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '' : (item.partName || (!hasData && activeItem ? `<span style="color:#aaa;">${activeItem.partName || ''}</span>` : ''))}</td>
+                    <td class="editable-cell" ${trClick} ${rowSpanAttr} style="min-width:190px;vertical-align:middle;">${jigPhotoHtml}<div style="text-align:center;line-height:1.35;overflow-wrap:anywhere;">${partNameHtml}</div></td>
                     <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="color:#7c3aed;">-</span>' : (item.color || (!hasData && activeItem ? `<span style="color:#aaa;">${activeItem.color || ''}</span>` : ''))}</td>
                     <td class="editable-cell text-right" ${trClick} ${rowSpanAttr}>${q > 0 ? UIUtils.formatNumber(q) : ''}</td>
                     <td class="editable-cell plan-note-cell" ${trClick} ${rowSpanAttr} title="${_escapeHtml((hasData ? item.workNote : '') || '')}">${hasData && item.workNote ? _escapeHtml(item.workNote) : ''}</td>
@@ -4284,6 +4353,7 @@ const ProductionPlanModule = (function() {
         onPlanDragLeave,
         onPlanDrop,
         printWorkOrder,
+        openPlanJigPhoto,
         updateFooterOT,
         updateDropdowns,
         calcEndTime,
