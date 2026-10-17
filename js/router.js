@@ -135,7 +135,7 @@ const Router = (function() {
         'jig-layout': '지그창고 레이아웃',
         'prod-standards': '제조 관리 표준',
         'work-standard': '작업표준서',
-        'robot-pg-std': '레이져 프로그램 기준서',
+        'robot-pg-std': '로봇 프로그램 기준서',
         'drying-std':   '건조 및 셋팅룸 온도 기준서',
         'customer-return-nc-std': '고객 반송품 부적합품 처리 기준서',
         'prod-conditions': '작업조건 관리',

@@ -34,8 +34,8 @@ const ProductionPlanModule = (function() {
             .trim()
             .replace(/\s+/g, '')
             .replace(/[‐‑‒–—−]/g, '-');
-        if (/^도장(?:-?\(?A\)?)$/i.test(text)) return '도장-A';
-        if (/^도장(?:-?\(?B\)?)$/i.test(text)) return '도장-B';
+        if (/^(?:도장-?\(?A\)?(?:봉|행거)?|A라인)$/i.test(text)) return '도장-A';
+        if (/^(?:도장-?\(?B\)?(?:봉|행거)?|B라인)$/i.test(text)) return '도장-B';
         return text;
     }
 
@@ -56,31 +56,78 @@ const ProductionPlanModule = (function() {
         return String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
     }
 
+    function _planJigPartKey(value) {
+        return _planJigTextKey(value)
+            .replace(/\s*[-–—]\s*복미사양\s*$/i, '')
+            .replace(/\s*복미사양\s*$/i, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+    }
+
     function _findPlanJig(item, lineName) {
         if (!item || !item.partName) return null;
         const carKey = _planJigTextKey(item.carModel);
-        const partKey = _planJigTextKey(item.partName);
+        const partKey = _planJigPartKey(item.partName);
         const lineKey = _normalizePaintLine(lineName);
-        return (Storage.getAll(DB.STORES.JIG_MASTER) || []).find(jig => {
+        const jigs = Storage.getAll(DB.STORES.JIG_MASTER) || [];
+        const candidates = jigs.filter(jig => {
             const cars = [jig.carModel, ...(Array.isArray(jig.carAliases) ? jig.carAliases : [])]
                 .map(_planJigTextKey).filter(Boolean);
             const parts = [jig.partName, ...(Array.isArray(jig.partAliases) ? jig.partAliases : [])]
-                .map(_planJigTextKey).filter(Boolean);
+                .map(_planJigPartKey).filter(Boolean);
             const lines = (Array.isArray(jig.appliedLines) && jig.appliedLines.length ? jig.appliedLines : [jig.line])
                 .map(_normalizePaintLine).filter(Boolean);
             return cars.includes(carKey) && parts.includes(partKey) && (!lines.length || lines.includes(lineKey));
-        }) || null;
+        });
+        if (candidates.length) return candidates[0];
+
+        // 이전 지그 데이터는 적용 라인이 "도장-A 봉/행거", "A라인" 등으로 저장돼 있을 수 있다.
+        // 동일 차종·품명 후보가 하나뿐이면 그 지그를 안전한 보조 연결로 사용한다.
+        const relaxed = jigs.filter(jig => {
+            const cars = [jig.carModel, ...(Array.isArray(jig.carAliases) ? jig.carAliases : [])]
+                .map(_planJigTextKey).filter(Boolean);
+            const parts = [jig.partName, ...(Array.isArray(jig.partAliases) ? jig.partAliases : [])]
+                .map(_planJigPartKey).filter(Boolean);
+            return cars.includes(carKey) && parts.includes(partKey);
+        });
+        return relaxed.length === 1 ? relaxed[0] : null;
     }
 
     function _planJigPhotoHtml(item, lineName) {
         const jig = _findPlanJig(item, lineName);
-        const photo = jig && Array.isArray(jig.jigPhotos) ? jig.jigPhotos.find(Boolean) : '';
-        const src = _planJigPhotoSrc(photo);
-        if (!src) return '';
-        return `<img src="${_escapeHtml(src)}" alt="${_escapeHtml(item.partName || '지그')} 지그 사진"
-            title="지그 사진 크게 보기" loading="lazy"
-            onclick="event.stopPropagation();ProductionPlanModule.openPlanJigPhoto('${_escapeJs(src)}','${_escapeJs(item.partName || '지그 사진')}')"
-            style="display:block;width:64px;height:46px;object-fit:contain;margin:0 auto 5px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;cursor:zoom-in;">`;
+        if (!jig) return '';
+        const photos = [
+            ...(Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2).map((src, i) => ({ src, label: `지그 사진 ${i + 1}` })) : []),
+            ...(Array.isArray(jig.productFitPhotos) ? jig.productFitPhotos.slice(0, 2).map((src, i) => ({ src, label: `결합 사진 ${i + 1}` })) : [])
+        ].filter(photo => photo.src);
+        if (!photos.length) return '';
+        return `<div class="plan-jig-photo-strip">
+            ${photos.map(photo => {
+                const src = _planJigPhotoSrc(photo.src);
+                return `<img src="${_escapeHtml(src)}" alt="${_escapeHtml(photo.label)}" title="${_escapeHtml(photo.label)} 크게 보기" loading="lazy"
+                    onerror="this.style.display='none'"
+                    onclick="event.stopPropagation();ProductionPlanModule.openPlanJigPhoto('${_escapeJs(src)}','${_escapeJs((item.partName || '제품') + ' · ' + photo.label)}')"
+                    style="display:block;width:56px;height:42px;object-fit:contain;background:#fff;border:1px solid #cbd5e1;border-radius:5px;cursor:zoom-in;">`;
+            }).join('')}
+        </div>`;
+    }
+
+    function _planJigPrintNoteHtml(item, lineName) {
+        const jig = _findPlanJig(item, lineName);
+        const photos = jig ? [
+            ...(Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2).map((src, i) => ({ src, label: `지그 ${i + 1}` })) : []),
+            ...(Array.isArray(jig.productFitPhotos) ? jig.productFitPhotos.slice(0, 2).map((src, i) => ({ src, label: `결합 ${i + 1}` })) : [])
+        ].filter(photo => photo.src) : [];
+        const photoHtml = photos.length ? `<div class="print-jig-photos">
+            ${photos.map(photo => `<figure>
+                <img src="${_escapeHtml(_planJigPhotoSrc(photo.src))}" alt="${_escapeHtml(photo.label)}" onerror="this.parentElement.style.display='none'">
+                <figcaption>${_escapeHtml(photo.label)}</figcaption>
+            </figure>`).join('')}
+        </div>` : '';
+        const noteHtml = item.workNote
+            ? `<div class="print-work-note${photos.length ? ' has-photos' : ''}">${_escapeHtml(item.workNote)}</div>`
+            : '';
+        return photoHtml || noteHtml ? `<div class="print-note-content">${photoHtml}${noteHtml}</div>` : '';
     }
 
     function openPlanJigPhoto(src, title) {
@@ -96,6 +143,7 @@ const ProductionPlanModule = (function() {
     }
 
     let _autoTimer = null; // 자동 상태 갱신 타이머
+    let _jigCacheWarmUnsubscribe = null;
     let _calYear = new Date().getFullYear();
     let _calMonth = new Date().getMonth() + 1;
     let _satExpanded = false;
@@ -333,6 +381,19 @@ const ProductionPlanModule = (function() {
         `;
 
         search();
+
+        // JIG 마스터가 백그라운드에서 늦게 로드된 경우 사진 영역만 다시 그린다.
+        if (!_jigCacheWarmUnsubscribe && typeof Storage.onCacheWarm === 'function') {
+            _jigCacheWarmUnsubscribe = Storage.onCacheWarm((storeName) => {
+                if (storeName !== DB.STORES.JIG_MASTER) return;
+                const date = (document.getElementById('planDateFilter') || {}).value || UIUtils.today();
+                if (document.getElementById('planGridBodyA') && document.getElementById('planGridBodyB')) {
+                    renderDayGrids(date);
+                } else if (document.getElementById('planGridBodyA') || document.getElementById('planGridBodyB')) {
+                    renderDayGrid(date, _activePlanLineModal);
+                }
+            });
+        }
 
         if (_autoTimer) clearInterval(_autoTimer);
         _autoTimer = setInterval(() => {
@@ -1092,14 +1153,20 @@ const ProductionPlanModule = (function() {
             const jigPhotoHtml = !item.isTest && displayedItem
                 ? _planJigPhotoHtml(displayedItem, lineName)
                 : '';
-            const partNameHtml = item.isTest ? '' : (item.partName ? _escapeHtml(item.partName)
-                || (!hasData && activeItem ? `<span style="color:#aaa;">${_escapeHtml(activeItem.partName || '')}</span>` : ''));
+            const partNameHtml = item.isTest ? '' : (item.partName
+                ? _escapeHtml(item.partName)
+                : (!hasData && activeItem ? `<span style="color:#aaa;">${_escapeHtml(activeItem.partName || '')}</span>` : ''));
             const mergedPlanCells = mergedRowIsCovered ? '' : `
                     <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="font-weight:800;color:#7c3aed;">TEST</span>' : (UIUtils.carModelLabel(item.carModel) || emptyNotice || (!hasData && !activeItem ? '' : (clickable ? '<span style="color:#ccc;">(클릭하여 입력)</span>' : `<span style="color:#aaa;">${UIUtils.carModelLabel(activeItem?.carModel) || ''}</span>`)))}</td>
-                    <td class="editable-cell" ${trClick} ${rowSpanAttr} style="min-width:190px;vertical-align:middle;">${jigPhotoHtml}<div style="text-align:center;line-height:1.35;overflow-wrap:anywhere;">${partNameHtml}</div></td>
+                    <td class="editable-cell" ${trClick} ${rowSpanAttr} style="min-width:190px;vertical-align:middle;"><div style="text-align:center;line-height:1.35;overflow-wrap:anywhere;">${partNameHtml}</div></td>
                     <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="color:#7c3aed;">-</span>' : (item.color || (!hasData && activeItem ? `<span style="color:#aaa;">${activeItem.color || ''}</span>` : ''))}</td>
                     <td class="editable-cell text-right" ${trClick} ${rowSpanAttr}>${q > 0 ? UIUtils.formatNumber(q) : ''}</td>
-                    <td class="editable-cell plan-note-cell" ${trClick} ${rowSpanAttr} title="${_escapeHtml((hasData ? item.workNote : '') || '')}">${hasData && item.workNote ? _escapeHtml(item.workNote) : ''}</td>
+                    <td class="editable-cell plan-note-cell" ${trClick} ${rowSpanAttr} title="${_escapeHtml((hasData ? item.workNote : '') || '')}" style="vertical-align:middle;">
+                        <div class="plan-note-content">
+                            ${jigPhotoHtml}
+                            ${hasData && item.workNote ? `<div class="plan-note-text">${_escapeHtml(item.workNote)}</div>` : ''}
+                        </div>
+                    </td>
                     <td class="editable-cell text-center" ${trClick} ${rowSpanAttr}>${item.isTemporary ? `<span class="badge" style="background:var(--accent-red,#ef4444);color:#fff;margin-right:4px;font-size:0.68rem;" title="사출·도료 재고 검증 없이 등록된 임시 계획">임시</span>` : ''}${item.status ? UIUtils.badge(item.status, item.status === '완료' ? 'success' : (item.status === '진행' ? 'info' : 'warning')) : ''}</td>
                     <td class="text-center" ${rowSpanAttr}>
                         ${hasData ? `<button class="btn btn-xs btn-icon btn-danger" onclick="ProductionPlanModule.removeSlot('${slot}', '${lineName}')" title="삭제" style="position:relative; z-index:10;"><span class="material-symbols-outlined" style="font-size:14px;">delete</span></button>` : ''}
@@ -3822,13 +3889,13 @@ const ProductionPlanModule = (function() {
         const MIN_ROW_PX = 22;
         const rowHeightPx = (min) => Math.max(MIN_ROW_PX, Math.round(min * PX_PER_MIN));
         const idleRow = (min) => `
-                    <tr class="idle-row" style="height:${Math.max(4, Math.round(min * PX_PER_MIN))}px;">
+                    <tr class="idle-row" data-kind="idle" data-min="${min}" style="height:${Math.max(4, Math.round(min * PX_PER_MIN))}px;">
                         <td colspan="9" style="background:#fff;"></td>
                     </tr>
                 `;
         const MEAL_ROW_PX = 20; // 식사 시간은 실제 길이와 무관하게 얇은 안내 줄로만 표시
         const mealBanner = (b) => `
-                    <tr style="background-color: #f1f5f9;height:${MEAL_ROW_PX}px;">
+                    <tr data-kind="meal" style="background-color: #f1f5f9;height:${MEAL_ROW_PX}px;">
                         <td style="text-align:center;padding:2px 4px;">-</td>
                         <td style="text-align:center;padding:2px 4px;">${b.start} ~ ${b.end}</td>
                         <td colspan="7" style="text-align:center; font-weight:bold; color:#94a3b8;padding:2px 4px;">${b.mealText}</td>
@@ -3883,10 +3950,11 @@ const ProductionPlanModule = (function() {
 
                 const isOvertimeStart = block.start === '18:00';
                 const timeText = block.legacy ? slotRangeText(block.start) : `${block.start} ~ ${block.end}`;
+                const printNoteHtml = block.isFirst ? _planJigPrintNoteHtml(item, line) : '';
                 renderedRowCount++;
 
                 rowsHtml.push(`
-                    <tr class="${isOvertimeStart ? 'overtime-row' : ''}" style="background-color:${shade};height:${rowHeightPx(diffMin)}px;">
+                    <tr class="${isOvertimeStart ? 'overtime-row' : ''}" data-kind="plan" data-min="${diffMin}" style="background-color:${shade};height:${rowHeightPx(diffMin)}px;">
                         <td style="text-align:center;">${block.isFirst ? rowIdx++ : '-'}</td>
                         <td style="text-align:center;">${timeText}</td>
                         <td style="text-align:center;">${UIUtils.carModelLabel(item.carModel) || ''}</td>
@@ -3895,7 +3963,7 @@ const ProductionPlanModule = (function() {
                         <td style="text-align:right;">${block.isFirst && q > 0 ? UIUtils.formatNumber(q) + ' EA' : ''}</td>
                         <td></td>
                         <td></td>
-                        <td style="font-size:10px;">${block.isFirst ? _escapeHtml(item.workNote || '') : ''}</td>
+                        <td class="print-note-cell">${printNoteHtml}</td>
                     </tr>
                 `);
             }
@@ -3930,10 +3998,32 @@ const ProductionPlanModule = (function() {
                     .total-label { text-align:right; font-weight:bold; background:#f9f9f9; }
                     .total-value { text-align:right; font-weight:bold; background:#f9f9f9; color: #0056b3; }
                     .footer { margin-top: 30px; text-align: right; font-size: 12px; color: #666; }
+                    .print-note-cell { padding:4px; vertical-align:middle; }
+                    .print-note-content { display:flex; flex-direction:column; align-items:stretch; gap:4px; width:100%; }
+                    .print-jig-photos { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); justify-content:center; gap:3px; width:100%; }
+                    .print-jig-photos figure { margin:0; min-width:0; text-align:center; }
+                    .print-jig-photos img { display:block; margin:0 auto; width:52px; height:36px; object-fit:contain; background:#fff; border:1px solid #555; filter:grayscale(100%) contrast(1.15); -webkit-filter:grayscale(100%) contrast(1.15); }
+                    .print-jig-photos figcaption { margin-top:1px; font-size:7px; line-height:1.1; color:#222; white-space:nowrap; }
+                    .print-work-note { font-size:9px; line-height:1.3; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+                    .print-work-note.has-photos { padding-top:3px; border-top:1px dashed #777; }
+                    /* A4 한 장에 맞추기 위한 단계별 압축 (인쇄 스크립트가 넘칠 때만 적용) */
+                    body.compact .print-jig-photos { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:2px; }
+                    body.compact .print-jig-photos img { width:100%; height:26px; }
+                    body.compact .print-work-note { font-size:8px; line-height:1.2; }
+                    body.tiny th, body.tiny td { font-size:9px; padding:2px 3px; }
+                    body.tiny .print-jig-photos { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:2px; }
+                    body.tiny .print-jig-photos img { width:100%; height:20px; }
+                    body.tiny .print-jig-photos figcaption { display:none; }
+                    body.tiny .print-work-note { font-size:7px; line-height:1.15; }
+                    body.tiny .header { margin-bottom:8px; padding-bottom:6px; }
                     @page { size: A4 landscape; margin: 10mm 12mm; }
                     @media print {
+                        html, body { margin: 0; }
+                        .header { margin-bottom: 8px; }
+                        .footer { margin-top: 8px; }
                         .no-print { display: none; }
                         body { padding: 0; }
+                        .print-jig-photos img { filter:grayscale(100%) contrast(1.15) !important; -webkit-filter:grayscale(100%) contrast(1.15) !important; }
                     }
                 </style>
             </head>
@@ -3977,6 +4067,96 @@ const ProductionPlanModule = (function() {
                     <button onclick="window.print()" style="padding:10px 20px; font-weight:bold; cursor:pointer;">인쇄하기</button>
                     <button onclick="window.close()" style="padding:10px 20px; margin-left:10px; cursor:pointer;">닫기</button>
                 </div>
+                <script>
+                    // A4 가로 한 장(여백 제외 190mm)에 표가 들어가도록 행 높이를 시간 비율대로 자동 조정한다.
+                    // 작업 행은 내용(지그 사진·전달사항)이 들어갈 최소 높이를 지키고, 남는 공간을 시간 비율로 나눈다.
+                    // 내용만으로도 넘치면 사진·글자를 단계적으로 줄인다.
+                    (function () {
+                        function fit() {
+                            var body = document.body;
+                            var tbody = document.querySelector('tbody');
+                            var rows = [].slice.call(tbody.querySelectorAll('tr[data-kind]'));
+                            if (!rows.length) return;
+                            var noPrint = document.querySelector('.no-print');
+                            var prevDisplay = noPrint ? noPrint.style.display : '';
+                            var prevPadding = body.style.padding;
+                            var prevMargin = body.style.margin;
+                            if (noPrint) noPrint.style.display = 'none';
+                            body.style.padding = '0';
+                            body.style.margin = '0';
+                            // 화면(팝업) 폭이 아니라 A4 가로 인쇄 폭(297mm - 좌우 여백 24mm)과 인쇄용 간격 기준으로 잰다.
+                            var prevWidth = body.style.width;
+                            var headerEl = document.querySelector('.header');
+                            var footerEl = document.querySelector('.footer');
+                            var prevHeaderMb = headerEl.style.marginBottom;
+                            var prevFooterMt = footerEl.style.marginTop;
+                            body.style.width = '273mm';
+                            headerEl.style.marginBottom = '8px';
+                            footerEl.style.marginTop = '8px';
+                            var probe = document.createElement('div');
+                            probe.style.cssText = 'position:absolute;visibility:hidden;height:190mm;width:1px;';
+                            body.appendChild(probe);
+                            var pageH = probe.offsetHeight;
+                            body.removeChild(probe);
+                            var levels = ['', 'compact', 'tiny'];
+                            for (var li = 0; li < levels.length; li++) {
+                                body.className = levels[li];
+                                rows.forEach(function (tr) { tr.style.height = ''; });
+                                [].forEach.call(document.querySelectorAll('.print-jig-photos img'), function (im) { im.style.width = ''; im.style.height = ''; });
+                                var minH = rows.map(function (tr) { return tr.getBoundingClientRect().height; });
+                                var bodyH = tbody.getBoundingClientRect().height;
+                                // 문서에 DOCTYPE 이 없어(quirks mode) body 높이가 창 높이로 늘어나므로, 머리글 위~바닥글 아래로 직접 잰다.
+                                var usedH = document.querySelector('.footer').getBoundingClientRect().bottom - document.querySelector('.header').getBoundingClientRect().top;
+                                var target = pageH - (usedH - bodyH) - 10 - rows.length;
+                                // 한 페이지를 빈 공간 없이 채운다: 작업 행은 시간 비율(최소 40분 가중)로,
+                                // 계획 없는 빈 시간은 얇은 간격(최대 14px)으로만 두고, 내용이 필요로 하는 최소 높이는 항상 보장한다.
+                                var hOf = function (kind, mins, mh, s) {
+                                    if (kind === 'idle') return Math.min(14, Math.max(3, Math.round(mins * 0.05 * s)));
+                                    return Math.max(mh, Math.round(Math.max(mins, 40) * s));
+                                };
+                                var total = function (s) {
+                                    var t = 0;
+                                    rows.forEach(function (tr, i) {
+                                        var kind = tr.getAttribute('data-kind');
+                                        if (kind === 'meal') { t += minH[i]; return; }
+                                        t += hOf(kind, Number(tr.getAttribute('data-min')), minH[i], s);
+                                    });
+                                    return t;
+                                };
+                                if (total(0.05) <= target || li === levels.length - 1) {
+                                    var lo = 0.05, hi = 60;
+                                    if (total(hi) <= target) { lo = hi; }
+                                    else { for (var k = 0; k < 30; k++) { var mid = (lo + hi) / 2; if (total(mid) <= target) lo = mid; else hi = mid; } }
+                                    rows.forEach(function (tr, i) {
+                                        var kind = tr.getAttribute('data-kind');
+                                        if (kind === 'meal') return;
+                                        var h = hOf(kind, Number(tr.getAttribute('data-min')), minH[i], lo);
+                                        tr.style.height = h + 'px';
+                                        // 행이 커진 만큼 지그 사진도 키운다(최대 1.5배). 사진이 늘어도 행 안에 들어가도록 여유를 둔다.
+                                        var imgs = tr.querySelectorAll('.print-jig-photos img');
+                                        if (imgs.length && kind === 'plan') {
+                                            var k = Math.min(1.5, Math.max(1, (h / minH[i]) * 0.9));
+                                            [].forEach.call(imgs, function (im) {
+                                                var cs = getComputedStyle(im);
+                                                im.style.width = (parseFloat(cs.width) * k) + 'px';
+                                                im.style.height = (parseFloat(cs.height) * k) + 'px';
+                                            });
+                                        }
+                                    });
+                                    break;
+                                }
+                            }
+                            body.style.padding = prevPadding;
+                            body.style.margin = prevMargin;
+                            body.style.width = prevWidth;
+                            headerEl.style.marginBottom = prevHeaderMb;
+                            footerEl.style.marginTop = prevFooterMt;
+                            if (noPrint) noPrint.style.display = prevDisplay;
+                        }
+                        window.addEventListener('load', fit);
+                        window.addEventListener('beforeprint', fit);
+                    })();
+                </script>
             </body>
             </html>
         `);

@@ -971,7 +971,7 @@ var ProdStandardsModule = (function() {
         const mesh = linked('filter-mesh', '여과망 기준서', 'filter_alt', '도료 여과망 사양, 적용 위치, 교체주기', '#0e7490');
         const tds = linked('paint-tds', '도장 사양서(TDS)', 'description', '도료사 배포 TDS 파일 및 주제 도료별 적용 사양 관리', '#334155');
         const drying = page('drying-std', '건조 및 셋팅룸 온도 기준서', 'local_fire_department', 'Flash Off / Main Oven 온도와 컨베이어 속도 기준', '#b45309');
-        const robot = page('robot-pg-std', '레이져 프로그램 기준서', 'precision_manufacturing', '레이져 각인 프로그램명, 컨트롤러 번호, 스핀들 속도 기준', '#7c3aed');
+        const robot = page('robot-pg-std', '로봇 프로그램 기준서', 'precision_manufacturing', 'A/B라인 도장 로봇 프로그램명, 컨트롤러 번호, 스핀들 속도 기준', '#7c3aed');
         const customerReturn = page('customer-return-nc-std', '고객 반송품 부적합품 처리 기준서', 'assignment_return', '고객 반송품 및 부적합품 처리 기준 이미지 문서', '#dc2626');
 
         const paintStations = [
