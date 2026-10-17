@@ -231,6 +231,7 @@ var InjectionLayoutModule = (function () {
 
         return boxes;
     })();
+    const TITLE_BOX_ID = DEFAULT_BOXES[0].id;
 
     /* ══════════════════════════════════════
        상태
@@ -373,6 +374,11 @@ var InjectionLayoutModule = (function () {
               <div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:8px;line-height:1.6;">
                 ${hint}
               </div>
+              <div id="ilTitleBand" style="width:${CANVAS_W}px;min-height:62px;
+                    display:flex;align-items:center;justify-content:center;
+                    margin-bottom:10px;background:#fff;border:1px solid var(--border);
+                    border-radius:8px;box-sizing:border-box;">
+              </div>
               <div id="ilCanvas" style="
                     position:relative;
                     width:${CANVAS_W}px; height:${CANVAS_H}px;
@@ -428,7 +434,59 @@ var InjectionLayoutModule = (function () {
     function _renderBoxes() {
         if (!_canvas) return;
         _canvas.innerHTML = '';
-        _boxes.forEach(b => _canvas.appendChild(_makeBoxEl(b)));
+        _renderCanvasBoxes();
+        _renderTitle();
+    }
+
+    function _renderCanvasBoxes() {
+        _canvas.innerHTML = '';
+        _boxes.filter(b => b.id !== TITLE_BOX_ID)
+            .forEach(b => _canvas.appendChild(_makeBoxEl(b)));
+    }
+
+    /* 제목 클릭 → 제목을 선택해 속성 패널(글자 크기·굵기·색)로 편집 */
+    function _selectTitle() {
+        if (_sel === TITLE_BOX_ID) return;
+        _selSet.clear(); _selSet.add(TITLE_BOX_ID);
+        _sel = TITLE_BOX_ID; _selArrow = null;
+        if (_canvas) _renderCanvasBoxes();
+        _renderArrows();
+        _renderPropPanel();
+        const el = document.querySelector('#ilTitleBand > *');
+        if (el) el.style.borderColor = '#6366f1';
+    }
+
+    function _renderTitle() {
+        const band = document.getElementById('ilTitleBand');
+        if (!band) return;
+        const title = _getBox(TITLE_BOX_ID);
+        band.innerHTML = '';
+        if (!title) return;
+        const el = document.createElement(_editAllowed ? 'input' : 'div');
+        el.style.cssText = `width:75%;max-width:900px;padding:6px 12px;
+            box-sizing:border-box;text-align:center;background:#fff;
+            color:${title.textColor || '#0f172a'};
+            font-size:${Number(title.fontSize) || 17}px;
+            font-weight:${title.bold ? '700' : '500'};`;
+        if (_editAllowed) {
+            const selected = _sel === TITLE_BOX_ID;
+            el.type = 'text';
+            el.setAttribute('aria-label', '배치도 제목');
+            el.value = title.label || '';
+            el.style.border = `1px solid ${selected ? '#6366f1' : 'transparent'}`;
+            el.style.borderRadius = '5px';
+            el.addEventListener('focus', _selectTitle);
+            el.addEventListener('blur', () => {
+                if (_sel !== TITLE_BOX_ID) el.style.borderColor = 'transparent';
+            });
+            el.addEventListener('input', () => {
+                title.label = el.value;
+                _markDirty();
+            });
+        } else {
+            el.textContent = title.label || '';
+        }
+        band.appendChild(el);
     }
 
     function _makeBoxEl(b) {
@@ -676,7 +734,7 @@ var InjectionLayoutModule = (function () {
             const lx2 = Math.max(_lasso.sx,_lasso.ex), ly2 = Math.max(_lasso.sy,_lasso.ey);
             if (lx2-lx1 > 6 || ly2-ly1 > 6) {
                 if (!e || (!e.ctrlKey && !e.metaKey)) _selSet.clear();
-                _boxes.forEach(b => {
+                _boxes.filter(b => b.id !== TITLE_BOX_ID).forEach(b => {
                     if (b.x < lx2 && b.x+b.w > lx1 && b.y < ly2 && b.y+b.h > ly1) _selSet.add(b.id);
                 });
                 _sel = _selSet.size > 0 ? [..._selSet][_selSet.size-1] : null;
@@ -836,6 +894,46 @@ var InjectionLayoutModule = (function () {
             return;
         }
 
+        if (b && b.id === TITLE_BOX_ID) {
+            if (dupBtn) dupBtn.disabled = true;
+            if (delBtn) delBtn.disabled = true;
+            _propPanel.innerHTML = `
+            <div style="font-weight:600;font-size:0.88rem;margin-bottom:12px;">✏️ 제목 속성</div>
+
+            <label style="font-size:0.75rem;color:var(--text-secondary);">제목</label>
+            <input type="text" value="${_esc(b.label)}" class="form-input"
+                   style="width:100%;margin:3px 0 10px;font-size:0.82rem;"
+                   oninput="InjectionLayoutModule._propChange('label', this.value)">
+
+            <label style="font-size:0.75rem;color:var(--text-secondary);">글자 크기</label>
+            <div style="display:flex;align-items:center;gap:6px;margin:3px 0 10px;">
+              <input type="range" min="12" max="26" value="${b.fontSize || 17}"
+                     style="flex:1;"
+                     oninput="InjectionLayoutModule._propChange('fontSize',+this.value);
+                              this.nextElementSibling.textContent=this.value+'px'">
+              <span style="font-size:0.75rem;color:var(--text-muted);width:28px;">${b.fontSize || 17}px</span>
+            </div>
+
+            <label style="font-size:0.75rem;color:var(--text-secondary);">굵기</label>
+            <div style="display:flex;gap:5px;margin:3px 0 12px;">
+              <button class="btn btn-sm ${b.bold ? 'btn-primary' : 'btn-outline'}" style="flex:1;font-weight:700;font-size:0.8rem;"
+                      onclick="InjectionLayoutModule._propChange('bold',true)">굵게</button>
+              <button class="btn btn-sm ${!b.bold ? 'btn-primary' : 'btn-outline'}" style="flex:1;font-size:0.8rem;"
+                      onclick="InjectionLayoutModule._propChange('bold',false)">보통</button>
+            </div>
+
+            <label style="font-size:0.75rem;color:var(--text-secondary);">글자색</label>
+            <div style="display:flex;align-items:center;gap:8px;margin:4px 0 12px;">
+              <input type="color" value="${b.textColor || '#0f172a'}"
+                     style="width:34px;height:26px;padding:0;border-radius:3px;cursor:pointer;border:1px solid #d1d5db;"
+                     onchange="InjectionLayoutModule._propChange('textColor',this.value)">
+              <span style="font-size:0.77rem;color:var(--text-secondary);">클릭해서 선택</span>
+            </div>
+            <p style="font-size:0.74rem;color:var(--text-muted);line-height:1.6;">
+              인쇄할 때도 같은 글자 크기·굵기·색으로 나옵니다.</p>`;
+            return;
+        }
+
         if (!b) {
             _propPanel.innerHTML = `<p style="color:var(--text-muted);font-size:0.83rem;
                 text-align:center;margin-top:50px;line-height:1.8;">
@@ -961,7 +1059,7 @@ var InjectionLayoutModule = (function () {
     function dupBox() {
         if (!_guardEdit()) return;
         const b = _sel ? _getBox(_sel) : null;
-        if (!b) return;
+        if (!b || b.id === TITLE_BOX_ID) return;
         const id = 'box_' + (_nextId++);
         _boxes.push({
             ...JSON.parse(JSON.stringify(b)),
@@ -977,7 +1075,7 @@ var InjectionLayoutModule = (function () {
 
     function delBox() {
         if (!_guardEdit()) return;
-        if (!_sel) return;
+        if (!_sel || _sel === TITLE_BOX_ID) return;
         if (!confirm('선택한 박스를 삭제할까요?')) return;
         _boxes = _boxes.filter(b => b.id !== _sel);
         _sel   = null;
@@ -1208,8 +1306,14 @@ var InjectionLayoutModule = (function () {
             return;
         }
 
-        /* 박스 HTML 생성 */
-        const boxesHtml = _boxes.map(b => {
+        /* 저장된 제목은 배치도와 분리해 용지 상단에 표시한다. */
+        const layoutBoxes = _boxes.filter(b => b.id !== TITLE_BOX_ID);
+        const titleBox = _getBox(TITLE_BOX_ID);
+        const printTitle = _esc(titleBox ? titleBox.label : DEFAULT_BOXES[0].label);
+        /* 제목 속성(글자 크기·굵기·색)을 인쇄에도 반영. 크기 17px = 용지 폭 2% 기준 */
+        const titleFont = Number(titleBox && titleBox.fontSize) || 17;
+        const titleBold = titleBox ? titleBox.bold !== false : true;
+        const boxesHtml = layoutBoxes.map(b => {
             const border = (b.borderColor === 'transparent')
                 ? 'none'
                 : `2px solid ${b.borderColor || '#94a3b8'}`;
@@ -1241,6 +1345,17 @@ var InjectionLayoutModule = (function () {
                 pointer-events:none;">${labelHtml}</span>
             </div>`;
         }).join('');
+
+        /* 브라우저의 배경 그래픽 설정과 관계없이 칸 색상을 인쇄한다. */
+        const paintSvg = `<svg aria-hidden="true" style="position:absolute;top:0;left:0;
+            width:${CANVAS_W}px;height:${CANVAS_H}px;overflow:visible;pointer-events:none;">
+            ${layoutBoxes.map(b => {
+                const fill = b.color || '#fff';
+                const stroke = b.borderColor === 'transparent' ? 'none' : (b.borderColor || '#94a3b8');
+                return `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="4"
+                    fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+            }).join('')}
+        </svg>`;
 
         /* 화살표 SVG 문자열 생성 */
         let arrowsSvg = '';
@@ -1283,6 +1398,10 @@ var InjectionLayoutModule = (function () {
                 ${defs}${lines}</svg>`;
         }
 
+        /* A4 가로(297×210mm, 96dpi) 용지에서 화면 미리보기와 같은 비율로 축소 */
+        const PRINT_SCALE = Math.min(297 / 25.4 * 96 * 0.88 / CANVAS_W,
+                                     210 / 25.4 * 96 * 0.82 / CANVAS_H).toFixed(4);
+
         /* 현재 날짜 */
         const today = new Date().toLocaleDateString('ko-KR',
             { year:'numeric', month:'2-digit', day:'2-digit' });
@@ -1294,6 +1413,10 @@ var InjectionLayoutModule = (function () {
 <title>창고 레이아웃 — 현장 게시용</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
+  html, body, #canvasInner, #canvasInner * {
+    -webkit-print-color-adjust:exact !important;
+    print-color-adjust:exact !important;
+  }
   body {
     font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo',sans-serif;
     background:#f1f5f9;
@@ -1301,19 +1424,39 @@ var InjectionLayoutModule = (function () {
     padding:10px 12px 16px;
     min-height:100vh;
   }
-
-  /* ── 인쇄 전용 ── */
-  @page { size: A3 landscape; margin: 8mm; }
-  @media print {
-    body { background:#fff; padding:0; justify-content:flex-start; }
-    .no-print { display:none !important; }
-    /* 인쇄 시 래퍼·캔버스를 원본 크기(1200×820)로 원복 */
-    #scaleWrap { width:${CANVAS_W}px !important; height:${CANVAS_H}px !important; }
-    #canvasInner { transform:none !important; }
-    .footer-bar { margin-top:6px; }
+  /* A4 가로 한 장에 테두리까지 맞춘다. 다른 용지를 골라도 같은 비율로 축소된다. */
+  @page { size:A4 landscape; margin:0; }
+  .print-paper {
+    position:relative;
+    width:min(96vw, calc((100vh - 110px) * 297 / 210), 1587px);
+    aspect-ratio:297 / 210;
+    container-type:inline-size;
+    background:#fff;
+    overflow:hidden;
+    box-shadow:0 4px 20px rgba(0,0,0,0.15);
   }
-
-  /* 상단 안내바 */
+  .mes-print-frame-svg {
+    position:absolute; inset:0; width:100%; height:100%;
+    pointer-events:none; z-index:0;
+  }
+  .mes-print-logo {
+    position:absolute; left:42%; bottom:5%; width:16%; height:5.5%;
+    display:flex; align-items:flex-end; justify-content:center; gap:2%;
+    background:#fff; z-index:11;
+  }
+  .mes-print-logo img { display:block; object-fit:contain; }
+  .mes-print-logo-mark { width:23%; height:100%; }
+  .mes-print-logo-wordmark { width:75%; height:78%; margin-bottom:2%; }
+  .print-title {
+    position:absolute; left:15%; top:5.2%; width:70%; height:5.8%;
+    display:flex; align-items:center; justify-content:center;
+    color:${titleBox ? titleBox.textColor || '#0f172a' : '#0f172a'};
+    font-size:${Math.round(titleFont * 22 / 17)}px; font-size:${(titleFont * 2 / 17).toFixed(3)}cqw;
+    font-weight:${titleBold ? 700 : 500}; text-align:center;
+    white-space:nowrap; overflow:hidden; letter-spacing:0.02em;
+    background:#fff; border:1px solid #d8dee7; border-radius:7px;
+    z-index:2;
+  }
   .top-bar {
     width:100%; max-width:${CANVAS_W}px;
     display:flex; justify-content:space-between; align-items:center;
@@ -1323,28 +1466,17 @@ var InjectionLayoutModule = (function () {
     padding:6px 12px;
   }
 
-  /* 스케일 래퍼 — JS가 스케일 후 크기로 설정 */
   #scaleWrap {
-    position:relative;
-    overflow:hidden;           /* 잘림 방지 */
-    flex-shrink:0;
-    border-radius:8px;
-    box-shadow:0 4px 20px rgba(0,0,0,0.15);
+    position:absolute; left:50%; top:49%;
+    width:${CANVAS_W}px; height:${CANVAS_H}px;
+    transform-origin:center center;
+    overflow:hidden; z-index:1;
   }
-
-  /* 캔버스 원본 크기 — transform-origin top left 으로 축소 */
   #canvasInner {
     position:absolute; top:0; left:0;
     width:${CANVAS_W}px; height:${CANVAS_H}px;
-    transform-origin:top left;
-    background:#c8d3dc;
-    background-image:
-      linear-gradient(rgba(0,0,0,0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(0,0,0,0.04) 1px, transparent 1px);
-    background-size:50px 50px;
+    background:#fff;
   }
-
-  /* 하단 바 */
   .footer-bar {
     width:100%; max-width:${CANVAS_W}px;
     display:flex; justify-content:space-between; align-items:center;
@@ -1359,6 +1491,21 @@ var InjectionLayoutModule = (function () {
     letter-spacing:0.3px;
   }
   .btn-print:hover { background:#0e7490; }
+  @media print {
+    html, body { width:297mm; height:210mm; background:#fff !important; overflow:hidden; }
+    body { padding:0; display:block; min-height:0; zoom:1 !important; }
+    .no-print { display:none !important; }
+    .print-paper {
+      width:297mm !important; height:210mm !important;
+      min-width:297mm !important; min-height:210mm !important;
+      box-shadow:none !important; page-break-after:avoid; break-after:avoid;
+    }
+    #scaleWrap {
+      width:${CANVAS_W}px !important; height:${CANVAS_H}px !important;
+      transform:translate(-50%,-50%) scale(${PRINT_SCALE}) !important;
+    }
+    #canvasInner { transform:none !important; background:#fff !important; }
+  }
 </style>
 </head>
 <body>
@@ -1368,14 +1515,18 @@ var InjectionLayoutModule = (function () {
     <span>${today} 출력</span>
   </div>
 
-  <!-- 래퍼: JS가 스케일된 크기로 width/height 설정 -->
-  <div id="scaleWrap">
-    <div id="canvasInner">${boxesHtml}${arrowsSvg}</div>
+  <div class="print-paper" data-mes-print-design="manual">
+    ${PrintDesign.frameMarkup(true)}
+    <div class="print-title">${printTitle}</div>
+    <div id="scaleWrap">
+      <div id="canvasInner">${paintSvg}${boxesHtml}${arrowsSvg}</div>
+    </div>
+    ${PrintDesign.logoMarkup()}
   </div>
 
-  <div class="footer-bar">
+  <div class="footer-bar no-print">
     <span>1층 소재 / 완제품 보관창고 &nbsp;LAY-OUT</span>
-    <button class="btn-print no-print" onclick="window.print()">
+    <button class="btn-print" onclick="window.print()">
       🖨 &nbsp;인쇄 / PDF 저장
     </button>
     <span>출력일: ${today}</span>
@@ -1384,25 +1535,12 @@ var InjectionLayoutModule = (function () {
 <script>
 (function() {
   var CW = ${CANVAS_W}, CH = ${CANVAS_H};
-  var PAD = 24;   /* 좌우 패딩 합계 */
-  var TOP = 100;  /* 상단바 + 여백 */
-  var BOT = 60;   /* 하단바 + 여백 */
-
   function applyScale() {
-    var availW = window.innerWidth  - PAD;
-    var availH = window.innerHeight - TOP - BOT;
-    /* 가로·세로 모두 맞아야 하므로 작은 쪽 기준 */
-    var scale  = Math.min(availW / CW, availH / CH, 1);
-
+    var paper = document.querySelector('.print-paper');
+    var scale = Math.min(paper.clientWidth * 0.88 / CW,
+                         paper.clientHeight * 0.82 / CH, 1);
     var wrap  = document.getElementById('scaleWrap');
-    var inner = document.getElementById('canvasInner');
-
-    /* 래퍼를 스케일된 크기로 확정 → overflow:hidden 으로 깔끔하게 */
-    wrap.style.width  = Math.round(CW * scale) + 'px';
-    wrap.style.height = Math.round(CH * scale) + 'px';
-
-    /* 내부 캔버스(원본 크기)를 해당 비율로 축소 */
-    inner.style.transform = 'scale(' + scale + ')';
+    wrap.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
   }
 
   applyScale();
@@ -1476,7 +1614,7 @@ var InjectionLayoutModule = (function () {
         const guides = [];
         if (!_snapEnabled) return { x: nx, y: ny, guides };
 
-        const others = _boxes.filter(o => o.id !== b.id);
+        const others = _boxes.filter(o => o.id !== b.id && o.id !== TITLE_BOX_ID);
         let bestXDist = SNAP_THRESHOLD + 1;
         let bestYDist = SNAP_THRESHOLD + 1;
         let guideX = null, guideY = null;
@@ -1531,7 +1669,7 @@ var InjectionLayoutModule = (function () {
         const guides = [];
         if (!_snapEnabled) return { w: nw, h: nh, guides };
 
-        const others = _boxes.filter(o => o.id !== b.id);
+        const others = _boxes.filter(o => o.id !== b.id && o.id !== TITLE_BOX_ID);
 
         if (dir !== 'bottom') {
             const rightEdge = b.x + rawW;

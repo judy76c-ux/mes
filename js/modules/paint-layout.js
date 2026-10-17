@@ -206,6 +206,7 @@ var PaintLayoutModule = (function () {
 
         return boxes;
     })();
+    const TITLE_BOX_ID = DEFAULT_BOXES[0].id;
 
     /* ══════════════════════════════════════
        상태
@@ -344,6 +345,11 @@ var PaintLayoutModule = (function () {
               <div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:8px;line-height:1.6;">
                 ${hint}
               </div>
+              <div id="plTitleBand" style="width:${CANVAS_W}px;min-height:62px;
+                    display:flex;align-items:center;justify-content:center;
+                    margin-bottom:10px;background:#fff;border:1px solid var(--border);
+                    border-radius:8px;box-sizing:border-box;">
+              </div>
               <div id="plCanvas" style="
                     position:relative;
                     width:${CANVAS_W}px; height:${CANVAS_H}px;
@@ -399,7 +405,39 @@ var PaintLayoutModule = (function () {
     function _renderBoxes() {
         if (!_canvas) return;
         _canvas.innerHTML = '';
-        _boxes.forEach(b => _canvas.appendChild(_makeBoxEl(b)));
+        _boxes.filter(b => b.id !== TITLE_BOX_ID)
+            .forEach(b => _canvas.appendChild(_makeBoxEl(b)));
+        _renderTitle();
+    }
+
+    function _renderTitle() {
+        const band = document.getElementById('plTitleBand');
+        if (!band) return;
+        const title = _getBox(TITLE_BOX_ID);
+        band.innerHTML = '';
+        if (!title) return;
+        const el = document.createElement(_editAllowed ? 'input' : 'div');
+        el.style.cssText = `width:70%;max-width:850px;padding:6px 12px;
+            box-sizing:border-box;text-align:center;background:#fff;
+            color:${title.textColor || '#0f172a'};
+            font-size:${Math.max(18, Number(title.fontSize) || 18)}px;
+            font-weight:${title.bold ? '700' : '500'};`;
+        if (_editAllowed) {
+            el.type = 'text';
+            el.setAttribute('aria-label', '배치도 제목');
+            el.value = title.label || '';
+            el.style.border = '1px solid transparent';
+            el.style.borderRadius = '5px';
+            el.addEventListener('focus', () => { el.style.borderColor = '#6366f1'; });
+            el.addEventListener('blur', () => { el.style.borderColor = 'transparent'; });
+            el.addEventListener('input', () => {
+                title.label = el.value;
+                _markDirty();
+            });
+        } else {
+            el.textContent = title.label || '';
+        }
+        band.appendChild(el);
     }
 
     function _makeBoxEl(b) {
@@ -648,7 +686,7 @@ var PaintLayoutModule = (function () {
             const lx2 = Math.max(_lasso.sx,_lasso.ex), ly2 = Math.max(_lasso.sy,_lasso.ey);
             if (lx2-lx1 > 6 || ly2-ly1 > 6) {
                 if (!e || (!e.ctrlKey && !e.metaKey)) _selSet.clear();
-                _boxes.forEach(b => {
+                _boxes.filter(b => b.id !== TITLE_BOX_ID).forEach(b => {
                     if (b.x < lx2 && b.x+b.w > lx1 && b.y < ly2 && b.y+b.h > ly1) _selSet.add(b.id);
                 });
                 _sel = _selSet.size > 0 ? [..._selSet][_selSet.size-1] : null;
@@ -1157,7 +1195,10 @@ var PaintLayoutModule = (function () {
         }
 
         /* 박스 HTML 생성 */
-        const boxesHtml = _boxes.map(b => {
+        const layoutBoxes = _boxes.filter(b => b.id !== TITLE_BOX_ID);
+        const titleBox = _getBox(TITLE_BOX_ID);
+        const printTitle = _esc(titleBox ? titleBox.label : DEFAULT_BOXES[0].label);
+        const boxesHtml = layoutBoxes.map(b => {
             const border = (b.borderColor === 'transparent')
                 ? 'none'
                 : `2px solid ${b.borderColor || '#94a3b8'}`;
@@ -1197,7 +1238,7 @@ var PaintLayoutModule = (function () {
          */
         const paintSvg = `<svg aria-hidden="true" style="position:absolute;top:0;left:0;
             width:${CANVAS_W}px;height:${CANVAS_H}px;overflow:visible;pointer-events:none;">
-            ${_boxes.map(b => {
+            ${layoutBoxes.map(b => {
                 const fill = b.color || '#fff';
                 const stroke = b.borderColor === 'transparent' ? 'none' : (b.borderColor || '#94a3b8');
                 return `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5"
@@ -1284,13 +1325,21 @@ var PaintLayoutModule = (function () {
     z-index:0;
   }
   .mes-print-logo {
-    position:absolute; left:42%; bottom:2.5%; width:16%; height:5.5%;
+    position:absolute; left:42%; bottom:5%; width:16%; height:5.5%;
     display:flex; align-items:flex-end; justify-content:center; gap:2%;
     background:#fff; z-index:11;
   }
   .mes-print-logo img { display:block; object-fit:contain; }
   .mes-print-logo-mark { width:23%; height:100%; }
   .mes-print-logo-wordmark { width:75%; height:78%; margin-bottom:2%; }
+  .print-title {
+    position:absolute; left:15%; top:5.2%; width:70%; height:5.8%;
+    display:flex; align-items:center; justify-content:center;
+    color:${titleBox ? titleBox.textColor || '#0f172a' : '#0f172a'};
+    font-size:24px; font-weight:700; text-align:center;
+    background:#fff; border:1px solid #d8dee7; border-radius:7px;
+    z-index:2;
+  }
   #scaleWrap {
     position:absolute; left:50%; top:47%;
     width:${CANVAS_W}px; height:${CANVAS_H}px;
@@ -1360,6 +1409,7 @@ var PaintLayoutModule = (function () {
 
   <div class="print-paper" data-mes-print-design="manual">
     ${PrintDesign.frameMarkup(true)}
+    <div class="print-title">${printTitle}</div>
 
     <div id="scaleWrap">
       <div id="canvasInner">${paintSvg}${boxesHtml}${arrowsSvg}</div>
@@ -1458,7 +1508,7 @@ var PaintLayoutModule = (function () {
         const guides = [];
         if (!_snapEnabled) return { x: nx, y: ny, guides };
 
-        const others = _boxes.filter(o => o.id !== b.id);
+        const others = _boxes.filter(o => o.id !== b.id && o.id !== TITLE_BOX_ID);
         let bestXDist = SNAP_THRESHOLD + 1;
         let bestYDist = SNAP_THRESHOLD + 1;
         let guideX = null, guideY = null;
@@ -1540,7 +1590,7 @@ var PaintLayoutModule = (function () {
         const guides = [];
         if (!_snapEnabled) return { w: nw, h: nh, guides };
 
-        const others = _boxes.filter(o => o.id !== b.id);
+        const others = _boxes.filter(o => o.id !== b.id && o.id !== TITLE_BOX_ID);
 
         if (dir !== 'bottom') {
             const rightEdge = b.x + rawW;

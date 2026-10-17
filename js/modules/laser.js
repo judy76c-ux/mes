@@ -6888,13 +6888,9 @@ var LaserStandbyModule = (function() {
     }
 
     function _stocktakeHeaderActionsHtml() {
-        const canAdjust = _canAdjustStandby();
+        // 재고 실사는 품목 상세 팝업의 '재고 실사' 버튼으로만 진행한다(목록 상단 일괄 실사 버튼 제거).
         return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
             <span style="font-size:0.75rem;color:var(--text-muted);">입고(도장완료) − 출고(레이져처리) = 재공재고</span>
-            ${canAdjust ? `<button type="button" class="btn btn-sm btn-outline" style="font-size:0.76rem;white-space:nowrap;"
-                onclick="LaserStandbyModule.openBulkStocktake()">
-                <span class="material-symbols-outlined" style="font-size:0.95rem;">fact_check</span> 재고 실사
-            </button>` : ''}
             <button type="button" class="btn btn-sm btn-outline" style="font-size:0.76rem;white-space:nowrap;"
                 onclick="LaserStandbyModule.openStocktakeHistory()">
                 <span class="material-symbols-outlined" style="font-size:0.95rem;">open_in_new</span> 실사 이력
@@ -9085,7 +9081,6 @@ var LaserStandbyModule = (function() {
                 </table>
             </div>
         `, `
-            ${_canAdjustStandby() ? `<button class="btn btn-primary" onclick="UIUtils.closeModal();setTimeout(()=>LaserStandbyModule.openBulkStocktake(),80);">LOT별 일괄 실사</button>` : ''}
             <button class="btn btn-secondary" onclick="UIUtils.closeModal();setTimeout(()=>LaserStandbyModule.openStocktakeHistory(),80);">실사 이력 전체보기</button>
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>
         `, 'lg');

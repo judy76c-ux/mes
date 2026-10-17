@@ -87,6 +87,7 @@ $RemoteBackup = "$BackupRoot/$Stamp"
 $FrontendItems = @(
     "index.html",
     "404.html",
+    "assets/print-design",
     "css",
     "js",
     "modules",
@@ -167,7 +168,7 @@ RESTART_COMMAND="$5"
 BACKUP_ROOT="$6"
 KEEP_DEPLOY_BACKUPS="$7"
 
-mkdir -p "$REMOTE_BACKUP/web" "$REMOTE_BACKUP/api-server"
+mkdir -p "$REMOTE_BACKUP/web/assets" "$REMOTE_BACKUP/api-server"
 
 if [ -d "$WEB_ROOT" ]; then
   for item in index.html 404.html css js modules ubuntu; do
@@ -175,6 +176,10 @@ if [ -d "$WEB_ROOT" ]; then
       cp -a "$WEB_ROOT/$item" "$REMOTE_BACKUP/web/" || true
     fi
   done
+fi
+
+if [ -d "$WEB_ROOT/assets/print-design" ]; then
+  cp -a "$WEB_ROOT/assets/print-design" "$REMOTE_BACKUP/web/assets/"
 fi
 
 if [ -d "$APP_ROOT/api-server" ]; then
@@ -193,6 +198,11 @@ for item in index.html 404.html css js modules ubuntu; do
     cp -a "$PWD/$item" "$WEB_ROOT/"
   fi
 done
+
+if [ -d "$PWD/assets/print-design" ]; then
+  mkdir -p "$WEB_ROOT/assets/print-design"
+  cp -a "$PWD/assets/print-design/." "$WEB_ROOT/assets/print-design/"
+fi
 
 if [ -d "$PWD/api-server" ]; then
   cp -a "$PWD/api-server/." "$APP_ROOT/api-server/"

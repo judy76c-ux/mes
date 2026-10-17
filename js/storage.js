@@ -709,6 +709,17 @@ const Storage = (function() {
     await saveConfig(config);
   }
 
+  // app_config 밖의 독립 설정 행 조회/저장 (이미지처럼 큰 값 전용)
+  // app_config 전체를 읽고 다시 쓰지 않으므로 동시 저장 시 서로 덮어쓰지 않는다.
+  async function getConfigDoc(key) {
+    return ApiClient.getConfig(key);
+  }
+
+  async function setConfigDoc(key, value) {
+    await ApiClient.setConfig(key, value);
+    _markMutation('');
+  }
+
   /**
    * 여러 스토어를 원자적으로 처리 (Storage 레이어 버전)
    *
@@ -935,6 +946,8 @@ const Storage = (function() {
     saveConfig,
     getConfigValue,
     setConfigValue,
+    getConfigDoc,
+    setConfigDoc,
     refresh,
     runWithDefectTypesWrite,
     executeTransaction,

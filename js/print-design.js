@@ -51,7 +51,7 @@ var PrintDesign = (function () {
                     }
                     #${FRAME_ID} .mes-print-frame-svg { position:absolute; inset:0; width:100%; height:100%; }
                     #${FRAME_ID} .mes-print-logo {
-                        position:absolute; left:42%; bottom:2.5%; width:16%; height:5.5%;
+                        position:absolute; left:42%; bottom:5%; width:16%; height:5.5%;
                         display:flex; align-items:flex-end; justify-content:center; gap:2%;
                         background:#fff;
                     }
@@ -72,24 +72,28 @@ var PrintDesign = (function () {
 
     function watch(win) {
         if (!win) return;
+        let observedDoc = null;
         function hookPrint() {
             const currentPrint = win.print;
-            if (currentPrint.__mesPrintDesignWrapped) return;
+            if (typeof currentPrint !== 'function' || currentPrint.__mesPrintDesignWrapped) return;
             const wrappedPrint = function () { apply(win); return currentPrint.call(win); };
             wrappedPrint.__mesPrintDesignWrapped = true;
             win.print = wrappedPrint;
         }
-        try { hookPrint(); } catch (e) { return; }
+        function sync() {
+            hookPrint();
+            const doc = win.document;
+            if (!doc || doc === observedDoc) return;
+            observedDoc = doc;
+            win.addEventListener('beforeprint', function () { apply(win); });
+        }
+        try { sync(); } catch (e) { return; }
 
         let ticks = 0;
         const timer = setInterval(function () {
             if (win.closed || ++ticks > 150) { clearInterval(timer); return; }
             try {
-                hookPrint();
-                const doc = win.document;
-                if (!doc || !doc.body || doc.body.hasAttribute('data-mes-print-watch')) return;
-                doc.body.setAttribute('data-mes-print-watch', '1');
-                win.addEventListener('beforeprint', function () { apply(win); });
+                sync();
             } catch (e) { clearInterval(timer); }
         }, 120);
     }
@@ -97,8 +101,7 @@ var PrintDesign = (function () {
     const nativeOpen = window.open;
     window.open = function () {
         const win = nativeOpen.apply(window, arguments);
-        const url = arguments[0];
-        if (win && (!url || url === 'about:blank')) watch(win);
+        if (win) watch(win);
         return win;
     };
     window.addEventListener('beforeprint', function () { apply(window); });

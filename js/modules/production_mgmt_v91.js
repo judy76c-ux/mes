@@ -502,6 +502,7 @@ var ProdStandardsModule = (function() {
     let _processStandardMoveEdit = false;
     const CUSTOM_STD_DEFS_KEY = 'custom_proc_std_defs_v1';
     let _customStdDefs = [];
+    let _newCustomStdImageData = '';
     let _customStdPasteArmed = false;
     let _customStdPasteTargetId = '';
     let _customStdPasteListenerReady = false;
@@ -2008,6 +2009,60 @@ var ProdStandardsModule = (function() {
         });
     }
 
+    function _setNewCustomStdImage(file) {
+        if (!file || !String(file.type || '').startsWith('image/')) {
+            UIUtils.toast('이미지 파일을 선택하거나 이미지를 복사한 상태에서 붙여넣어 주세요.', 'warning');
+            return;
+        }
+        _blobToDataUrl(file).then(dataUrl => {
+            _newCustomStdImageData = dataUrl;
+            const preview = document.getElementById('newStdImagePreview');
+            if (preview) {
+                preview.innerHTML = `<img src="${dataUrl}" alt="기준서 미리보기" style="max-width:100%;max-height:220px;display:block;margin:0 auto;border:1px solid #cbd5e1;border-radius:5px;">`;
+            }
+            UIUtils.toast('기준서 이미지가 등록되었습니다. 등록 버튼을 눌러 저장하세요.', 'success');
+        }).catch(() => UIUtils.toast('이미지를 읽을 수 없습니다.', 'error'));
+    }
+
+    function _handleNewCustomStdPaste(event) {
+        event.preventDefault();
+        const file = _imgFileFromPaste(event);
+        if (file) _setNewCustomStdImage(file);
+        else UIUtils.toast('클립보드 이미지가 없습니다. 이미지를 복사한 뒤 다시 붙여넣어 주세요.', 'warning');
+    }
+
+    function _handleNewCustomStdFile(input) {
+        const file = input && input.files && input.files[0];
+        if (input) input.value = '';
+        _setNewCustomStdImage(file);
+    }
+
+    // 기준서 이미지는 app_config 밖의 개별 설정 행(custom_std_img_<id>)에 { dataUrl } 로 저장한다.
+    // 이전 버전에서 app_config 안에 저장된 이미지는 개별 행이 없을 때 그대로 읽어 온다.
+    function _customStdImgKey(id) {
+        return 'custom_std_img_' + id;
+    }
+
+    async function _loadCustomStdImage(id) {
+        const key = _customStdImgKey(id);
+        try {
+            const doc = await Storage.getConfigDoc(key);
+            if (doc && doc.dataUrl) return doc.dataUrl;
+        } catch (e) {
+            console.warn('[ProdStandards] custom standard image load failed:', e);
+        }
+        return (await Storage.getConfigValue(key)) || '';
+    }
+
+    async function _saveCustomStdImage(id, dataUrl) {
+        const key = _customStdImgKey(id);
+        await Storage.setConfigDoc(key, { dataUrl, updatedAt: new Date().toISOString() });
+        // 새 행에 저장된 뒤에만 app_config 안의 옛 사본을 지운다 (실패해도 새 행이 우선이라 무해).
+        Storage.getConfigValue(key).then(legacy => {
+            if (legacy !== undefined) return Storage.setConfigValue(key, undefined);
+        }).catch(e => console.warn('[ProdStandards] legacy image cleanup failed:', e));
+    }
+
     function _ensureCustomStdPasteListener() {
         if (_customStdPasteListenerReady) return;
         _customStdPasteListenerReady = true;
@@ -2028,7 +2083,7 @@ var ProdStandardsModule = (function() {
             }
             try {
                 const dataUrl = await _blobToDataUrl(blob);
-                await Storage.setConfigValue('custom_std_img_' + id, dataUrl);
+                await _saveCustomStdImage(id, dataUrl);
                 UIUtils.toast('기준서 이미지가 저장되었습니다.', 'success');
                 UIUtils.closeModal();
                 _openCustomUploadStdViewer(id);
@@ -2047,7 +2102,7 @@ var ProdStandardsModule = (function() {
     async function _openCustomUploadStdViewer(id) {
         const def = _customStdDefs.find(d => d.id === id);
         if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
-        const imgData = await Storage.getConfigValue('custom_std_img_' + id);
+        const imgData = await _loadCustomStdImage(id);
         const zoneId = 'cstdPasteZone_' + id;
         const uploadBtn = _processStandardMoveEdit
             ? `<button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._armCustomStdPaste('${_jsArg(id)}','${_jsArg(zoneId)}')"
@@ -2998,6 +3053,7 @@ var ProdStandardsModule = (function() {
 
     function _openNewCustomStdForm(process, station, defaultKind) {
         defaultKind = defaultKind || 'upload';
+        _newCustomStdImageData = '';
         const ICON_PRESETS = [
             { icon: 'description', label: '문서' },
             { icon: 'inventory_2', label: '보관' },
@@ -3023,18 +3079,31 @@ var ProdStandardsModule = (function() {
                     <label class="form-label" style="font-weight:700;">등록 방식</label>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px;">
                         <label style="display:flex;align-items:center;gap:8px;border:${defaultKind==='upload'?'2px solid #2563eb':'1px solid #e2e8f0'};border-radius:8px;padding:10px 12px;cursor:pointer;background:${defaultKind==='upload'?'#eff6ff':'var(--bg-primary)'};"
-                            onclick="this.style.border='2px solid #2563eb';this.style.background='#eff6ff';this.nextElementSibling.style.border='1px solid #e2e8f0';this.nextElementSibling.style.background='var(--bg-primary)';">
-                            <input type="radio" name="newStdKind" value="upload" ${defaultKind==='upload'?'checked':''} style="accent-color:#2563eb;" onclick="event.stopPropagation();">
+                            onclick="this.style.border='2px solid #2563eb';this.style.background='#eff6ff';this.nextElementSibling.style.border='1px solid #e2e8f0';this.nextElementSibling.style.background='var(--bg-primary)';document.getElementById('newStdImageInputSection').style.display='';">
+                            <input type="radio" name="newStdKind" value="upload" ${defaultKind==='upload'?'checked':''} style="accent-color:#2563eb;" onclick="event.stopPropagation();" onchange="document.getElementById('newStdImageInputSection').style.display='';">
                             <div><div style="font-size:.84rem;font-weight:700;color:#1d4ed8;">IMG 이미지 업로드형</div>
                             <div style="font-size:.68rem;color:#3b82f6;">엑셀/캡처 이미지를 Ctrl+V로 붙여넣기</div></div>
                         </label>
                         <label style="display:flex;align-items:center;gap:8px;border:${defaultKind==='web'?'2px solid #0d9488':'1px solid #e2e8f0'};border-radius:8px;padding:10px 12px;cursor:pointer;background:${defaultKind==='web'?'#f0fdfa':'var(--bg-primary)'};"
-                            onclick="this.style.border='2px solid #0d9488';this.style.background='#f0fdfa';this.previousElementSibling.style.border='1px solid #e2e8f0';this.previousElementSibling.style.background='var(--bg-primary)';">
-                            <input type="radio" name="newStdKind" value="web" ${defaultKind==='web'?'checked':''} style="accent-color:#0d9488;" onclick="event.stopPropagation();">
+                            onclick="this.style.border='2px solid #0d9488';this.style.background='#f0fdfa';this.previousElementSibling.style.border='1px solid #e2e8f0';this.previousElementSibling.style.background='var(--bg-primary)';document.getElementById('newStdImageInputSection').style.display='none';">
+                            <input type="radio" name="newStdKind" value="web" ${defaultKind==='web'?'checked':''} style="accent-color:#0d9488;" onclick="event.stopPropagation();" onchange="document.getElementById('newStdImageInputSection').style.display='none';">
                             <div><div style="font-size:.84rem;font-weight:700;color:#0f766e;">WEB 편집형</div>
                             <div style="font-size:.68rem;color:#14b8a6;">블록 에디터로 직접 작성</div></div>
                         </label>
                     </div>
+                </div>
+                <div id="newStdImageInputSection" style="${defaultKind === 'upload' ? '' : 'display:none;'}">
+                    <label class="form-label" style="font-weight:700;">기준서 이미지 <span style="color:#ef4444;">*</span></label>
+                    <div id="newStdImagePreview" tabindex="0" onpaste="ProdStandardsModule._handleNewCustomStdPaste(event)"
+                        style="min-height:92px;padding:12px;border:2px dashed #93c5fd;border-radius:8px;background:#eff6ff;text-align:center;cursor:pointer;outline:none;"
+                        onclick="this.focus();UIUtils.toast('이미지를 복사한 뒤 Ctrl+V를 눌러주세요.', 'info');">
+                        <span style="font-size:.78rem;color:#2563eb;line-height:1.5;">이미지를 복사한 뒤 이 영역을 클릭하고 Ctrl+V<br>또는 파일 선택으로 등록하세요.</span>
+                    </div>
+                    <input type="file" id="newStdImageFile" accept="image/*" style="display:none;"
+                        onchange="ProdStandardsModule._handleNewCustomStdFile(this)">
+                    <button type="button" class="btn btn-outline btn-sm" style="margin-top:7px;" onclick="document.getElementById('newStdImageFile').click()">
+                        <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">upload_file</span> 파일 선택
+                    </button>
                 </div>
                 <div>
                     <label class="form-label" style="font-weight:700;">아이콘</label>
@@ -3073,6 +3142,10 @@ var ProdStandardsModule = (function() {
 
         const kindRadio = document.querySelector('input[name="newStdKind"]:checked');
         const kind = (kindRadio && kindRadio.value) || 'upload';
+        if (kind === 'upload' && !_newCustomStdImageData) {
+            UIUtils.toast('IMG 업로드형은 기준서 이미지를 먼저 등록해 주세요.', 'warning');
+            return;
+        }
         const iconBtn = document.querySelector('#newStdIconGrid button[style*="outline:2px"]');
         const colorBtn = document.querySelector('#newStdColorGrid button[style*="outline:3px"]');
         const icon = iconBtn?.dataset.icon || 'description';
@@ -3082,7 +3155,17 @@ var ProdStandardsModule = (function() {
         const id = 'cstd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
         const templateId = (kind === 'web' ? 'custom-web:' : 'custom-upload:') + id;
         _customStdDefs.push({ id, title, icon, accent, desc, kind });
-        await _saveCustomStdDefs();
+        try {
+            await _saveCustomStdDefs();
+            if (kind === 'upload') {
+                await _saveCustomStdImage(id, _newCustomStdImageData);
+            }
+        } catch (e) {
+            _customStdDefs = _customStdDefs.filter(def => def.id !== id);
+            console.error('[ProdStandards] custom standard save failed:', e);
+            UIUtils.toast('기준서 저장 중 오류가 발생했습니다.', 'error');
+            return;
+        }
 
         const groups = _processStandardLayout();
         const current = _flattenProcessStandardLayout(groups);
@@ -3099,7 +3182,8 @@ var ProdStandardsModule = (function() {
             UIUtils.toast(`"${title}" 기준서가 등록되었습니다. 내용을 작성하세요.`, 'success');
             _openCustomWebStdEditor(id, process);
         } else {
-            UIUtils.toast(`"${title}" 기준서가 등록되었습니다.`, 'success');
+            _newCustomStdImageData = '';
+            UIUtils.toast(`"${title}" 기준서와 이미지가 등록되었습니다.`, 'success');
             _openCustomUploadStdViewer(id);
         }
     }
@@ -12859,6 +12943,8 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _stationDrop,
         _openCustomUploadStdViewer,
         _armCustomStdPaste,
+        _handleNewCustomStdPaste,
+        _handleNewCustomStdFile,
         _openCustomWebStdViewer,
         _openCustomWebStdEditor,
         _confirmColorGlossStdUpdate,
