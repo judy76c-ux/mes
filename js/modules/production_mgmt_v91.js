@@ -501,7 +501,10 @@ var ProdStandardsModule = (function() {
     let _processStandardDragId = '';
     let _processStandardMoveEdit = false;
     const CUSTOM_STD_DEFS_KEY = 'custom_proc_std_defs_v1';
+    const PAINT_COMMON_PROCESS = '도장(공통)';
+    const PAINT_COMMON_STATION = '공통';
     let _customStdDefs = [];
+    let _paintCommonStandards = [];
     let _newCustomStdImageData = '';
     let _customStdPasteArmed = false;
     let _customStdPasteTargetId = '';
@@ -1305,12 +1308,46 @@ var ProdStandardsModule = (function() {
         _processStandardMenuLayoutLoaded = true;
         Promise.all([
             Storage.getConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY),
-            Storage.getConfigValue(CUSTOM_STD_DEFS_KEY)
-        ]).then(([saved, customDefs]) => {
+            Storage.getConfigValue(CUSTOM_STD_DEFS_KEY),
+            Storage.getConfigValue('paint_common_standards_v1')
+        ]).then(([saved, customDefs, commonStandards]) => {
             if (Array.isArray(saved)) _processStandardMenuLayout = saved;
             if (Array.isArray(customDefs)) _customStdDefs = customDefs;
+            if (Array.isArray(commonStandards)) _paintCommonStandards = commonStandards;
+            _migratePaintCommonRows(_processStandardMenuLayout);
             _refreshProcessStandardStatus();
         }).catch(() => {});
+    }
+
+    function _savePaintCommonStandards(next) {
+        _paintCommonStandards = Array.from(new Set(Array.isArray(next) ? next.filter(Boolean) : []));
+        Storage.setConfigValue('paint_common_standards_v1', _paintCommonStandards).catch(err => {
+            console.error('Paint common standard save failed:', err);
+            UIUtils.toast('도장 공통 기준서 저장 실패', 'error');
+        });
+    }
+
+    function _migratePaintCommonRows(savedLayout) {
+        if (!Array.isArray(savedLayout)) return;
+        const rows = savedLayout.filter(row => row && !row.type && row.templateId
+            && (row.process === '도장(A)' || row.process === '도장(B)'));
+        const grouped = new Map();
+        rows.forEach(row => {
+            const key = `${row.station || ''}||${row.templateId}`;
+            if (!grouped.has(key)) grouped.set(key, new Set());
+            grouped.get(key).add(row.process);
+        });
+        const commonKeys = new Set([...grouped.entries()]
+            .filter(([, processes]) => processes.has('도장(A)') && processes.has('도장(B)'))
+            .map(([key]) => key));
+        if (!commonKeys.size) return;
+        const commonTemplates = [...commonKeys].map(key => key.slice(key.indexOf('||') + 2));
+        _savePaintCommonStandards([..._paintCommonStandards, ...commonTemplates]);
+        _saveProcessStandardMenuLayout(savedLayout.filter(row => {
+            if (!row || row.type || !row.templateId) return true;
+            const key = `${row.station || ''}||${row.templateId}`;
+            return !commonKeys.has(key);
+        }));
     }
 
     function _saveProcessStandardMenuLayout(nextLayout) {
@@ -1871,17 +1908,22 @@ var ProdStandardsModule = (function() {
 
     function _openProcessStandardAddMenu(process, station) {
         if (!_processStandardMoveEdit) return;
+        const isPaintCommon = process === PAINT_COMMON_PROCESS;
         const current = _processStandardLayout();
         const inStation = new Set();
-        current.forEach(group => {
-            if (group.process !== process) return;
-            (group.stations || []).forEach(st => {
-                if (st.station !== station) return;
-                (st.standards || []).forEach(std => {
-                    if (std.templateId) inStation.add(std.templateId);
+        if (isPaintCommon) {
+            _paintCommonStandards.forEach(templateId => inStation.add(templateId));
+        } else {
+            current.forEach(group => {
+                if (group.process !== process) return;
+                (group.stations || []).forEach(st => {
+                    if (st.station !== station) return;
+                    (st.standards || []).forEach(std => {
+                        if (std.templateId) inStation.add(std.templateId);
+                    });
                 });
             });
-        });
+        }
         const items = _processStandardCatalog().filter(std => std.templateId && !inStation.has(std.templateId));
         const newRegSection = `
             <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border-color);">
@@ -1926,7 +1968,7 @@ var ProdStandardsModule = (function() {
                 `).join('')}
             </div>` : `<div style="font-size:.72rem;color:var(--text-muted);padding:8px 0;">연결 가능한 기존 기준서가 없습니다.</div>`;
         const body = newRegSection + catalogSection;
-        const commonLabel = (process === '도장(A)' || process === '도장(B)') ? ' (도장(A)·도장(B) 공통)' : '';
+        const commonLabel = isPaintCommon ? ' (도장 운영 공통 · 공정/세부공정 무관)' : '';
         UIUtils.showModal(
             `기준서 추가 — ${process} / ${station}${commonLabel}`,
             body,
@@ -1943,6 +1985,15 @@ var ProdStandardsModule = (function() {
 
     function _addProcessStandardMenuItem(process, station, templateId) {
         if (!_processStandardMoveEdit) return;
+        if (process === PAINT_COMMON_PROCESS) {
+            if (!_paintCommonStandards.includes(templateId)) {
+                _savePaintCommonStandards([..._paintCommonStandards, templateId]);
+            }
+            UIUtils.closeModal();
+            _refreshProcessStandardStatus();
+            UIUtils.toast('도장 운영 공통 기준서가 등록되었습니다.', 'success');
+            return;
+        }
         const groups = _processStandardLayout();
         const current = _flattenProcessStandardLayout(groups);
         const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1965,6 +2016,11 @@ var ProdStandardsModule = (function() {
 
     function _removeCommonProcessStandardMenuItem(station, templateId) {
         if (!_processStandardMoveEdit) return;
+        if (station === PAINT_COMMON_STATION) {
+            _savePaintCommonStandards(_paintCommonStandards.filter(id => id !== templateId));
+            _refreshProcessStandardStatus();
+            return;
+        }
         const groups = _processStandardLayout();
         const current = _flattenProcessStandardLayout(groups).filter(row =>
             !((row.process === '도장(A)' || row.process === '도장(B)')
@@ -2240,7 +2296,7 @@ var ProdStandardsModule = (function() {
                         ${Object.entries(sources).map(([k, s]) => `<option value="${k}" ${k === key ? 'selected' : ''}>${_esc(s.label)}</option>`).join('')}
                     </select>
                     <span style="font-size:.8rem;font-weight:800;color:#6d28d9;white-space:nowrap;">검색어</span>
-                    <input data-dbq="keyword" class="form-input" value="${_esc(keyword)}" placeholder="포함된 행만 (선택)"
+                    <input data-dbq="keyword" class="form-input" value="${_esc(keyword)}" placeholder="값에 포함된 행만 (선택)" title="열 이름이 아니라 표 안의 값(예: 1년, KCC)으로 걸러냅니다."
                            oninput="ProdStandardsModule._dbQueryPickerPreview('${cid}')" style="width:160px;height:32px;font-size:.8rem;">
                     <span data-dbq="count" style="font-size:.76rem;color:#6d28d9;font-weight:700;white-space:nowrap;"></span>
                 </div>
@@ -3200,16 +3256,17 @@ var ProdStandardsModule = (function() {
             paint_materials: {
                 label: '도료 마스터', store: DB.STORES.PAINT_MATERIALS,
                 fields: [
+                    { key: 'supplier', label: '구매처' },
                     { key: 'name', label: '도료명', def: true },
                     { key: 'manufacturer', label: '제조사', def: true },
-                    { key: 'supplier', label: '공급사' },
-                    { key: 'paintType', label: '도료 종류', def: true },
-                    { key: 'paintSpec', label: '사양', def: true },
-                    { key: 'packUnit', label: '포장 단위', def: true },
-                    { key: 'shelfLife', label: '유효기간', def: true },
+                    { key: 'paintType', label: '도료종류', def: true },
+                    { key: 'paintSpec', label: '도료사양', def: true },
+                    { key: 'packUnit', label: '포장단위', def: true },
+                    { key: 'purchasePrice', label: '매입단가' },
+                    { key: 'shelfLife', label: '유효기한', def: true },
+                    { key: 'usage', label: '사용용도' },
                     { key: 'itemType', label: '구분' },
-                    { key: 'usage', label: '용도' },
-                    { key: 'feature', label: '특징' },
+                    { key: 'feature', label: '도료특징' },
                     { key: 'carModel', label: '차종' },
                     { key: 'customer', label: '고객사' }
                 ]
@@ -3220,10 +3277,10 @@ var ProdStandardsModule = (function() {
                     { key: 'carModel', label: '차종', def: true },
                     { key: 'partName', label: '품명', def: true },
                     { key: 'color', label: '컬러', def: true },
-                    { key: 'itemType', label: '구분', def: true },
+                    { key: 'itemType', label: '품목구분', def: true },
                     { key: 'processes', label: '제조공정', def: true, get: p => _pfmeaProductProcesses(p).join(', ') },
-                    { key: 'customer', label: '고객사' },
-                    { key: 'packUnit', label: '포장 단위' },
+                    { key: 'customer', label: '납품처' },
+                    { key: 'packUnit', label: '납품포장용량' },
                     { key: 'code', label: '품번' }
                 ]
             },
@@ -3281,7 +3338,7 @@ var ProdStandardsModule = (function() {
                         ${Object.entries(sources).map(([k, s]) => `<option value="${k}" ${k === key ? 'selected' : ''}>${_esc(s.label)}</option>`).join('')}
                     </select>
                     <span style="font-size:.8rem;font-weight:800;color:#6d28d9;white-space:nowrap;margin-left:6px;">검색어</span>
-                    <input id="webStdDbKeyword" class="form-input" placeholder="포함된 행만 (선택)" oninput="ProdStandardsModule._webStdDbPickerPreview()"
+                    <input id="webStdDbKeyword" class="form-input" placeholder="값에 포함된 행만 (선택)" title="열 이름이 아니라 표 안의 값(예: 1년, KCC)으로 걸러냅니다." oninput="ProdStandardsModule._webStdDbPickerPreview()"
                            style="width:180px;height:32px;font-size:.8rem;">
                     <span id="webStdDbCount" style="font-size:.76rem;color:#6d28d9;font-weight:700;"></span>
                 </div>
@@ -3587,6 +3644,24 @@ var ProdStandardsModule = (function() {
             return;
         }
 
+        if (process === PAINT_COMMON_PROCESS) {
+            _savePaintCommonStandards([..._paintCommonStandards, templateId]);
+            UIUtils.closeModal();
+            _refreshProcessStandardStatus();
+            if (kind === 'web') {
+                UIUtils.toast(`"${title}" 도장 운영 공통 기준서가 등록되었습니다. 내용을 작성하세요.`, 'success');
+                _openCustomWebStdEditor(id, process);
+            } else if (kind === 'db') {
+                UIUtils.toast(`"${title}" 도장 운영 공통 기준서가 등록되었습니다.`, 'success');
+                _openCustomDbStdViewer(id);
+            } else {
+                _newCustomStdImageData = '';
+                UIUtils.toast(`"${title}" 도장 운영 공통 기준서가 등록되었습니다.`, 'success');
+                _openCustomUploadStdViewer(id);
+            }
+            return;
+        }
+
         const groups = _processStandardLayout();
         const current = _flattenProcessStandardLayout(groups);
         const prevHidden = (Array.isArray(_processStandardMenuLayout) ? _processStandardMenuLayout : [])
@@ -3638,16 +3713,16 @@ var ProdStandardsModule = (function() {
                         ? `ProdStandardsModule._openCustomDbStdViewer('${_jsArg(target)}')`
                         : (std.action || `ProdStandardsModule._openProcessStandardItem('${_jsArg(kind)}','${_jsArg(target)}','${_jsArg(std.linkLine || '')}')`);
             return `
-            <${tagStart} ${_processStandardMoveEdit ? `draggable="true" ondragstart="ProdStandardsModule._stdMenuDragStart('${_jsArg(std.id)}',event)" ${dropAttrs(process, station, std.id)}` : ''}
+            <${tagStart} ${_processStandardMoveEdit && !isCommon ? `draggable="true" ondragstart="ProdStandardsModule._stdMenuDragStart('${_jsArg(std.id)}',event)" ${dropAttrs(process, station, std.id)}` : ''}
                 data-std-link-kind="${_esc(kind)}"
                 data-std-link-target="${_esc(target)}"
                 data-std-link-line="${_esc(std.linkLine || '')}"
                 onclick="${clickAction}"
                 title="${_esc(std.desc || dragHint)}"
                 style="text-align:left;border:1px solid var(--border-color);border-left:3px solid ${std.accent};
-                       border-radius:6px;background:var(--bg-primary);padding:8px 8px;cursor:${_processStandardMoveEdit ? 'grab' : 'pointer'};${buttonReset}">
+                       border-radius:6px;background:var(--bg-primary);padding:8px 8px;cursor:${_processStandardMoveEdit && !isCommon ? 'grab' : 'pointer'};${buttonReset}">
                 <div style="display:flex;align-items:center;gap:3px;white-space:nowrap;">
-                    ${_processStandardMoveEdit ? `<span class="material-symbols-outlined" style="font-size:12px;color:var(--text-muted);">drag_indicator</span>` : ''}
+                    ${_processStandardMoveEdit && !isCommon ? `<span class="material-symbols-outlined" style="font-size:12px;color:var(--text-muted);">drag_indicator</span>` : ''}
                     <span class="material-symbols-outlined" style="font-size:12px;color:${std.accent};">${std.icon}</span>
                     <span style="font-weight:700;color:var(--text-primary);font-size:.72rem;">${std.label}</span>
                     <span style="font-size:.6rem;background:${std.badgeColor || std.accent};color:#fff;border-radius:3px;padding:1px 4px;font-weight:700;white-space:nowrap;">
@@ -3683,6 +3758,8 @@ var ProdStandardsModule = (function() {
             });
         });
         const findStation = (group, station) => (group && group.stations || []).find(st => st.station === station) || { station, standards: [] };
+        const paintCommonStandards = _processStandardCatalog()
+            .filter(std => _paintCommonStandards.includes(std.templateId));
         const renderDropZone = (process, station, standards) => `
             <div style="display:flex;flex-direction:column;gap:5px;min-width:0;">
                 ${_processStandardMoveEdit ? `
@@ -3724,17 +3801,27 @@ var ProdStandardsModule = (function() {
                         <button type="button" onclick="ProdStandardsModule._removeProcessStandardProcess('도장(B)')" class="btn btn-sm btn-outline" style="color:#dc2626;border-color:rgba(239,68,68,.45);">도장(B) 삭제</button>
                     </div>` : ''}
                 </div>
+                <div style="display:${paintCommonStandards.length || _processStandardMoveEdit ? 'block' : 'none'};
+                            margin:8px 9px 2px;padding:8px 10px;border:1px solid rgba(13,148,136,.3);
+                            border-radius:8px;background:rgba(240,253,250,.72);">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+                        <div style="display:flex;align-items:center;gap:5px;font-size:.76rem;font-weight:900;color:#0f766e;">
+                            <span class="material-symbols-outlined" style="font-size:16px;">all_inclusive</span>
+                            도장 운영 공통 기준서 <span style="font-size:.66rem;font-weight:600;color:#64748b;">(공정·세부공정 무관)</span>
+                        </div>
+                        ${_processStandardMoveEdit ? `<button type="button" onclick="event.stopPropagation();ProdStandardsModule._openProcessStandardAddMenu('도장(공통)','공통')"
+                            style="border:1px dashed #0d9488;background:#fff;color:#0f766e;border-radius:5px;padding:3px 8px;font-size:10px;font-weight:800;cursor:pointer;">+ 공통 기준서</button>` : ''}
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                        ${paintCommonStandards.map(std => renderStd(std, PAINT_COMMON_PROCESS, PAINT_COMMON_STATION, true)).join('')
+                            || '<span style="font-size:.7rem;color:#94a3b8;">등록된 공통 기준서가 없습니다.</span>'}
+                    </div>
+                </div>
                 <div style="display:flex;flex-direction:column;gap:3px;padding:6px 9px;">
                     ${stationNames.map((station, idx) => {
                         const a = findStation(paintA, station);
                         const b = findStation(paintB, station);
                         const paintStationProc = paintA ? '도장(A)' : '도장(B)';
-                        const standardKey = std => String(std.templateId || std.linkTarget || std.label || '');
-                        const bKeys = new Set((b.standards || []).map(standardKey));
-                        const commonStandards = (a.standards || []).filter(std => bKeys.has(standardKey(std)));
-                        const commonKeys = new Set(commonStandards.map(standardKey));
-                        const aOnlyStandards = (a.standards || []).filter(std => !commonKeys.has(standardKey(std)));
-                        const bOnlyStandards = (b.standards || []).filter(std => !commonKeys.has(standardKey(std)));
                         const isLast = idx === stationNames.length - 1;
                         return `
                         <div ${_processStandardMoveEdit ? `draggable="true"
@@ -3745,23 +3832,12 @@ var ProdStandardsModule = (function() {
                                    ${isLast ? '' : 'border-bottom:1px dashed var(--border-color);padding-bottom:6px;'}
                                    ${_processStandardMoveEdit ? 'cursor:grab;' : ''}">
                             <div style="display:flex;align-items:center;gap:4px;font-size:.77rem;font-weight:800;color:var(--text-secondary);padding:6px 8px;
-                                        border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);grid-row:1 / span 2;">
+                                        border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);">
                                 ${_processStandardMoveEdit ? `<span class="material-symbols-outlined" title="세부공정 드래그로 이동" style="font-size:14px;color:var(--text-muted);cursor:grab;">drag_indicator</span>` : ''}${station}
                             </div>
-                            <div style="grid-column:2 / 5;display:${commonStandards.length || _processStandardMoveEdit ? 'block' : 'none'};
-                                        padding:4px 6px;border:1px solid rgba(13,148,136,.28);border-radius:6px;background:rgba(240,253,250,.7);">
-                                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
-                                    <span style="font-size:.7rem;font-weight:900;color:#0f766e;">도장 운영 공통 기준서</span>
-                                    ${_processStandardMoveEdit ? `<button type="button" onclick="event.stopPropagation();ProdStandardsModule._openProcessStandardAddMenu('도장(A)','${_jsArg(station)}')"
-                                        style="border:1px dashed #0d9488;background:#fff;color:#0f766e;border-radius:5px;padding:2px 6px;font-size:10px;font-weight:800;cursor:pointer;">+ 공통 기준서</button>` : ''}
-                                </div>
-                                <div style="display:flex;flex-wrap:wrap;gap:4px;">
-                                    ${commonStandards.map(std => renderStd(std, '도장(A)', station, true)).join('') || '<span style="font-size:.68rem;color:#94a3b8;">도장(A)·도장(B) 공통 기준서가 없습니다.</span>'}
-                                </div>
-                            </div>
-                            <div style="grid-column:2;grid-row:2;min-width:0;">${renderDropZone('도장(A)', station, aOnlyStandards)}</div>
-                            <div style="grid-column:3;grid-row:2;align-self:stretch;border-left:1px dashed var(--border-color);opacity:.9;"></div>
-                            <div style="grid-column:4;grid-row:2;min-width:0;">${renderDropZone('도장(B)', station, bOnlyStandards)}</div>
+                            ${renderDropZone('도장(A)', station, a.standards)}
+                            <div style="align-self:stretch;border-left:1px dashed var(--border-color);opacity:.9;"></div>
+                            ${renderDropZone('도장(B)', station, b.standards)}
                         </div>`;
                     }).join('')}
                 </div>
