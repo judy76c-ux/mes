@@ -1911,20 +1911,48 @@ var ProdStandardsModule = (function() {
         const isPaintCommon = process === PAINT_COMMON_PROCESS;
         const current = _processStandardLayout();
         const inStation = new Set();
+        const linkedItems = new Map();
         if (isPaintCommon) {
-            _paintCommonStandards.forEach(templateId => inStation.add(templateId));
+            _paintCommonStandards.forEach(templateId => {
+                inStation.add(templateId);
+                const item = _processStandardCatalog().find(std => std.templateId === templateId);
+                if (item) linkedItems.set(templateId, item);
+            });
         } else {
             current.forEach(group => {
                 if (group.process !== process) return;
                 (group.stations || []).forEach(st => {
                     if (st.station !== station) return;
                     (st.standards || []).forEach(std => {
-                        if (std.templateId) inStation.add(std.templateId);
+                        if (std.templateId) {
+                            inStation.add(std.templateId);
+                            linkedItems.set(std.templateId, std);
+                        }
                     });
                 });
             });
         }
         const items = _processStandardCatalog().filter(std => std.templateId && !inStation.has(std.templateId));
+        const linkedSection = linkedItems.size ? `
+            <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border-color);">
+                <div style="font-size:.72rem;font-weight:800;color:#64748b;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;">현재 등록된 기준서</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">
+                    ${[...linkedItems.values()].map(std => `
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid #e2e8f0;border-left:4px solid ${std.accent || '#2563eb'};
+                                   border-radius:8px;background:var(--bg-primary);padding:10px 11px;">
+                            <div style="min-width:0;">
+                                <div style="display:flex;align-items:center;gap:6px;font-weight:850;font-size:.84rem;">
+                                    <span class="material-symbols-outlined" style="font-size:17px;color:${std.accent || '#2563eb'};">${std.icon || 'description'}</span>
+                                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_esc(std.label || '')}</span>
+                                </div>
+                                <div style="font-size:.7rem;color:var(--text-muted);margin-top:3px;">현재 ${isPaintCommon ? '공통 영역' : '세부공정'}에 연결됨</div>
+                            </div>
+                            <button type="button" title="기준서 연결 해제" onclick="event.stopPropagation();ProdStandardsModule._removeProcessStandardByTemplate('${_jsArg(process)}','${_jsArg(station)}','${_jsArg(std.templateId)}')"
+                                style="flex-shrink:0;border:1px solid rgba(239,68,68,.4);background:#fff;color:#dc2626;border-radius:5px;padding:4px 7px;font-size:11px;font-weight:800;cursor:pointer;">삭제</button>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>` : '';
         const newRegSection = `
             <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border-color);">
                 <div style="font-size:.72rem;font-weight:800;color:var(--text-muted);letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;">신규 등록</div>
@@ -1967,7 +1995,7 @@ var ProdStandardsModule = (function() {
                     </button>
                 `).join('')}
             </div>` : `<div style="font-size:.72rem;color:var(--text-muted);padding:8px 0;">연결 가능한 기존 기준서가 없습니다.</div>`;
-        const body = newRegSection + catalogSection;
+        const body = linkedSection + newRegSection + catalogSection;
         const commonLabel = isPaintCommon ? ' (도장 운영 공통 · 공정/세부공정 무관)' : '';
         UIUtils.showModal(
             `기준서 추가 — ${process} / ${station}${commonLabel}`,
@@ -1981,6 +2009,32 @@ var ProdStandardsModule = (function() {
         return process === '도장(A)' || process === '도장(B)'
             ? ['도장(A)', '도장(B)']
             : [process];
+    }
+
+    function _removeProcessStandardByTemplate(process, station, templateId) {
+        if (!_processStandardMoveEdit || !templateId) return;
+        if (process === PAINT_COMMON_PROCESS) {
+            _savePaintCommonStandards(_paintCommonStandards.filter(id => id !== templateId));
+            UIUtils.closeModal();
+            _refreshProcessStandardStatus();
+            UIUtils.toast('공통 기준서 연결을 해제했습니다.', 'success');
+            return;
+        }
+        const groups = _processStandardLayout();
+        const removed = _flattenProcessStandardLayout(groups).filter(row =>
+            row.process === process && row.station === station && row.templateId === templateId
+        );
+        if (!removed.length) return;
+        const current = _flattenProcessStandardLayout(groups).filter(row =>
+            !(row.process === process && row.station === station && row.templateId === templateId)
+        );
+        const hidden = removed.filter(row => !row.custom).map(row => ({ id: row.id, hidden: true }));
+        const prevHidden = (Array.isArray(_processStandardMenuLayout) ? _processStandardMenuLayout : [])
+            .filter(pos => pos && pos.hidden && pos.id !== undefined && !hidden.some(item => item.id === pos.id));
+        _saveProcessStandardLayoutState([...current, ...prevHidden, ...hidden], groups);
+        UIUtils.closeModal();
+        _refreshProcessStandardStatus();
+        UIUtils.toast('기준서 연결을 해제했습니다.', 'success');
     }
 
     function _addProcessStandardMenuItem(process, station, templateId) {
@@ -2282,10 +2336,13 @@ var ProdStandardsModule = (function() {
         const sources = _webStdDbSources();
         const key = sources[query && query.source] ? query.source : 'paint_materials';
         const source = sources[key];
-        const selected = Array.isArray(query && query.fields)
-            ? new Set(query.fields)
-            : new Set(source.fields.filter(f => f.def).map(f => f.key));
+        const validKeys = new Set(source.fields.map(f => f.key));
+        const order = (Array.isArray(query && query.fields) ? query.fields : source.fields.filter(f => f.def).map(f => f.key))
+            .filter((k, i, arr) => validKeys.has(k) && arr.indexOf(k) === i);
+        el._dbqOrder = order;
+        const selected = new Set(order);
         const keyword = String((query && query.keyword) || '');
+        const groupBy = Array.isArray(query && query.groupBy) ? query.groupBy : [];
         const cid = _jsArg(containerId);
         el.innerHTML = `
             <div style="padding:10px 12px;border:1px solid #c4b5fd;border-radius:8px;background:#f5f3ff;">
@@ -2307,6 +2364,19 @@ var ProdStandardsModule = (function() {
                                    onchange="ProdStandardsModule._dbQueryPickerPreview('${cid}')" style="accent-color:#7c3aed;">${_esc(f.label)}
                         </label>`).join('')}
                 </div>
+                <div style="margin-top:10px;padding-top:8px;border-top:1px dashed #c4b5fd;">
+                    <div style="font-size:.8rem;font-weight:800;color:#6d28d9;margin-bottom:6px;">표 열 순서 <span style="font-weight:500;color:#7c3aed;">(◀ ▶ 로 이동 · 묶을 열은 항상 맨 앞)</span></div>
+                    <div data-dbq="order" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:8px;border-top:1px dashed #c4b5fd;">
+                    <span style="font-size:.8rem;font-weight:800;color:#6d28d9;white-space:nowrap;">묶을 열 (같은 값 행 병합)</span>
+                    ${[0, 1].map(n => `
+                        <select data-dbq-group="${n}" class="form-select" style="width:140px;height:30px;font-size:.78rem;"
+                                onchange="ProdStandardsModule._dbQueryGroupChanged('${cid}')">
+                            <option value="">${n === 0 ? '1차: 없음' : '2차: 없음'}</option>
+                            ${source.fields.map(f => `<option value="${f.key}" ${groupBy[n] === f.key ? 'selected' : ''}>${n === 0 ? '1차' : '2차'}: ${_esc(f.label)}</option>`).join('')}
+                        </select>`).join('')}
+                </div>
             </div>`;
         _dbQueryPickerPreview(containerId);
     }
@@ -2319,8 +2389,58 @@ var ProdStandardsModule = (function() {
         const sourceDef = _webStdDbSources()[source];
         // 체크한 순서가 아니라 데이터 정의 순서대로 열을 둔다.
         const checked = new Set([...el.querySelectorAll('[data-dbq-field]')].filter(cb => cb.checked).map(cb => cb.dataset.dbqField));
-        const fields = sourceDef ? sourceDef.fields.map(f => f.key).filter(k => checked.has(k)) : [];
-        return { source, fields, keyword };
+        const groupBy = [...el.querySelectorAll('[data-dbq-group]')].map(sel => sel.value).filter(Boolean)
+            .filter((k, i, arr) => arr.indexOf(k) === i);
+        groupBy.forEach(k => checked.add(k)); // 묶을 열은 표에도 반드시 포함
+        // 사용자가 정한 순서(el._dbqOrder)를 따르고, 새로 체크한 열은 뒤에 붙인다.
+        const valid = new Set(sourceDef ? sourceDef.fields.map(f => f.key) : []);
+        const order = (el._dbqOrder || []).filter(k => checked.has(k) && valid.has(k));
+        checked.forEach(k => { if (valid.has(k) && !order.includes(k)) order.push(k); });
+        el._dbqOrder = order;
+        return { source, fields: order.slice(), keyword, groupBy };
+    }
+
+    function _dbQueryRenderOrder(containerId) {
+        const el = document.getElementById(containerId);
+        const box = el && el.querySelector('[data-dbq="order"]');
+        if (!box) return;
+        const q = _readDbQueryPicker(containerId);
+        const sourceDef = _webStdDbSources()[q.source];
+        const label = k => (sourceDef && sourceDef.fields.find(f => f.key === k)?.label) || k;
+        const cid = _jsArg(containerId);
+        const groups = q.groupBy.filter(k => q.fields.includes(k));
+        const rest = q.fields.filter(k => !groups.includes(k));
+        const btn = (k, dir, ch, off) => `<button type="button" ${off ? 'disabled' : ''} onclick="ProdStandardsModule._dbQueryMoveField('${cid}','${_jsArg(k)}',${dir})"
+            style="border:none;background:transparent;color:${off ? '#cbd5e1' : '#6d28d9'};cursor:${off ? 'default' : 'pointer'};padding:0 2px;font-size:.72rem;line-height:1;">${ch}</button>`;
+        box.innerHTML = [
+            ...groups.map(k => `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border:1px solid #7c3aed;border-radius:12px;background:#ede9fe;font-size:.76rem;font-weight:800;color:#4c1d95;white-space:nowrap;">${_esc(label(k))}<span style="font-size:.64rem;font-weight:600;color:#7c3aed;">묶음</span></span>`),
+            ...rest.map((k, i) => `<span style="display:inline-flex;align-items:center;gap:2px;padding:3px 8px;border:1px solid #c4b5fd;border-radius:12px;background:#fff;font-size:.76rem;font-weight:700;color:#4c1d95;white-space:nowrap;">${btn(k, -1, '◀', i === 0)}${_esc(label(k))}${btn(k, 1, '▶', i === rest.length - 1)}</span>`)
+        ].join('') || '<span style="font-size:.76rem;color:#94a3b8;">열을 1개 이상 선택하세요</span>';
+    }
+
+    function _dbQueryMoveField(containerId, key, dir) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        const q = _readDbQueryPicker(containerId);
+        const groups = new Set(q.groupBy);
+        const rest = q.fields.filter(k => !groups.has(k));
+        const i = rest.indexOf(key);
+        const j = i + dir;
+        if (i < 0 || j < 0 || j >= rest.length) return;
+        [rest[i], rest[j]] = [rest[j], rest[i]];
+        el._dbqOrder = [...q.fields.filter(k => groups.has(k)), ...rest];
+        _dbQueryPickerPreview(containerId);
+    }
+
+    function _dbQueryGroupChanged(containerId) {
+        const el = document.getElementById(containerId);
+        if (!el) return;
+        el.querySelectorAll('[data-dbq-group]').forEach(sel => {
+            if (!sel.value) return;
+            const cb = el.querySelector(`[data-dbq-field="${sel.value}"]`);
+            if (cb) cb.checked = true;
+        });
+        _dbQueryPickerPreview(containerId);
     }
 
     function _dbQueryPickerPreview(containerId) {
@@ -2328,7 +2448,8 @@ var ProdStandardsModule = (function() {
         const countEl = el && el.querySelector('[data-dbq="count"]');
         if (!countEl) return;
         const q = _readDbQueryPicker(containerId);
-        const table = _webStdBuildDbTable(q.source, q.fields, q.keyword);
+        _dbQueryRenderOrder(containerId);
+        const table = _webStdBuildDbTable(q.source, q.fields, q.keyword, q.groupBy);
         countEl.textContent = table ? `현재 ${table.rows.length}행 · ${table.headers.length}열` : '열을 1개 이상 선택하세요';
     }
 
@@ -2337,19 +2458,20 @@ var ProdStandardsModule = (function() {
         if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
         const q = def.dbQuery || {};
         const sourceLabel = _webStdDbSources()[q.source]?.label || '';
-        const table = _webStdBuildDbTable(q.source, q.fields || [], q.keyword);
+        const table = _webStdBuildDbTable(q.source, q.fields || [], q.keyword, q.groupBy);
         const now = new Date();
         const pad = n => String(n).padStart(2, '0');
         const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
         const info = `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;font-size:.76rem;color:#6d28d9;">
                 <span style="font-weight:800;background:#ede9fe;border-radius:4px;padding:2px 8px;">${_esc(sourceLabel || '데이터 미지정')} 실시간 조회</span>
                 ${q.keyword ? `<span>검색어 "${_esc(q.keyword)}"</span>` : ''}
+                ${table && table.groupCols ? `<span>${_esc(table.headers.slice(0, table.groupCols).join(' > '))} 기준 묶음</span>` : ''}
                 <span>${table ? table.rows.length : 0}건</span>
                 <span style="color:#94a3b8;">조회 ${stamp}</span>
             </div>`;
         const desc = def.desc ? `<p style="font-size:.84rem;line-height:1.7;margin:0 0 10px;color:var(--text-primary);">${_esc(def.desc)}</p>` : '';
         const tableHtml = table && table.rows.length
-            ? _buildWebStdViewerHtml([{ type: 'table', headers: table.headers, rows: table.rows }])
+            ? _buildDbGroupedTableHtml(table)
             : `<div style="min-height:160px;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
                    ${table ? '조건에 맞는 데이터가 없습니다.' : '조회 조건이 설정되지 않았습니다.'}
                </div>`;
@@ -2359,8 +2481,14 @@ var ProdStandardsModule = (function() {
                    <span class="material-symbols-outlined" style="font-size:15px;">tune</span>조회 조건 편집
                </button>`
             : '';
-        UIUtils.showModal(def.title, `<div>${desc}${info}${tableHtml}</div>`,
-            `${editBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`, 'xl');
+        // replace: 편집 창에서 넘어올 때 이전 창이 스택에 쌓여 닫기를 눌러도 편집 창이 다시 뜨는 것을 막는다.
+        UIUtils.showModal({
+            title: def.title,
+            body: `<div>${desc}${info}${tableHtml}</div>`,
+            footer: `${editBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
+            size: 'xl',
+            replace: true
+        });
     }
 
     function _openCustomDbStdEditor(id) {
@@ -2377,9 +2505,14 @@ var ProdStandardsModule = (function() {
                     <div id="dbStdEditPicker"></div>
                 </div>
             </div>`;
-        UIUtils.showModal(`${def.title} — 조회 조건 편집`, body,
-            `<button class="btn btn-secondary" onclick="ProdStandardsModule._openCustomDbStdViewer('${_jsArg(id)}')">취소</button>
-             <button class="btn btn-primary" onclick="ProdStandardsModule._saveCustomDbStd('${_jsArg(id)}')">저장</button>`, 'lg');
+        UIUtils.showModal({
+            title: `${def.title} — 조회 조건 편집`,
+            body,
+            footer: `<button class="btn btn-secondary" onclick="ProdStandardsModule._openCustomDbStdViewer('${_jsArg(id)}')">취소</button>
+             <button class="btn btn-primary" onclick="ProdStandardsModule._saveCustomDbStd('${_jsArg(id)}')">저장</button>`,
+            size: 'lg',
+            replace: true
+        });
         _renderDbQueryPicker('dbStdEditPicker', def.dbQuery || { source: 'paint_materials' });
     }
 
@@ -3296,11 +3429,19 @@ var ProdStandardsModule = (function() {
         };
     }
 
-    function _webStdBuildDbTable(sourceKey, fieldKeys, keyword) {
+    // groupBy: 묶을 열 key(최대 2개). 해당 열을 맨 앞으로 옮기고 그 순서대로 정렬한다.
+    // 반환값의 groupCols 는 앞쪽 몇 개 열이 병합 대상인지를 나타낸다.
+    function _webStdBuildDbTable(sourceKey, fieldKeys, keyword, groupBy) {
         const source = _webStdDbSources()[sourceKey];
         if (!source) return null;
-        const fields = fieldKeys.map(key => source.fields.find(f => f.key === key)).filter(Boolean);
+        let fields = fieldKeys.map(key => source.fields.find(f => f.key === key)).filter(Boolean);
         if (!fields.length) return null;
+        const groupFields = [];
+        (Array.isArray(groupBy) ? groupBy : []).forEach(key => {
+            const f = fields.find(x => x.key === key);
+            if (f && !groupFields.includes(f) && groupFields.length < 2) groupFields.push(f);
+        });
+        fields = [...groupFields, ...fields.filter(f => !groupFields.includes(f))];
         const kw = String(keyword || '').trim().toLowerCase();
         const seen = new Set();
         const rows = [];
@@ -3320,7 +3461,34 @@ var ProdStandardsModule = (function() {
             }
             return 0;
         });
-        return { headers: fields.map(f => f.label), rows, fields: fields.map(f => f.key) };
+        return { headers: fields.map(f => f.label), rows, fields: fields.map(f => f.key), groupCols: groupFields.length };
+    }
+
+    // 앞쪽 groupCols 개 열에서 같은 값이 이어지는 행을 rowspan 으로 병합한 표 HTML.
+    // 2차 묶음은 1차 묶음 안에서만 병합한다.
+    function _buildDbGroupedTableHtml(table) {
+        const gc = table.groupCols || 0;
+        if (!gc) return _buildWebStdViewerHtml([{ type: 'table', headers: table.headers, rows: table.rows }]);
+        const rows = table.rows;
+        const span = rows.map(() => Array(gc).fill(0));
+        for (let c = 0; c < gc; c++) {
+            let start = 0;
+            for (let i = 1; i <= rows.length; i++) {
+                const same = i < rows.length
+                    && rows[i].slice(0, c + 1).join('\u0001') === rows[start].slice(0, c + 1).join('\u0001');
+                if (!same) { span[start][c] = i - start; start = i; }
+            }
+        }
+        const th = table.headers.map((h, i) =>
+            `<th style="border:1px solid #cbd5e1;padding:7px 10px;background:${i < gc ? '#ede9fe' : '#f1f5f9'};font-size:.8rem;font-weight:700;text-align:center;white-space:nowrap;">${_esc(h)}</th>`).join('');
+        const body = rows.map((row, ri) => `<tr>${row.map((cell, ci) => {
+            if (ci < gc) {
+                if (!span[ri][ci]) return '';
+                return `<td rowspan="${span[ri][ci]}" style="border:1px solid #cbd5e1;padding:6px 10px;background:#f5f3ff;color:#4c1d95;font-size:.82rem;font-weight:800;text-align:center;vertical-align:middle;">${_esc(cell || '미지정')}</td>`;
+            }
+            return `<td style="border:1px solid #e2e8f0;padding:6px 10px;font-size:.8rem;">${_esc(cell)}</td>`;
+        }).join('')}</tr>`).join('');
+        return `<div style="overflow-x:auto;margin-bottom:14px;"><table style="border-collapse:collapse;width:100%;"><thead><tr>${th}</tr></thead><tbody>${body}</tbody></table></div>`;
     }
 
     function _webStdOpenDbPicker(sourceKey) {
@@ -13449,6 +13617,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _openProcessStandardItem,
         _openProcessStandardAddMenu,
         _addProcessStandardMenuItem,
+        _removeProcessStandardByTemplate,
         _removeCommonProcessStandardMenuItem,
         _removeProcessStandardMenuItem,
         _resetProcessStandardMenuLayout,
@@ -13479,6 +13648,8 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _newStdSelectKind,
         _renderDbQueryPicker,
         _dbQueryPickerPreview,
+        _dbQueryGroupChanged,
+        _dbQueryMoveField,
         _openCustomDbStdViewer,
         _openCustomDbStdEditor,
         _saveCustomDbStd,
