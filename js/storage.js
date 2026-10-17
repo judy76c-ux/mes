@@ -703,10 +703,18 @@ const Storage = (function() {
   }
 
   // 특정 설정값 저장
-  async function setConfigValue(key, value) {
-    const config = await getConfig();
-    config[key] = value;
-    await saveConfig(config);
+  // app_config 는 통째로 읽어 한 키만 바꿔 다시 쓰는 방식이라, 저장이 동시에 여러 번 일어나면
+  // 나중 저장이 앞선 저장을 덮어써 변경(삭제 포함)이 사라진다. 한 번에 하나씩 순서대로 처리한다.
+  let _configWriteQueue = Promise.resolve();
+  function setConfigValue(key, value) {
+    const run = async () => {
+      const config = await getConfig();
+      config[key] = value;
+      await saveConfig(config);
+    };
+    const result = _configWriteQueue.then(run, run);
+    _configWriteQueue = result.catch(() => {});
+    return result;
   }
 
   // app_config 밖의 독립 설정 행 조회/저장 (이미지처럼 큰 값 전용)

@@ -498,6 +498,7 @@ var ProdStandardsModule = (function() {
     const PROCESS_STANDARD_MENU_LAYOUT_KEY = 'processStandardMenuLayout';
     let _processStandardMenuLayout = null;
     let _processStandardMenuLayoutLoaded = false;
+    let _processStandardMenuLayoutDirty = false;
     let _processStandardDragId = '';
     let _processStandardMoveEdit = false;
     const CUSTOM_STD_DEFS_KEY = 'custom_proc_std_defs_v1';
@@ -1309,12 +1310,22 @@ var ProdStandardsModule = (function() {
         Promise.all([
             Storage.getConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY),
             Storage.getConfigValue(CUSTOM_STD_DEFS_KEY),
-            Storage.getConfigValue('paint_common_standards_v1')
-        ]).then(([saved, customDefs, commonStandards]) => {
-            if (Array.isArray(saved)) _processStandardMenuLayout = saved;
+            Storage.getConfigValue('paint_common_standards_v1'),
+            Storage.getConfigValue('paint_common_migrated_v1')
+        ]).then(([saved, customDefs, commonStandards, commonMigrated]) => {
+            // 초기 설정을 읽는 동안 사용자가 기준서를 추가했으면
+            // 늦게 도착한 서버 응답으로 방금 추가한 배치를 덮어쓰지 않는다.
+            if (Array.isArray(saved) && !_processStandardMenuLayoutDirty) _processStandardMenuLayout = saved;
             if (Array.isArray(customDefs)) _customStdDefs = customDefs;
             if (Array.isArray(commonStandards)) _paintCommonStandards = commonStandards;
-            _migratePaintCommonRows(_processStandardMenuLayout);
+            // 도장(A)·(B) 공통 → 도장 운영 공통 이전은 최초 1회만 한다.
+            // 매번 실행하면 공통에서 삭제한 기준서가 A/B 배치 기록 때문에 다시 생겨난다.
+            // 공통 목록이 이미 저장돼 있으면(비어 있어도) 사용자가 정리한 상태이므로 다시 이전하지 않는다.
+            if (!commonMigrated) {
+                if (!Array.isArray(commonStandards)) _migratePaintCommonRows(_processStandardMenuLayout);
+                Storage.setConfigValue('paint_common_migrated_v1', true).catch(() => {});
+            }
+            _processStandardMenuLayoutDirty = false;
             _refreshProcessStandardStatus();
         }).catch(() => {});
     }
@@ -1352,6 +1363,7 @@ var ProdStandardsModule = (function() {
 
     function _saveProcessStandardMenuLayout(nextLayout) {
         _processStandardMenuLayout = nextLayout;
+        _processStandardMenuLayoutDirty = true;
         Storage.setConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY, nextLayout).catch(err => {
             console.error('Process standard menu layout save failed:', err);
             UIUtils.toast('메뉴 배치 저장 실패', 'error');
@@ -1420,6 +1432,11 @@ var ProdStandardsModule = (function() {
     }
 
     function _toggleProcessStandardMoveEdit() {
+        if (!_canManageCustomStd()) {
+            _processStandardMoveEdit = false;
+            UIUtils.toast('기준서 편집은 관리자 또는 생산·품질 관리 권한이 필요합니다.', 'warning');
+            return;
+        }
         _processStandardMoveEdit = !_processStandardMoveEdit;
         _processStandardDragId = '';
         const container = document.getElementById('contentArea');
@@ -1933,6 +1950,15 @@ var ProdStandardsModule = (function() {
             });
         }
         const items = _processStandardCatalog().filter(std => std.templateId && !inStation.has(std.templateId));
+        const canDeleteCatalogItem = std => /^(custom-upload|custom-web|custom-db):/.test(String(std.templateId || ''));
+        const standardType = std => {
+            const kind = std.linkKind || String(std.templateId || '').split(':')[0];
+            if (kind === 'custom-upload') return { label: '이미지형', color: '#2563eb' };
+            if (kind === 'custom-web') return { label: 'WEB편집형', color: '#0d9488' };
+            if (kind === 'custom-db') return { label: 'DB형', color: '#7c3aed' };
+            if (kind === 'page') return { label: 'WEB형', color: '#0d9488' };
+            return { label: 'DB형', color: '#334155' };
+        };
         const linkedSection = linkedItems.size ? `
             <div style="margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--border-color);">
                 <div style="font-size:.72rem;font-weight:800;color:#64748b;letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;">현재 등록된 기준서</div>
@@ -1944,6 +1970,7 @@ var ProdStandardsModule = (function() {
                                 <div style="display:flex;align-items:center;gap:6px;font-weight:850;font-size:.84rem;">
                                     <span class="material-symbols-outlined" style="font-size:17px;color:${std.accent || '#2563eb'};">${std.icon || 'description'}</span>
                                     <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_esc(std.label || '')}</span>
+                                    <span style="font-size:.58rem;background:${standardType(std).color};color:#fff;border-radius:4px;padding:2px 5px;font-weight:800;white-space:nowrap;">${standardType(std).label}</span>
                                 </div>
                                 <div style="font-size:.7rem;color:var(--text-muted);margin-top:3px;">현재 ${isPaintCommon ? '공통 영역' : '세부공정'}에 연결됨</div>
                             </div>
@@ -1984,15 +2011,28 @@ var ProdStandardsModule = (function() {
             <div style="font-size:.72rem;font-weight:800;color:var(--text-muted);letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;">기존 기준서 연결</div>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">
                 ${items.map(std => `
-                    <button type="button" onclick="ProdStandardsModule._addProcessStandardMenuItem('${_jsArg(process)}','${_jsArg(station)}','${_jsArg(std.templateId)}')"
-                        style="text-align:left;border:1px solid var(--border-color);border-left:4px solid ${std.accent};
-                               border-radius:8px;background:var(--bg-primary);padding:10px 11px;cursor:pointer;">
-                        <div style="display:flex;align-items:center;gap:7px;font-weight:850;font-size:.84rem;margin-bottom:5px;">
-                            <span class="material-symbols-outlined" style="font-size:18px;color:${std.accent};">${std.icon}</span>
-                            ${_esc(std.label)}
-                        </div>
-                        <div style="font-size:.72rem;color:var(--text-muted);line-height:1.35;">${_esc(std.desc)}</div>
-                    </button>
+                    <div class="process-standard-catalog-item"
+                           data-standard-add-process="${_esc(process)}"
+                           data-standard-add-station="${_esc(station)}"
+                           data-standard-add-template="${_esc(std.templateId)}"
+                               style="display:flex;align-items:stretch;gap:6px;border:1px solid var(--border-color);border-left:4px solid ${std.accent};
+                               border-radius:8px;background:var(--bg-primary);padding:8px 9px;cursor:pointer;">
+                        <button type="button" data-standard-add-trigger
+                            style="flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;cursor:pointer;">
+                            <div style="display:flex;align-items:center;gap:7px;font-weight:850;font-size:.84rem;margin-bottom:5px;">
+                                <span class="material-symbols-outlined" style="font-size:18px;color:${std.accent};">${std.icon}</span>
+                                ${_esc(std.label)}
+                                <span style="font-size:.6rem;background:${standardType(std).color};color:#fff;border-radius:4px;padding:2px 5px;font-weight:800;white-space:nowrap;">${standardType(std).label}</span>
+                            </div>
+                            <div style="font-size:.72rem;color:var(--text-muted);line-height:1.35;">${_esc(std.desc)}</div>
+                        </button>
+                        ${canDeleteCatalogItem(std) ? `<span style="display:flex;align-items:flex-start;gap:4px;flex-shrink:0;">
+                            <button type="button" data-standard-catalog-action title="기준서 편집" onclick="event.stopPropagation();ProdStandardsModule._editCustomStandard('${_jsArg(std.templateId)}')"
+                                style="border:1px solid rgba(37,99,235,.4);background:#fff;color:#2563eb;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">편집</button>
+                            <button type="button" data-standard-catalog-action title="기준서 삭제" onclick="event.stopPropagation();ProdStandardsModule._deleteCustomStandard('${_jsArg(std.templateId)}')"
+                                style="border:1px solid rgba(239,68,68,.4);background:#fff;color:#dc2626;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">삭제</button>
+                        </span>` : ''}
+                    </div>
                 `).join('')}
             </div>` : `<div style="font-size:.72rem;color:var(--text-muted);padding:8px 0;">연결 가능한 기존 기준서가 없습니다.</div>`;
         const body = linkedSection + newRegSection + catalogSection;
@@ -2003,12 +2043,119 @@ var ProdStandardsModule = (function() {
             `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`,
             'lg'
         );
+        // 동적으로 생성된 기존 기준서 카드에도 명시적으로 클릭 이벤트를 연결한다.
+        document.querySelectorAll('.process-standard-catalog-item').forEach(card => {
+            if (card.dataset.standardAddBound === '1') return;
+            card.dataset.standardAddBound = '1';
+            card.addEventListener('click', event => {
+                if (event.target.closest('[data-standard-catalog-action]')) return;
+                event.preventDefault();
+                event.stopPropagation();
+                const { standardAddProcess, standardAddStation, standardAddTemplate } = card.dataset;
+                ProdStandardsModule._addProcessStandardMenuItem(
+                    standardAddProcess,
+                    standardAddStation,
+                    standardAddTemplate
+                );
+            });
+        });
     }
 
     function _standardTargetProcesses(process) {
         return process === '도장(A)' || process === '도장(B)'
             ? ['도장(A)', '도장(B)']
             : [process];
+    }
+
+    function _deleteCustomStandard(templateId) {
+        if (!_canManageCustomStd()) {
+            UIUtils.toast('기준서 삭제는 관리자 또는 생산·품질 관리 권한이 필요합니다.', 'warning');
+            return;
+        }
+        const match = String(templateId || '').match(/^custom-(?:upload|web|db):(.+)$/);
+        if (!match) {
+            UIUtils.toast('시스템 기본 기준서는 삭제할 수 없습니다.', 'info');
+            return;
+        }
+        const id = match[1];
+        const def = _customStdDefs.find(item => item.id === id);
+        if (!def) return;
+        if (!window.confirm(`'${def.title}' 기준서를 삭제하시겠습니까?\n등록된 연결과 기준서 내용도 함께 삭제됩니다.`)) return;
+
+        _customStdDefs = _customStdDefs.filter(item => item.id !== id);
+        _saveCustomStdDefs().catch(err => console.error('[ProdStandards] custom standard delete failed:', err));
+        _savePaintCommonStandards(_paintCommonStandards.filter(item => item !== templateId));
+        const nextLayout = (Array.isArray(_processStandardMenuLayout) ? _processStandardMenuLayout : [])
+            .filter(row => !row || row.templateId !== templateId);
+        _processStandardMenuLayout = nextLayout;
+        _saveProcessStandardMenuLayout(nextLayout);
+        Storage.setConfigValue('custom_std_img_' + id, null).catch(() => {});
+        Storage.setConfigValue('custom_std_content_' + id, null).catch(() => {});
+        Storage.setConfigValue('custom_std_db_' + id, null).catch(() => {});
+        UIUtils.closeModal();
+        _refreshProcessStandardStatus();
+        UIUtils.toast('사용자 등록 기준서를 삭제했습니다.', 'success');
+    }
+
+    function _editCustomStandard(templateId) {
+        if (!_canManageCustomStd()) {
+            UIUtils.toast('기준서 편집은 관리자 또는 생산·품질 관리 권한이 필요합니다.', 'warning');
+            return;
+        }
+        const match = String(templateId || '').match(/^custom-(?:upload|web|db):(.+)$/);
+        const def = match && _customStdDefs.find(item => item.id === match[1]);
+        if (!def) return;
+        if (def.kind === 'db') {
+            _openCustomDbStdEditor(def.id);
+            return;
+        }
+        if (def.kind === 'web') {
+            _openCustomWebStdEditor(def.id);
+            return;
+        }
+        const icon = def.icon || 'description';
+        const accent = def.accent || '#2563eb';
+        const body = `
+            <div style="display:flex;flex-direction:column;gap:12px;">
+                <div><label class="form-label">기준서 이름</label>
+                    <input id="editCustomStdTitle" class="form-input" value="${_esc(def.title || '')}"></div>
+                <div><label class="form-label">설명</label>
+                    <input id="editCustomStdDesc" class="form-input" value="${_esc(def.desc || '')}"></div>
+                <div><label class="form-label">아이콘</label>
+                    <input id="editCustomStdIcon" class="form-input" value="${_esc(icon)}" placeholder="예: description"></div>
+                <div><label class="form-label">색상</label>
+                    <input id="editCustomStdAccent" class="form-input" value="${_esc(accent)}" placeholder="#2563eb"></div>
+                <div style="font-size:.72rem;color:var(--text-muted);">${def.kind === 'upload' ? 'IMG 이미지는 유지되며 기본 정보만 수정됩니다.' : def.kind === 'web' ? '저장 후 보기 화면에서 내용 편집도 가능합니다.' : '저장 후 DB 조회 조건도 별도로 편집할 수 있습니다.'}</div>
+            </div>`;
+        UIUtils.showModal(
+            `${_esc(def.title)} — 기본정보 편집`,
+            body,
+            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+             <button class="btn btn-primary" onclick="ProdStandardsModule._saveCustomStandardEdit('${_jsArg(def.id)}')">저장</button>`,
+            'md'
+        );
+    }
+
+    async function _saveCustomStandardEdit(id) {
+        if (!_canManageCustomStd()) {
+            UIUtils.toast('기준서 편집 권한이 없습니다.', 'warning');
+            return;
+        }
+        const def = _customStdDefs.find(item => item.id === id);
+        if (!def) return;
+        const title = (document.getElementById('editCustomStdTitle')?.value || '').trim();
+        if (!title) {
+            UIUtils.toast('기준서 이름을 입력해주세요.', 'warning');
+            return;
+        }
+        def.title = title;
+        def.desc = (document.getElementById('editCustomStdDesc')?.value || '').trim();
+        def.icon = (document.getElementById('editCustomStdIcon')?.value || 'description').trim() || 'description';
+        def.accent = (document.getElementById('editCustomStdAccent')?.value || '#2563eb').trim() || '#2563eb';
+        await _saveCustomStdDefs();
+        UIUtils.closeModal();
+        _refreshProcessStandardStatus();
+        UIUtils.toast('기준서 정보가 수정되었습니다.', 'success');
     }
 
     function _removeProcessStandardByTemplate(process, station, templateId) {
@@ -2038,7 +2185,14 @@ var ProdStandardsModule = (function() {
     }
 
     function _addProcessStandardMenuItem(process, station, templateId) {
-        if (!_processStandardMoveEdit) return;
+        if (!_processStandardMoveEdit) {
+            UIUtils.toast('기준서 편집 모드를 먼저 켜주세요.', 'warning');
+            return;
+        }
+        if (!process || !station || !templateId) {
+            UIUtils.toast('추가할 기준서 정보가 올바르지 않습니다.', 'error');
+            return;
+        }
         if (process === PAINT_COMMON_PROCESS) {
             if (!_paintCommonStandards.includes(templateId)) {
                 _savePaintCommonStandards([..._paintCommonStandards, templateId]);
@@ -2048,19 +2202,31 @@ var ProdStandardsModule = (function() {
             UIUtils.toast('도장 운영 공통 기준서가 등록되었습니다.', 'success');
             return;
         }
+        // 화면용으로 재구성한 groups를 다시 평탄화하면, 아직 카탈로그에 없는
+        // 사용자 기준서나 다른 공정의 연결이 누락될 수 있다. 서버에 저장된
+        // 원본 배치 배열을 기준으로 기존 연결을 그대로 보존한다.
+        const savedRows = Array.isArray(_processStandardMenuLayout)
+            ? _processStandardMenuLayout.filter(Boolean)
+            : [];
         const groups = _processStandardLayout();
         const current = _flattenProcessStandardLayout(groups);
-        const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-        const next = [...current];
+        const next = [...savedRows];
         _standardTargetProcesses(process).forEach(targetProcess => {
             const alreadyAdded = next.some(row => row.process === targetProcess
                 && row.station === station && row.templateId === templateId);
             if (!alreadyAdded) {
-                const order = next.filter(row => row.process === targetProcess && row.station === station).length;
-                next.push({ id, templateId, custom: true, process: targetProcess, station, order });
+                const order = current.filter(row => row.process === targetProcess && row.station === station).length;
+                next.push({
+                    id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                    templateId,
+                    custom: true,
+                    process: targetProcess,
+                    station,
+                    order
+                });
             }
         });
-        _saveProcessStandardLayoutState(next, groups);
+        _saveProcessStandardMenuLayout(next);
         UIUtils.closeModal();
         _refreshProcessStandardStatus();
         UIUtils.toast((process === '도장(A)' || process === '도장(B)')
@@ -4154,16 +4320,16 @@ var ProdStandardsModule = (function() {
                             기준서 현황
                         </h3>
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                            ${_processStandardMoveEdit ? `<button class="btn btn-sm btn-outline" onclick="ProdStandardsModule._addProcessStandardProcess()"
+                            ${_processStandardMoveEdit && _canManageCustomStd() ? `<button class="btn btn-sm btn-outline" onclick="ProdStandardsModule._addProcessStandardProcess()"
                                 style="display:flex;align-items:center;gap:4px;font-size:11px;">
                                 <span class="material-symbols-outlined" style="font-size:14px;">add</span>
                                 주공정 추가
                             </button>` : ''}
-                            <button class="btn btn-sm ${_processStandardMoveEdit ? 'btn-primary' : 'btn-outline'}" onclick="ProdStandardsModule._toggleProcessStandardMoveEdit()"
+                            ${_canManageCustomStd() ? `<button class="btn btn-sm ${_processStandardMoveEdit ? 'btn-primary' : 'btn-outline'}" onclick="ProdStandardsModule._toggleProcessStandardMoveEdit()"
                                 style="display:flex;align-items:center;gap:4px;font-size:11px;">
                                 <span class="material-symbols-outlined" style="font-size:14px;">${_processStandardMoveEdit ? 'done' : 'edit'}</span>
                                 ${_processStandardMoveEdit ? '편집 완료' : '편집'}
-                            </button>
+                            </button>` : ''}
                         </div>
                     </div>
                     <div class="card-body">
@@ -13617,6 +13783,9 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _openProcessStandardItem,
         _openProcessStandardAddMenu,
         _addProcessStandardMenuItem,
+        _editCustomStandard,
+        _saveCustomStandardEdit,
+        _deleteCustomStandard,
         _removeProcessStandardByTemplate,
         _removeCommonProcessStandardMenuItem,
         _removeProcessStandardMenuItem,
