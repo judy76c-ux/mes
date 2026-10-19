@@ -509,7 +509,9 @@ var PaintIncomingInspectionModule = (function() {
                 </div>
                 <div class="form-group">
                     <label class="form-label">포장단위 <span style="font-size:0.75rem;color:var(--text-muted);font-weight:400;">(원료명 선택 시 자동)</span></label>
-                    <input type="text" class="form-input" id="piPackUnit" placeholder="예: 20L/캔, 1kg/캔" value="${d.packUnit || ''}">
+                    <input type="text" class="form-input" id="piPackUnit" readonly tabindex="-1"
+                        style="background:var(--bg-secondary);color:var(--accent-blue);font-weight:600;"
+                        placeholder="원료명 선택 시 자동 표시" value="${d.packUnit || ''}">
                 </div>
             </div>
             <div class="form-row">

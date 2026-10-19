@@ -57,6 +57,13 @@ var PaintLayoutModule = (function () {
        박스 생성 헬퍼
     ══════════════════════════════════════ */
     let _uid = 1;
+    /* 단 표시 박스('1단'·'2단'… 라벨) — 품목 박스와 한눈에 구분되도록 어두운 슬레이트 알약 스타일로 그린다.
+       저장된 색은 건드리지 않고 화면·인쇄 렌더링에서만 덮어쓴다. */
+    function _isTierLabel(b) {
+        return !!b && /^\s*\d+\s*단\s*$/.test(String(b.label || ''));
+    }
+    const TIER_STYLE = { color:'#334155', borderColor:'#0f172a', textColor:'#ffffff', radius:'999px' };
+
     function _b(label, x, y, w, h, scheme, extra) {
         return Object.assign(
             { id:'pb_'+(_uid++), label, x, y, w, h, fontSize:11, bold:true },
@@ -449,9 +456,9 @@ var PaintLayoutModule = (function () {
             `position:absolute`,
             `left:${b.x}px`, `top:${b.y}px`,
             `width:${b.w}px`, `height:${b.h}px`,
-            `background:${b.color || '#fff'}`,
-            `border:${isPrim ? '2.5px solid #6366f1' : isSel ? '2.5px solid #3b82f6' : b.borderColor === 'transparent' ? 'none' : `2px solid ${b.borderColor||'#94a3b8'}`}`,
-            `border-radius:5px`,
+            `background:${_isTierLabel(b) ? TIER_STYLE.color : (b.color || '#fff')}`,
+            `border:${_isTierLabel(b) && !isPrim && !isSel ? `2px solid ${TIER_STYLE.borderColor}` : isPrim ? '2.5px solid #6366f1' : isSel ? '2.5px solid #3b82f6' : b.borderColor === 'transparent' ? 'none' : `2px solid ${b.borderColor||'#94a3b8'}`}`,
+            `border-radius:${_isTierLabel(b) ? TIER_STYLE.radius : '5px'}`,
             `display:flex`, `align-items:center`, `justify-content:center`,
             `cursor:${_editAllowed ? 'move' : 'default'}`, `box-sizing:border-box`,
             `box-shadow:${isPrim
@@ -466,9 +473,9 @@ var PaintLayoutModule = (function () {
 
         const span = document.createElement('span');
         span.style.cssText = [
-            `color:${b.textColor||'#1e293b'}`,
+            `color:${_isTierLabel(b) ? TIER_STYLE.textColor : (b.textColor||'#1e293b')}`,
             `font-size:${b.fontSize||11}px`,
-            `font-weight:${b.bold?'700':'500'}`,
+            `font-weight:${_isTierLabel(b) ? '800' : (b.bold?'700':'500')}`,
             `text-align:center`,
             `pointer-events:none`,
             `padding:3px 5px`,
@@ -1199,7 +1206,10 @@ var PaintLayoutModule = (function () {
         const titleBox = _getBox(TITLE_BOX_ID);
         const printTitle = _esc(titleBox ? titleBox.label : DEFAULT_BOXES[0].label);
         const boxesHtml = layoutBoxes.map(b => {
-            const border = (b.borderColor === 'transparent')
+            const tier = _isTierLabel(b);
+            const border = tier
+                ? `2px solid ${TIER_STYLE.borderColor}`
+                : (b.borderColor === 'transparent')
                 ? 'none'
                 : `2px solid ${b.borderColor || '#94a3b8'}`;
             const labelHtml = String(b.label || '')
@@ -1211,16 +1221,17 @@ var PaintLayoutModule = (function () {
                 position:absolute;
                 left:${b.x}px; top:${b.y}px;
                 width:${b.w}px; height:${b.h}px;
-                background:${b.color || '#fff'};
+                background:${tier ? TIER_STYLE.color : (b.color || '#fff')};
                 border:${border};
-                border-radius:5px;
+                border-radius:${tier ? TIER_STYLE.radius : '5px'};
+                -webkit-print-color-adjust:exact; print-color-adjust:exact;
                 display:flex; align-items:center; justify-content:center;
                 box-sizing:border-box;
                 overflow:hidden;">
               <span style="
-                color:${b.textColor || '#1e293b'};
+                color:${tier ? TIER_STYLE.textColor : (b.textColor || '#1e293b')};
                 font-size:${b.fontSize || 11}px;
-                font-weight:${b.bold ? '700' : '500'};
+                font-weight:${tier ? '800' : (b.bold ? '700' : '500')};
                 text-align:center;
                 padding:3px 5px;
                 white-space:pre-line;

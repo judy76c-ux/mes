@@ -4982,6 +4982,232 @@ const PaintingWorkModule = (function() {
         }
     }
 
+    // ── 사출 창고 과납입 통보 ────────────────────────────────────────
+    // 예: 투입 계획 5,000 EA로 생산출고·현장입고 됐는데 실제로 8,000 EA가 현장에 왔다.
+    // 등록된 LOT 수량(5,000)을 넘겨 투입할 수 없으므로, 사출 물류 담당자가 현재 사출 창고
+    // 재고·LOT와 현장 LOT를 대조해 과납입분을 생산출고 → 현장 입고로 정리하도록 쪽지를 보낸다.
+    var _pendingOverDelivery = null;
+
+    function _overDeliveryContext() {
+        var g = function (a, b) { return ((document.getElementById(a) || (b && document.getElementById(b)) || {}).value || '').trim(); };
+        var line = g('addPwLineHidden', 'editPwLineHidden') || (typeof _currentLine !== 'undefined' ? _currentLine : '') || '도장';
+        var car = g('addPwCarModelHidden', 'editPwCarModel');
+        var part = g('addPwPartNameHidden', 'editPwPartName');
+        var injPart = ((document.getElementById('pwInjPartSelect') || {}).value || '').trim();
+        var color = g('addPwColorHidden', 'editPwColor');
+        var date = g('addPwDateHidden') || (typeof _currentDate !== 'undefined' ? _currentDate : '') || '';
+        var inputQty = Number(g('addPwInputQty', 'editPwInputQty')) || 0;
+        var outQty = Number(g('addPwProdQty', 'editPwProdQty')) || 0;
+
+        // 현장 LOT: 행에 선택된 LOT의 등록 잔량(data-balance)과 이번 사용 수량
+        var siteLots = [];
+        document.querySelectorAll('#pwLotRows .pw-lot-row').forEach(function (row) {
+            var sel = row.querySelector('.pw-lot-sel');
+            var opt = sel && sel.options ? sel.options[sel.selectedIndex] : null;
+            if (!opt || !opt.value) return;
+            var lotNo = String(opt.getAttribute('data-lot-no') || '').trim() || _lotNoFromOptionValue(sel.value) || sel.value;
+            var bal = Number(opt.getAttribute('data-balance'));
+            siteLots.push({
+                lotNo: lotNo,
+                balance: isNaN(bal) ? null : bal,
+                qty: Number((row.querySelector('.pw-lot-qty') || {}).value) || 0
+            });
+        });
+        var lotTotal = siteLots.reduce(function (s, l) { return s + l.qty; }, 0);
+
+        // 사출 창고 현재 재고(LOT별)
+        var whLots = [], whTotal = null;
+        try {
+            if (typeof InjectionWarehouseModule !== 'undefined' && InjectionWarehouseModule.getLotBalances) {
+                var r = InjectionWarehouseModule.getLotBalances(car, injPart || part, color);
+                if ((!r || !r.lots || !r.lots.length) && injPart && part && injPart !== part) {
+                    r = InjectionWarehouseModule.getLotBalances(car, part, color);
+                }
+                if (r) {
+                    whTotal = Number(r.balance) || 0;
+                    whLots = (r.lots || []).map(function (l) {
+                        return { lotNo: String(l.lotNo || l.lot || '무표기'), qty: Number(l.qty) || 0, date: l.date || '' };
+                    }).filter(function (l) { return l.qty > 0; });
+                }
+            }
+        } catch (e) { console.warn('[PaintingWork] 사출 창고 재고 조회 실패:', e); }
+
+        return {
+            line: line, car: car, part: injPart || part, color: color, date: date,
+            inputQty: inputQty, outQty: outQty, siteLots: siteLots, lotTotal: lotTotal,
+            whLots: whLots, whTotal: whTotal
+        };
+    }
+
+    function promptOverDeliveryNotify(shortageQty) {
+        var ctx = _overDeliveryContext();
+        var physicalDefault = Math.max(ctx.inputQty, ctx.outQty, ctx.lotTotal + (Number(shortageQty) || 0));
+        _pendingOverDelivery = ctx;
+        var fmt = UIUtils.formatNumber;
+        var th = 'style="padding:4px 8px;font-size:0.74rem;color:var(--text-muted);font-weight:600;border-bottom:1px solid var(--border-color);white-space:nowrap;text-align:left;"';
+        var td = 'style="padding:4px 8px;font-size:0.8rem;border-bottom:1px solid var(--border-color);white-space:nowrap;"';
+        var tdR = 'style="padding:4px 8px;font-size:0.8rem;border-bottom:1px solid var(--border-color);white-space:nowrap;text-align:right;"';
+
+        var siteRows = ctx.siteLots.length
+            ? ctx.siteLots.map(function (l) {
+                return '<tr><td ' + td + '>' + _pwEsc(l.lotNo) + '</td><td ' + tdR + '>' + (l.balance == null ? '-' : fmt(l.balance)) +
+                    '</td><td ' + tdR + '>' + fmt(l.qty) + '</td></tr>';
+            }).join('')
+            : '<tr><td colspan="3" ' + td + '>선택된 현장 LOT 없음</td></tr>';
+        var whRows = ctx.whTotal == null
+            ? '<tr><td colspan="3" ' + td + '>사출 창고 재고를 조회할 수 없습니다.</td></tr>'
+            : (ctx.whLots.length
+                ? ctx.whLots.map(function (l) {
+                    return '<tr><td ' + td + '>' + _pwEsc(l.lotNo) + '</td><td ' + td + '>' + _pwEsc(l.date || '-') + '</td><td ' + tdR + '>' + fmt(l.qty) + '</td></tr>';
+                }).join('')
+                : '<tr><td colspan="3" ' + td + '>사출 창고 재고 0 EA</td></tr>');
+
+        var body =
+            '<div style="font-size:0.86rem;line-height:1.55;color:var(--text-primary);">' +
+            '<div style="margin-bottom:10px;padding:10px 12px;border-radius:8px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.4);">' +
+            '현장에 실물 자재는 있는데 등록된 LOT 수량이 부족합니다.<br>' +
+            '사출 물류 담당자 <strong>' + _pwEsc(_logisticsUserNamesText()) + '</strong>에게 <strong>과납입 확인</strong>을 요청합니다.' +
+            '</div>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:10px;font-size:0.82rem;">' +
+            '<span>차종 <strong>' + _pwEsc(ctx.car || '-') + '</strong></span>' +
+            '<span>품명 <strong>' + _pwEsc(ctx.part || '-') + '</strong></span>' +
+            '<span>컬러 <strong>' + _pwEsc(ctx.color || '-') + '</strong></span>' +
+            '<span>투입수량 <strong>' + fmt(ctx.inputQty) + ' EA</strong></span>' +
+            '<span>현장 LOT 합계 <strong>' + fmt(ctx.lotTotal) + ' EA</strong></span>' +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">' +
+            '<label class="form-label" style="margin:0;white-space:nowrap;">현장 실물 수량 <span style="color:var(--accent-red);">*</span></label>' +
+            '<input type="number" min="0" class="form-input" id="pwOverDelPhysical" value="' + physicalDefault + '" style="width:140px;"' +
+            ' oninput="PaintingWorkModule._onOverDeliveryQtyInput()">' +
+            '<span style="white-space:nowrap;">EA → 과납입 <strong id="pwOverDelDiff" style="color:#b45309;">' + fmt(Math.max(0, physicalDefault - ctx.lotTotal)) + '</strong> EA</span>' +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">' +
+            '<label class="form-label" style="margin:0;white-space:nowrap;">원인 <span style="color:var(--accent-red);">*</span></label>' +
+            '<select class="form-select" id="pwOverDelCause" style="max-width:360px;">' +
+            '<option value="warehouse">창고 과출고 — 사출 창고 재고에 남아 있음</option>' +
+            '<option value="packing">포장 수량 오기 — 입고 수량 자체가 틀림 (박스 표기·카운터 오류)</option>' +
+            '</select></div>' +
+            '<div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">' +
+            '<label class="form-label" style="margin:0;white-space:nowrap;">메모</label>' +
+            '<input type="text" class="form-input" id="pwOverDelMemo" placeholder="예: 박스 표기 LOT, 박스 수 등" style="flex:1;min-width:0;">' +
+            '</div>' +
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;">' +
+            '<div><div style="font-weight:700;font-size:0.8rem;margin-bottom:4px;">현장 등록 LOT</div>' +
+            '<table style="border-collapse:collapse;width:100%;"><thead><tr><th ' + th + '>LOT</th><th ' + th + '>등록 잔량</th><th ' + th + '>이번 투입</th></tr></thead><tbody>' + siteRows + '</tbody></table></div>' +
+            '<div><div style="font-weight:700;font-size:0.8rem;margin-bottom:4px;">사출 창고 현재 재고' + (ctx.whTotal == null ? '' : ' (' + fmt(ctx.whTotal) + ' EA)') + '</div>' +
+            '<table style="border-collapse:collapse;width:100%;"><thead><tr><th ' + th + '>LOT</th><th ' + th + '>입고일</th><th ' + th + '>잔량</th></tr></thead><tbody>' + whRows + '</tbody></table></div>' +
+            '</div>' +
+            '<p style="margin:10px 0 0;font-size:0.78rem;color:var(--text-muted);">통보 시 위 수량·LOT 내역이 물류작업자 역할 담당자에게 쪽지로 발송됩니다.</p>' +
+            '</div>';
+
+        var foot =
+            '<button type="button" class="btn btn-secondary" onclick="UIUtils.closeChildModal()">취소</button>' +
+            '<button type="button" class="btn btn-primary" onclick="PaintingWorkModule.confirmOverDeliveryNotify()">' +
+            '<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">send</span> 과납입 통보</button>';
+        if (typeof UIUtils.showChildModal === 'function') {
+            UIUtils.showChildModal('사출 창고 과납입 통보', body, foot, 'lg');
+        } else {
+            UIUtils.toast('통보 창을 열 수 없습니다.', 'error');
+        }
+    }
+
+    function _onOverDeliveryQtyInput() {
+        var ctx = _pendingOverDelivery;
+        var el = document.getElementById('pwOverDelDiff');
+        if (!ctx || !el) return;
+        var phys = Number((document.getElementById('pwOverDelPhysical') || {}).value) || 0;
+        el.textContent = UIUtils.formatNumber(Math.max(0, phys - ctx.lotTotal));
+    }
+
+    function confirmOverDeliveryNotify() {
+        var ctx = _pendingOverDelivery;
+        if (!ctx) { if (UIUtils.closeChildModal) UIUtils.closeChildModal(); return; }
+        var phys = Number((document.getElementById('pwOverDelPhysical') || {}).value) || 0;
+        var over = phys - ctx.lotTotal;
+        if (!(over > 0)) {
+            UIUtils.toast('현장 실물 수량이 등록된 LOT 합계(' + UIUtils.formatNumber(ctx.lotTotal) + ' EA)보다 많아야 합니다.', 'warning');
+            return;
+        }
+        if (typeof AuthModule === 'undefined' || typeof AuthModule.sendInternalMessage !== 'function') {
+            UIUtils.toast('쪽지 기능을 사용할 수 없습니다.', 'error');
+            return;
+        }
+        var memo = ((document.getElementById('pwOverDelMemo') || {}).value || '').trim();
+        var fmt = UIUtils.formatNumber;
+        var actor = '';
+        try {
+            var cu = AuthModule.getCurrentUser && AuthModule.getCurrentUser();
+            actor = cu ? String(cu.displayName || cu.username || '') : '';
+        } catch (e) { /* ignore */ }
+
+        var cause = ((document.getElementById('pwOverDelCause') || {}).value || 'warehouse');
+        var causeLines = cause === 'packing'
+            ? [
+                '[원인] 포장 수량 오기 — 입고 수량 자체가 실제보다 적게 기록되었습니다(박스 표기·카운터 오류).',
+                '과거 수입검사·입고·출고 기록은 수정하지 않습니다. 아래 순서로 처리해 주세요.',
+                '1) 사출 창고 > [수량 정정 입고]에서 아래 현장 LOT을 선택, 정정 후 실제 수량 = 해당 LOT 현재 입고 합계 + ' + fmt(over) + ' EA 입력 (사유: 포장 수량 오기)',
+                '2) 같은 LOT로 정정분 ' + fmt(over) + ' EA 생산출고 → 도장 현장 입고 확인',
+                '3) 도장 작업일지 LOT 수량을 실제 투입 수량에 맞춰 등록/수정'
+              ]
+            : [
+                '[원인] 사출 창고 과출고 — 창고에 재고가 남아 있는지 확인이 필요합니다.',
+                '사출 창고 재고 상세에서 현재 수량·LOT를 확인하고, 과납입분을 생산출고 → 현장 입고로 정리해 주세요.'
+              ];
+        var lines = [
+            '도장 현장에 등록된 LOT 수량보다 실물 자재가 많습니다.'
+        ].concat(causeLines).concat([
+            '',
+            '라인: ' + (ctx.line || '-'),
+            '작업일: ' + (ctx.date || '-'),
+            '차종: ' + (ctx.car || '-'),
+            '품명: ' + (ctx.part || '-'),
+            '컬러: ' + (ctx.color || '-'),
+            '투입수량: ' + fmt(ctx.inputQty) + ' EA',
+            '현장 실물 수량: ' + fmt(phys) + ' EA',
+            '현장 등록 LOT 합계: ' + fmt(ctx.lotTotal) + ' EA',
+            '과납입 수량: ' + fmt(over) + ' EA'
+        ]);
+        if (memo) lines.push('메모: ' + memo);
+        lines.push('', '[현장 등록 LOT]');
+        if (ctx.siteLots.length) {
+            ctx.siteLots.forEach(function (l) {
+                lines.push('- ' + l.lotNo + ' : 등록 잔량 ' + (l.balance == null ? '-' : fmt(l.balance)) + ' / 이번 투입 ' + fmt(l.qty) + ' EA');
+            });
+        } else lines.push('- 없음');
+        lines.push('', '[사출 창고 현재 재고' + (ctx.whTotal == null ? '' : ' ' + fmt(ctx.whTotal) + ' EA') + ']');
+        if (ctx.whTotal == null) lines.push('- 조회 불가');
+        else if (!ctx.whLots.length) lines.push('- 재고 0 EA');
+        else ctx.whLots.forEach(function (l) {
+            lines.push('- ' + l.lotNo + (l.date ? ' (' + l.date + ')' : '') + ' : ' + fmt(l.qty) + ' EA');
+        });
+        if (actor) lines.push('', '요청자: ' + actor);
+
+        var users = _getLogisticsNotifyUsers();
+        var ok = false;
+        try {
+            ok = AuthModule.sendInternalMessage({
+                targetType: users.length ? 'user' : 'role',
+                targetIds: users.length ? users.map(function (u) { return u.id; }) : ['logistics_worker'],
+                title: '[' + ctx.line + '] ' + (cause === 'packing' ? '사출 수량 정정 요청 — ' : '사출 과납입 확인 요청 — ') + (ctx.part || ctx.car || '자재') + ' +' + fmt(over) + ' EA',
+                body: lines.join('\n'),
+                category: 'injection-over-delivery',
+                priority: 'high'
+            });
+        } catch (e) {
+            console.warn('[PaintingWork] 과납입 통보 실패:', e);
+            ok = false;
+        }
+        if (UIUtils.closeChildModal) UIUtils.closeChildModal();
+        if (ok) {
+            _pendingOverDelivery = null;
+            UIUtils.toast('사출 물류 담당자에게 과납입 확인 요청 쪽지를 보냈습니다.', 'success');
+            var btn = document.getElementById('pwOverDeliveryNotifyBtn');
+            if (btn) { btn.disabled = true; btn.textContent = '과납입 통보 완료'; }
+        } else {
+            UIUtils.toast('쪽지 발송에 실패했습니다. 로그인·물류 담당자 계정을 확인하세요.', 'error');
+        }
+    }
+
     function _putReworkPicks(picks) {
         if (!document.getElementById('pwLotRows')) {
             UIUtils.toast('실적 입력 화면이 열려 있을 때만 LOT을 선택할 수 있습니다.', 'warning');
@@ -6106,6 +6332,20 @@ const PaintingWorkModule = (function() {
                     '</button>';
             }
 
+            // 현장에 실물은 있는데 등록된 LOT 수량이 모자란 경우 = 사출 창고 과납입(등록보다 많이 보냄).
+            // 공급 요청이 아니라 사출 물류 담당자에게 실물 수량·LOT 확인을 요청한다.
+            if ((document.getElementById('addPwIsLaserWip') || {}).value !== '1') {
+                guideHtml +=
+                    '<div style="margin-top:6px;font-size:0.78rem;font-weight:500;color:#7c2d12;">' +
+                    '현장에 실물 자재가 더 있는데 LOT 수량이 모자라면 <strong>사출 창고 과납입</strong>입니다 → ' +
+                    '<strong>사출 과납입 통보</strong>로 물류 담당자에게 수량·LOT 확인을 요청하세요.</div>';
+                actionHtml +=
+                    '<button type="button" id="pwOverDeliveryNotifyBtn" class="btn btn-sm btn-outline" style="font-size:0.78rem;color:#b45309;border-color:#f59e0b;"' +
+                    ' onclick="PaintingWorkModule.promptOverDeliveryNotify(' + shortage + ')">' +
+                    '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">inventory</span> 사출 과납입 통보' +
+                    '</button>';
+            }
+
             rowHtml +=
                 '<div style="padding:8px 10px;border-radius:6px;background:rgba(234,88,12,0.08);border:1px solid rgba(234,88,12,0.35);color:#9a3412;font-size:0.8rem;font-weight:600;line-height:1.45;">' +
                 guideHtml +
@@ -6779,6 +7019,16 @@ const PaintingWorkModule = (function() {
         var outLabel = document.getElementById('pwDiffOutQty');
         if (inLabel)  inLabel.textContent  = exceed ? UIUtils.formatNumber(inQty)  : '-';
         if (outLabel) outLabel.textContent = exceed ? UIUtils.formatNumber(outQty) : '-';
+        // 산출수량이 투입수량보다 많으면 사유는 '포장 수량 많음'으로 고정
+        var reasonEl = document.getElementById('addPwQtyDiffReason') || document.getElementById('editPwQtyDiffReason');
+        if (reasonEl) {
+            var overPack = exceed && outQty > inQty;
+            if (overPack) reasonEl.value = '포장 수량 많음';
+            else if (reasonEl.value === '포장 수량 많음') reasonEl.value = '';
+            reasonEl.style.pointerEvents = overPack ? 'none' : '';
+            reasonEl.style.background = overPack ? 'var(--bg-secondary)' : '';
+            reasonEl.tabIndex = overPack ? -1 : 0;
+        }
     }
 
     // 계획 미달로 남는 소재 처리 섹션. 두 가지 완전히 다른 물류 경로가 있다:
@@ -7723,6 +7973,7 @@ const PaintingWorkModule = (function() {
             '<option value="설비 고장">설비 고장</option>' +
             '<option value="생산조건 NG">생산조건 NG</option>' +
             '<option value="작업 불량">작업 불량</option>' +
+            '<option value="포장 수량 많음">포장 수량 많음</option>' +
             '<option value="기타">기타</option>' +
             '</select></div>' +
             '<div class="form-group" style="margin:0;">' +
@@ -7868,7 +8119,24 @@ const PaintingWorkModule = (function() {
     }
 
     // 신규 저장
+    // 저장 버튼 연타·더블탭 방지 — saveNew 는 저장 전에 await(검증·모달)가 여러 번 있어서,
+    // 첫 실행이 끝나기 전에 두 번째가 들어오면 시간 겹침 검사를 둘 다 통과해 실적이 2건 저장됐다.
+    // registeredAt(저장 시각)이 데이터에 포함돼 Storage.add 의 지문 중복 방지도 먹히지 않는다.
+    var _workSaveInFlight = false;
     async function saveNew() {
+        if (_workSaveInFlight) return;
+        _workSaveInFlight = true;
+        var btns = document.querySelectorAll('button[onclick="PaintingWorkModule.saveNew()"]');
+        btns.forEach(function (b) { b.disabled = true; });
+        try {
+            return await _saveNewImpl();
+        } finally {
+            _workSaveInFlight = false;
+            btns.forEach(function (b) { b.disabled = false; });
+        }
+    }
+
+    async function _saveNewImpl() {
         var _authUser = _checkWorkAuth();
         if (!_authUser) return;
 
@@ -8225,6 +8493,19 @@ const PaintingWorkModule = (function() {
                 carModel: cm,
                 color: data.injColor || _saveColor || ''
             }));
+        }
+
+        // 저장 직전 최종 중복 검사 — 위 await 구간에서 같은 실적이 이미 저장됐으면(연타·다중 탭 등) 중단
+        var _dupWork = (Storage.getAll(STORE) || []).find(function (w) {
+            return w && w.date === data.date && w.line === data.line
+                && (w.carModel || '') === (data.carModel || '') && (w.partName || '') === (data.partName || '')
+                && (w.color || '') === (data.color || '') && (w.startTime || '') === (data.startTime || '')
+                && (w.endTime || '') === (data.endTime || '')
+                && Number(w.inputQty) === Number(data.inputQty) && Number(w.productionQty) === Number(data.productionQty);
+        });
+        if (_dupWork) {
+            UIUtils.toast('같은 작업 실적이 이미 등록되어 있습니다. 중복 저장을 막았습니다.', 'warning');
+            return;
         }
 
         // 현장 투입 자재에서 LOT 차감 (사출 창고 생산출고 → 도장 투입 → 실적 차감)
@@ -10757,7 +11038,7 @@ const PaintingWorkModule = (function() {
             '<div class="form-group" style="margin:0;"><label class="form-label" style="font-size:0.82rem;">사유구분</label>' +
             '<select class="form-select" id="editPwQtyDiffReason">' +
             '<option value="">-- 선택 --</option>' +
-            ['자재 불량','설비 고장','생산조건 NG','작업 불량','기타'].map(function(v) {
+            ['자재 불량','설비 고장','생산조건 NG','작업 불량','포장 수량 많음','기타'].map(function(v) {
                 return '<option value="' + v + '"' + (d.qtyDiffReason === v ? ' selected' : '') + '>' + v + '</option>';
             }).join('') +
             '</select></div>' +
@@ -10977,6 +11258,7 @@ const PaintingWorkModule = (function() {
             '<option value="설비 고장"' + (d.qtyDiffReason === '설비 고장' ? ' selected' : '') + '>설비 고장</option>' +
             '<option value="생산조건 NG"' + (d.qtyDiffReason === '생산조건 NG' ? ' selected' : '') + '>생산조건 NG</option>' +
             '<option value="작업 불량"' + (d.qtyDiffReason === '작업 불량' ? ' selected' : '') + '>작업 불량</option>' +
+            '<option value="포장 수량 많음"' + (d.qtyDiffReason === '포장 수량 많음' ? ' selected' : '') + '>포장 수량 많음</option>' +
             '<option value="기타"' + (d.qtyDiffReason === '기타' ? ' selected' : '') + '>기타</option>' +
             '</select></div>' +
             '<div class="form-group" style="margin:0;">' +
@@ -11878,6 +12160,9 @@ const PaintingWorkModule = (function() {
         _updateLotSummary,
         _autoFillLotQtys,
         promptLogisticsSupplyNotify,
+        promptOverDeliveryNotify,
+        _onOverDeliveryQtyInput,
+        confirmOverDeliveryNotify,
         confirmLogisticsSupplyNotify
     };
 })();
