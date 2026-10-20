@@ -1440,11 +1440,11 @@ var InjectionLayoutModule = (function () {
     pointer-events:none; z-index:0;
   }
   .mes-print-logo {
-    position:absolute; left:35%; bottom:5%; width:30%; height:8%;
+    position:absolute; left:35%; bottom:3.8%; width:30%; height:8%;
     display:flex; align-items:center; justify-content:center;
-    background:#fff; z-index:11;
+    background:#fff; overflow:hidden; z-index:11;
   }
-  .mes-print-logo img { display:block; width:100%; height:100%; object-fit:contain; }
+  .mes-print-logo img { display:block; position:relative; top:25%; width:100%; height:100%; object-fit:contain; }
   .print-title {
     position:absolute; left:15%; top:5.2%; width:70%; height:5.8%;
     display:flex; align-items:center; justify-content:center;

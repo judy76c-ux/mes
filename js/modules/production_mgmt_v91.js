@@ -2539,16 +2539,25 @@ var ProdStandardsModule = (function() {
         win.document.open();
         win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(def.title)}</title>
             <style>
-                @page { size: A4 landscape; margin: 4mm; }
+                @page { size: A4 landscape; margin: 2mm; }
                 html,body { margin:0; padding:0; background:#fff; }
                 body { display:flex; align-items:flex-start; justify-content:center; }
-                img { display:block; max-width:289mm; max-height:202mm; width:auto; height:auto; object-fit:contain; }
-            </style></head><body><img src="${imgData}" alt="${_esc(def.title)}"></body></html>`);
+                .print-sheet { width:293mm; height:206mm; box-sizing:border-box; padding:5mm 5mm 16mm;
+                    display:flex; align-items:flex-start; justify-content:center; overflow:hidden; }
+                .print-sheet img { display:block; max-width:100%; max-height:100%; width:auto; height:auto;
+                    object-fit:contain; break-inside:avoid; }
+                @media print {
+                    body.mes-image-print #mesPrintDesignFrame .mes-print-logo {
+                        left:35%; width:30%; bottom:1.2%; height:5.2%;
+                    }
+                }
+            </style></head><body class="mes-image-print"><div class="print-sheet"><img src="${imgData}" alt="${_esc(def.title)}"></div></body></html>`);
         win.document.close();
         win.focus();
         const img = win.document.querySelector('img');
-        if (img) img.onload = () => win.print();
-        else win.print();
+        const print = () => PrintDesign.print(win);
+        if (img && !img.complete) img.onload = print;
+        else print();
     }
 
     function _armCustomStdPaste(id, zoneId) {
@@ -22411,19 +22420,29 @@ var ProdQualityModule = (function() {
         win.document.write(`
             <!doctype html><html lang="ko"><head><meta charset="utf-8"><title>초중종물 관리 기준서</title>
             <style>
-                @page { size: A4 landscape; margin:4mm 6mm 6mm 6mm; }
+                @page { size: A4 landscape; margin:2mm; }
                 html, body { margin:0; padding:0; background:#fff; }
                 body { display:flex; align-items:flex-start; justify-content:center; overflow:hidden; }
-                .print-sheet { width:285mm; height:198mm; display:flex; align-items:flex-start; justify-content:center; overflow:hidden; margin:0 auto; padding-top:1mm; }
-                img { display:block; width:auto; height:auto; max-width:285mm; max-height:197mm; object-fit:contain; break-inside:avoid; page-break-inside:avoid; }
+                .print-sheet { width:293mm; height:206mm; display:flex; align-items:flex-start; justify-content:center;
+                    overflow:hidden; margin:0 auto; padding:5mm 5mm 16mm; box-sizing:border-box; }
+                .print-sheet img { display:block; width:auto; height:auto; max-width:100%; max-height:100%;
+                    object-fit:contain; break-inside:avoid; page-break-inside:avoid; }
                 * { box-sizing:border-box; break-inside:avoid; page-break-inside:avoid; }
-            </style></head><body><div class="print-sheet"><img src="${imageSrc}" alt="초중종물 관리 기준서"></div></body></html>
+                @media print {
+                    body.mes-image-print #mesPrintDesignFrame .mes-print-logo {
+                        left:35%; width:30%; bottom:1.2%; height:5.2%;
+                    }
+                }
+            </style></head><body class="mes-image-print"><div class="print-sheet"><img src="${imageSrc}" alt="초중종물 관리 기준서"></div></body></html>
         `);
         win.document.close();
-        setTimeout(() => {
+        const print = () => {
             win.focus();
-            win.print();
-        }, 250);
+            PrintDesign.print(win);
+        };
+        const printImg = win.document.querySelector('.print-sheet img');
+        if (printImg && !printImg.complete) printImg.onload = print;
+        else print();
     }
 
     // 에디터 로드용 정규화 — 리스트 표시는 건드리지 않고 입력 필드만 채움
