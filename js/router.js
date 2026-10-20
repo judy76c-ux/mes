@@ -17,6 +17,53 @@ const Router = (function() {
     const _lazyBundles = {};
     const _lazyPageMap = {};
 
+    // 별도 MES 입력 창의 저장 알림을 모아 원래 창의 현재 페이지를 갱신한다.
+    const _externalChangedStores = new Set();
+    let _externalRefreshTimer = null;
+    let _externalRefreshBusy = false;
+
+    function _scheduleExternalRefresh() {
+        if (_externalRefreshTimer) clearTimeout(_externalRefreshTimer);
+        _externalRefreshTimer = setTimeout(_refreshFromExternalWindow, 300);
+    }
+
+    async function _refreshFromExternalWindow() {
+        _externalRefreshTimer = null;
+        if (_externalRefreshBusy || !_externalChangedStores.size) return;
+        // 원래 창에서 입력 중인 모달은 닫힐 때까지 보존한다.
+        if (typeof UIUtils !== 'undefined' &&
+            ((UIUtils.isPrimaryModalOpen && UIUtils.isPrimaryModalOpen()) ||
+             (UIUtils.isChildModalOpen && UIUtils.isChildModalOpen()))) {
+            _scheduleExternalRefresh();
+            return;
+        }
+        const stores = Array.from(_externalChangedStores);
+        _externalChangedStores.clear();
+        _externalRefreshBusy = true;
+        const page = currentPage;
+        try {
+            await Promise.all(stores.map(function(store) { return Storage.refresh(store); }));
+            if (currentPage === page) renderModule(page);
+        } catch (e) {
+            console.warn('[Router] 새 창 변경사항 갱신 실패:', e);
+        } finally {
+            _externalRefreshBusy = false;
+            if (_externalChangedStores.size) _scheduleExternalRefresh();
+        }
+    }
+
+    function _installExternalWindowSync() {
+        window.addEventListener('message', function(event) {
+            if (event.origin !== window.location.origin || !event.source) return;
+            const data = event.data;
+            if (!data || data.type !== 'mes:store-mutated') return;
+            const store = String(data.store || '');
+            if (!store || !Object.values(DB.STORES).includes(store)) return;
+            _externalChangedStores.add(store);
+            _scheduleExternalRefresh();
+        });
+    }
+
     function registerLazy(pageIds, src, onLoadFn) {
         if (!_lazyBundles[src]) {
             _lazyBundles[src] = { src: src, loaded: false, loading: false, onLoad: onLoadFn, pending: null };
@@ -266,6 +313,7 @@ const Router = (function() {
     );
 
     function init() {
+        _installExternalWindowSync();
         setupNavigation();
         setupTopbarPermissionInspector();
         setupSidebarTooltips();

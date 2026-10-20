@@ -1651,6 +1651,15 @@ var ProdStandardsModule = (function() {
         }
     }
 
+    function _processStandardEditAction(std, process) {
+        const kind = std.linkKind || (std.templateId || '').split(':')[0] || 'page';
+        const target = std.linkTarget || (std.templateId || '').split(':').slice(1).join(':');
+        if (kind === 'custom-upload') return `ProdStandardsModule._openCustomUploadStdEditor('${_jsArg(target)}')`;
+        if (kind === 'custom-web') return `ProdStandardsModule._openCustomWebStdEditor('${_jsArg(target)}','${_jsArg(process || '')}')`;
+        if (kind === 'custom-db') return `ProdStandardsModule._openCustomDbStdEditor('${_jsArg(target)}')`;
+        return std.action || `ProdStandardsModule._openProcessStandardItem('${_jsArg(kind)}','${_jsArg(target)}','${_jsArg(std.linkLine || '')}')`;
+    }
+
     function _addProcessStandardProcess() {
         if (!_processStandardMoveEdit) return;
         const name = window.prompt('추가할 주공정명을 입력하세요.');
@@ -1954,6 +1963,7 @@ var ProdStandardsModule = (function() {
         }
         const items = _processStandardCatalog().filter(std => std.templateId && !inStation.has(std.templateId));
         const canDeleteCatalogItem = std => /^(custom-upload|custom-web|custom-db):/.test(String(std.templateId || ''));
+        const canEditCatalogItem = () => true;
         const standardType = std => {
             const kind = std.linkKind || String(std.templateId || '').split(':')[0];
             if (kind === 'custom-upload') return { label: '이미지형', color: '#2563eb' };
@@ -2029,11 +2039,11 @@ var ProdStandardsModule = (function() {
                             </div>
                             <div style="font-size:.72rem;color:var(--text-muted);line-height:1.35;">${_esc(std.desc)}</div>
                         </button>
-                        ${canDeleteCatalogItem(std) ? `<span style="display:flex;align-items:flex-start;gap:4px;flex-shrink:0;">
-                            <button type="button" data-standard-catalog-action title="기준서 편집" onclick="event.stopPropagation();ProdStandardsModule._editCustomStandard('${_jsArg(std.templateId)}')"
+                        ${canEditCatalogItem(std) ? `<span style="display:flex;align-items:flex-start;gap:4px;flex-shrink:0;">
+                            <button type="button" data-standard-catalog-action title="기준서 편집" onclick="event.stopPropagation();${_processStandardEditAction(std, process)}"
                                 style="border:1px solid rgba(37,99,235,.4);background:#fff;color:#2563eb;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">편집</button>
-                            <button type="button" data-standard-catalog-action title="기준서 삭제" onclick="event.stopPropagation();ProdStandardsModule._deleteCustomStandard('${_jsArg(std.templateId)}')"
-                                style="border:1px solid rgba(239,68,68,.4);background:#fff;color:#dc2626;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">삭제</button>
+                            ${canDeleteCatalogItem(std) ? `<button type="button" data-standard-catalog-action title="기준서 삭제" onclick="event.stopPropagation();ProdStandardsModule._deleteCustomStandard('${_jsArg(std.templateId)}')"
+                                style="border:1px solid rgba(239,68,68,.4);background:#fff;color:#dc2626;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">삭제</button>` : ''}
                         </span>` : ''}
                     </div>
                 `).join('')}
@@ -2114,6 +2124,10 @@ var ProdStandardsModule = (function() {
         }
         if (def.kind === 'web') {
             _openCustomWebStdEditor(def.id);
+            return;
+        }
+        if (def.kind === 'upload') {
+            _openCustomUploadStdEditor(def.id);
             return;
         }
         const icon = def.icon || 'description';
@@ -2456,6 +2470,58 @@ var ProdStandardsModule = (function() {
             `${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
             'xl'
         );
+    }
+
+    async function _openCustomUploadStdEditor(id) {
+        if (!_canManageCustomStd()) {
+            UIUtils.toast('기준서 편집은 관리자 또는 생산·품질 관리 권한이 필요합니다.', 'warning');
+            return;
+        }
+        const def = _customStdDefs.find(d => d.id === id);
+        if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
+        const imgData = await _loadCustomStdImage(id);
+        const zoneId = 'customStdEditPasteZone_' + id;
+        const preview = imgData
+            ? `<img id="customStdEditImagePreview" src="${imgData}" alt="${_esc(def.title)}" style="max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;">`
+            : `<div id="customStdEditImagePreview" style="min-height:240px;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
+                   <div style="text-align:center;"><span class="material-symbols-outlined" style="font-size:40px;display:block;margin-bottom:8px;">image</span>등록된 이미지가 없습니다.</div>
+               </div>`;
+        const body = `
+            <div>
+                <div id="${zoneId}" tabindex="0" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;" aria-hidden="true"></div>
+                <div style="padding:8px 10px;margin-bottom:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;color:#1d4ed8;font-size:.78rem;line-height:1.5;">
+                    새 이미지 파일을 선택하거나 이미지를 복사한 뒤 <strong>클립보드 붙여넣기</strong>를 누르세요. 선택·붙여넣기 즉시 저장됩니다.
+                </div>
+                <div id="customStdEditImageCanvas" style="text-align:center;">${preview}</div>
+            </div>`;
+        const footer = `
+            <label class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                <span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 이미지 선택
+                <input type="file" accept="image/*" style="display:none;" onchange="ProdStandardsModule._handleCustomStdEditFile('${_jsArg(id)}',this)">
+            </label>
+            <button class="btn btn-outline btn-sm" onclick="ProdStandardsModule._armCustomStdPaste('${_jsArg(id)}','${_jsArg(zoneId)}')">
+                <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">content_paste</span> 클립보드 붙여넣기
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`;
+        UIUtils.showModal(`${def.title} — 이미지 편집`, body, footer, 'xl');
+    }
+
+    async function _handleCustomStdEditFile(id, input) {
+        const file = input && input.files && input.files[0];
+        if (input) input.value = '';
+        if (!file || !String(file.type || '').startsWith('image/')) {
+            UIUtils.toast('이미지 파일만 선택할 수 있습니다.', 'warning');
+            return;
+        }
+        try {
+            const dataUrl = await _blobToDataUrl(file);
+            await _saveCustomStdImage(id, dataUrl);
+            const preview = document.getElementById('customStdEditImagePreview');
+            if (preview) preview.outerHTML = `<img id="customStdEditImagePreview" src="${dataUrl}" alt="기준서 미리보기" style="max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;">`;
+            UIUtils.toast('기준서 이미지가 저장되었습니다.', 'success');
+        } catch (e) {
+            UIUtils.toast('이미지 저장 중 오류가 발생했습니다.', 'error');
+        }
     }
 
     async function _printCustomUploadStd(id) {
@@ -4123,6 +4189,7 @@ var ProdStandardsModule = (function() {
                     : kind === 'custom-db'
                         ? `ProdStandardsModule._openCustomDbStdViewer('${_jsArg(target)}')`
                         : (std.action || `ProdStandardsModule._openProcessStandardItem('${_jsArg(kind)}','${_jsArg(target)}','${_jsArg(std.linkLine || '')}')`);
+            const editAction = _processStandardEditAction(std, process);
             return `
             <${tagStart} ${_processStandardMoveEdit && !isCommon ? `draggable="true" ondragstart="ProdStandardsModule._stdMenuDragStart('${_jsArg(std.id)}',event)" ${dropAttrs(process, station, std.id)}` : ''}
                 data-std-link-kind="${_esc(kind)}"
@@ -4139,6 +4206,11 @@ var ProdStandardsModule = (function() {
                     <span style="font-size:.6rem;background:${std.badgeColor || std.accent};color:#fff;border-radius:3px;padding:1px 4px;font-weight:700;white-space:nowrap;">
                         ${std.count == null ? std.badge : `${std.count.toLocaleString()}건`}
                     </span>
+                    ${_processStandardMoveEdit ? `<button type="button" title="기준서 편집" onclick="event.stopPropagation();${editAction}"
+                        style="border:1px solid rgba(37,99,235,.35);background:#fff;color:#2563eb;border-radius:4px;
+                               padding:2px 5px;display:inline-flex;align-items:center;gap:2px;cursor:pointer;font-size:10px;font-weight:800;flex-shrink:0;">
+                        <span class="material-symbols-outlined" style="font-size:12px;">edit</span>편집
+                    </button>` : ''}
                     ${_processStandardMoveEdit && std.linkKind === 'custom-db' ? `<button type="button" title="조회 조건 편집" onclick="event.stopPropagation();ProdStandardsModule._openCustomDbStdEditor('${_jsArg(std.linkTarget)}')"
                         style="border:1px solid rgba(124,58,237,.35);background:#fff;color:#7c3aed;border-radius:4px;
                                width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;flex-shrink:0;">
@@ -13883,6 +13955,8 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _stationDragOver,
         _stationDrop,
         _openCustomUploadStdViewer,
+        _openCustomUploadStdEditor,
+        _handleCustomStdEditFile,
         _printCustomUploadStd,
         _armCustomStdPaste,
         _handleNewCustomStdPaste,

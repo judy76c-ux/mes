@@ -740,7 +740,7 @@ const ProductionPlanModule = (function() {
             group.forEach(p => { if (_isNewerPlan(p, keep)) keep = p; });
             for (const p of group) {
                 if (p.id === keep.id) continue;
-                await Storage.remove(STORE, p.id);
+                await Storage.remove(STORE, p.id, { reason: '동일 시작시각 중복 계획 자동 정리', source: '생산계획 일별 중복 정리' });
                 removed++;
             }
         }
@@ -3563,7 +3563,7 @@ const ProductionPlanModule = (function() {
                 const itemKey = _planSlotKey(item);
                 if (itemKey && keys.has(itemKey)) {
                     await cancelMaterialFlowsForPlan(item.id, '중복 생산계획 정리');
-                    await Storage.remove(STORE, item.id);
+                    await Storage.remove(STORE, item.id, { reason: '중복 생산계획 정리', source: '생산계획 저장' });
                     removed++;
                 }
             }
@@ -3584,7 +3584,7 @@ const ProductionPlanModule = (function() {
                 if (rid && rid !== existingId) {
                     const cancelResult = await cancelMaterialFlowsForPlan(rid, '동일 품목 생산계획 교체', null, { confirm: true });
                     if (cancelResult && cancelResult.confirmed === false) return;
-                    await Storage.remove(STORE, rid);
+                    await Storage.remove(STORE, rid, { reason: '동일 품목 생산계획 교체', source: '생산계획 저장' });
                 }
             }
 
@@ -3594,7 +3594,7 @@ const ProductionPlanModule = (function() {
                 const previousPlan = Storage.getById(STORE, existingId);
                 if (!carModel && !partName && planQty === 0) {
                     await cancelMaterialFlowsForPlan(existingId, '생산계획 삭제');
-                    await Storage.remove(STORE, existingId);
+                    await Storage.remove(STORE, existingId, { reason: '빈 내용으로 저장', source: '생산계획 저장' });
                     savedId = null;
                 } else {
                     if (materialPlanChanged(previousPlan, { date, line, carModel, partName, color, planQty })) {
@@ -3692,7 +3692,7 @@ const ProductionPlanModule = (function() {
                 if (item.date === date && item.line === line) {
                     if (item.slot === slot || item.startTime === slot) {
                         await cancelMaterialFlowsForPlan(item.id, '생산계획 삭제');
-                        await Storage.remove(STORE, item.id);
+                        await Storage.remove(STORE, item.id, { reason: '생산계획 표에서 삭제', source: '생산계획 지시서' });
                         removed++;
                     } else if (item.hourlyPlans && item.hourlyPlans[slot]) {
                         await cancelMaterialFlowsForPlan(item.id, '생산계획 삭제');

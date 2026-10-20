@@ -2468,7 +2468,8 @@ const PaintingWorkModule = (function() {
             return w && !w.cancelled && w.status !== '취소';
         });
         const today = UIUtils.today();
-        const livePlans = _dedupePlanDocs(allPlans);
+        // 취소된 계획은 실적 입력 대상이 아니다 — 목록에 남겨 두면 정리하려다 삭제되는 일이 생긴다.
+        const livePlans = _dedupePlanDocs(allPlans.filter(function (p) { return p && !p.cancelled && p.status !== '취소'; }));
         return livePlans.filter(function (p) {
             if (!_isUnenteredCandidateDate(p, today)) return false;
             if (!(p.carModel || p.partName)) return false;
@@ -11718,7 +11719,7 @@ const PaintingWorkModule = (function() {
                 await ProductionPlanModule.cancelMaterialFlowsForPlan(planId, '생산계획 삭제');
             }
             // 계획 삭제
-            await Storage.remove(PLAN_STORE, planId);
+            await Storage.remove(PLAN_STORE, planId, { reason, source: '도장 작업 현황 계획 삭제' });
 
             // 삭제 이력 기록 (로그)
             const logData = {
@@ -11904,7 +11905,7 @@ const PaintingWorkModule = (function() {
                             );
                             if (cancelResult && cancelResult.confirmed === false) return;
                         }
-                        await Storage.remove(PLAN_STORE, p.id);
+                        await Storage.remove(PLAN_STORE, p.id, { reason: '동일 품목 생산계획 교체', source: '도장 작업 현황 계획 추가' });
                     }
                 }
                 if (sameSlot) {

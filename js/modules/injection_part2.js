@@ -5314,6 +5314,65 @@ var InjectionWarehouseModule = (function() {
         }
     }
 
+    /**
+     * 생산출고 자재가 출고일·도장라인 생산계획의 BOM(사출자재 마스터 연결)에 없는지 확인한다.
+     * 그날 그 라인에 계획이 있는데 어느 계획도 이 자재를 쓰지 않으면 경고 문구를 돌려준다(없으면 '').
+     * 예: PA2 B-CALL KNOB 계획인데 HIGH BCALL KNOB(다른 품목)으로 출고 → 현장 입고가 계획과 매칭되지 않아
+     *     실적 입력이 막히고 계획이 취소·삭제된 사례(2026-10-14).
+     */
+    function _planBomMismatchWarning(items) {
+        const injMats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
+        const plans = (Storage.getAll(DB.STORES.PRODUCTION_PLANS) || []).filter(function (p) {
+            return p && !p.cancelled && p.status !== '취소' && (p.carModel || p.partName);
+        });
+        const today = UIUtils.today();
+        const sameCar = function (a, b) {
+            if (!a || !b) return true;
+            return UIUtils.sameCarModel ? UIUtils.sameCarModel(a, b) : String(a).trim() === String(b).trim();
+        };
+        const matUsedByPlan = function (m, p) {
+            if (p.productId && Array.isArray(m.productIds) && m.productIds.indexOf(p.productId) >= 0) return true;
+            const pn = String(p.partName || '').trim();
+            return !!pn && (String(m.mfgProductName || '').trim() === pn || String(m.mfgProductName2 || '').trim() === pn);
+        };
+        const lines = [];
+        const seen = new Set();
+        (items || []).forEach(function (it) {
+            if (!it || it.outgoingType !== '생산출고') return;
+            const day = String(it.date || '').slice(0, 10) || today;
+            const line = it.paintLine === '도장-B' ? '도장-B' : '도장-A';
+            const key = [day, line, it.carModel, it.partName, it.color || ''].join('||');
+            if (seen.has(key)) return;
+            seen.add(key);
+            const dayPlans = plans.filter(function (p) {
+                return String(p.date || '').slice(0, 10) === day && p.line === line;
+            });
+            if (!dayPlans.length) return; // 계획 없는 날의 선출고는 판단 근거가 없으므로 통과
+            const injName = String(it.partName || '').trim();
+            const mats = injMats.filter(function (m) {
+                return String(m.injPartName || '').trim() === injName && sameCar(m.carModel, it.carModel);
+            });
+            const used = dayPlans.some(function (p) {
+                return mats.some(function (m) { return matUsedByPlan(m, p); });
+            });
+            if (used) return;
+            const needs = dayPlans
+                .slice()
+                .sort(function (a, b) { return String(a.startTime || a.slot || '').localeCompare(String(b.startTime || b.slot || '')); })
+                .map(function (p) {
+                    const req = injMats.filter(function (m) { return matUsedByPlan(m, p); })
+                        .map(function (m) { return m.injPartName; }).filter(Boolean);
+                    return '  · ' + (p.startTime || p.slot || '') + ' ' + (p.partName || '') +
+                        ' → ' + (req.length ? Array.from(new Set(req)).join(', ') : '(사출자재 미연결)');
+                });
+            lines.push('[' + injName + (it.color ? ' / ' + it.color : '') + '] 은(는) ' + day + ' ' + line +
+                ' 생산계획 BOM에 없는 자재입니다.\n그날 계획에 필요한 사출 자재:\n' + needs.join('\n'));
+        });
+        if (!lines.length) return '';
+        return '⚠ 계획과 다른 자재 출고\n\n' + lines.join('\n\n') +
+            '\n\n이대로 출고하면 현장 입고가 계획과 연결되지 않아 도장 실적을 입력할 수 없습니다.\n그래도 출고하시겠습니까?';
+    }
+
     async function confirmOutgoingListup() {
         _syncOutgoingListupFromDom();
         const issuer = ((document.getElementById('injOutListupIssuer') || {}).value || '').trim()
@@ -5360,6 +5419,10 @@ var InjectionWarehouseModule = (function() {
                 }
             }
         }
+
+        const bomWarning = _planBomMismatchWarning(items);
+        if (bomWarning && typeof window !== 'undefined' && typeof window.confirm === 'function'
+            && !window.confirm(bomWarning)) return;
 
         // 출고일(YYYY-MM-DD) + 현재 시각 — 이력 필터/정렬이 시각 포함 문자열과 섞여도 끊기지 않게
         const nowStamp = (UIUtils.now ? UIUtils.now() : '').slice(0, 16);
@@ -12341,6 +12404,12 @@ var InjectionWarehouseModule = (function() {
             }
         }
 
+        if (data.type === '출고') {
+            const bomWarning = _planBomMismatchWarning([data]);
+            if (bomWarning && typeof window !== 'undefined' && typeof window.confirm === 'function'
+                && !window.confirm(bomWarning)) return;
+        }
+
         await _finalizeInventorySave(data, {});
     }
 
@@ -13397,7 +13466,7 @@ var InjectionWarehouseModule = (function() {
         }
         UIUtils.confirm('해당 예약(생산계획)을 삭제하시겠습니까?\n삭제 후에는 되돌릴 수 없습니다.', async () => {
             try {
-                await Storage.remove(DB.STORES.PRODUCTION_PLANS, id);
+                await Storage.remove(DB.STORES.PRODUCTION_PLANS, id, { reason: '사출 예약 삭제', source: '사출 창고 예약' });
                 const popup = document.getElementById('injReserveDetailPopup');
                 if (popup) popup.remove();
                 UIUtils.toast('삭제되었습니다.', 'success');

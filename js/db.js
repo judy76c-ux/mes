@@ -5,7 +5,7 @@
 
 const DB = (function() {
     const DB_NAME = 'ProductionMES_DB';
-    const DB_VERSION = 57;
+    const DB_VERSION = 58;
     let db = null;
 
     // 스토어 이름 - 전체 공정에 대응
@@ -155,6 +155,9 @@ const DB = (function() {
 
         // 수입검사 삭제 이력 (v50)
         INSPECTION_DELETE_LOGS: 'inspection_delete_logs', // 수입검사 삭제 감사 로그
+
+        // 생산계획 삭제 이력 (v58) — 누가·언제·사유·원본
+        PLAN_DELETE_LOGS: 'plan_delete_logs',
 
         // 납품계획 취합 붙여넣기 대기함 (v55)
         DELIVERY_PLAN_STAGING: 'delivery_plan_staging', // 취합 시트 붙여넣기 → 검토 후 납품계획 반영 대기
@@ -1387,6 +1390,12 @@ const DB = (function() {
                     store.createIndex('line', 'line', { unique: false });
                     store.createIndex('partName', 'partName', { unique: false });
                     store.createIndex('type', 'type', { unique: false });
+                }
+                // v58: 생산계획 삭제 이력
+                if (oldVersion < 58 && !database.objectStoreNames.contains(STORES.PLAN_DELETE_LOGS)) {
+                    const store = database.createObjectStore(STORES.PLAN_DELETE_LOGS, { keyPath: 'id' });
+                    store.createIndex('deletedAt', 'deletedAt', { unique: false });
+                    store.createIndex('planId', 'planId', { unique: false });
                 }
             };
         });

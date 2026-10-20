@@ -590,9 +590,16 @@ const Storage = (function() {
   }
 
   // 삭제
-  async function remove(storeName, id) {
+  // options: { reason, source } — 생산계획 삭제 시 이력(PLAN_DELETE_LOGS)에 함께 기록된다.
+  async function remove(storeName, id, options) {
     _assertWritable();
     _assertDefectTypesWritable(storeName);
+
+    // 생산계획은 어느 화면에서 지워도 삭제 이력이 남도록 여기서 원본을 잡아 둔다.
+    const planSnapshot = (storeName === STORES.PRODUCTION_PLANS && cache[storeName])
+      ? cache[storeName].find(item => item && item.id === id) || { id }
+      : null;
+    const callerHint = planSnapshot ? _callerHint() : '';
 
     try {
       await ApiClient.remove(storeName, id);
@@ -606,6 +613,45 @@ const Storage = (function() {
       cache[storeName] = cache[storeName].filter(item => item.id !== id);
     }
     _markMutation(storeName);
+
+    if (planSnapshot) await _logPlanDeletion(planSnapshot, options || {}, callerHint);
+  }
+
+  // 삭제를 호출한 코드 위치(첫 번째 storage.js 바깥 프레임) — 사유 없이 지워진 경우 경로 추적용
+  function _callerHint() {
+    try {
+      const lines = String(new Error().stack || '').split('\n').slice(1);
+      const frame = lines.find(l => l && !/storage\.js/.test(l));
+      return frame ? frame.trim().replace(/^at\s+/, '').slice(0, 200) : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  async function _logPlanDeletion(plan, options, callerHint) {
+    if (!STORES.PLAN_DELETE_LOGS) return;
+    try {
+      const user = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser)
+        ? AuthModule.getCurrentUser()
+        : null;
+      await add(STORES.PLAN_DELETE_LOGS, {
+        planId: plan.id,
+        planDate: plan.date || '',
+        line: plan.line || '',
+        time: [plan.startTime || plan.slot || '', plan.endTime || ''].filter(Boolean).join(' ~ '),
+        summary: [plan.carModel, plan.partName, plan.color, plan.planQty ? plan.planQty + 'EA' : '']
+          .filter(Boolean).join(' / '),
+        deletedAt: new Date().toISOString(),
+        deletedBy: user ? (user.displayName || user.username || user.id || '알 수 없음') : '알 수 없음',
+        deletedById: user ? (user.id || user.username || '') : '',
+        reason: String(options.reason || '').trim() || '(사유 미입력)',
+        source: String(options.source || '').trim(),
+        callerHint,
+        originalData: Object.assign({}, plan)
+      });
+    } catch (err) {
+      console.error('[생산계획 삭제 이력] 기록 실패:', err);
+    }
   }
 
   // 배치 저장 (await 가능 — 호출측에서 await 사용 권장)

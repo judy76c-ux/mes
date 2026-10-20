@@ -1250,9 +1250,16 @@ var PaintLayoutModule = (function () {
         const paintSvg = `<svg aria-hidden="true" style="position:absolute;top:0;left:0;
             width:${CANVAS_W}px;height:${CANVAS_H}px;overflow:visible;pointer-events:none;">
             ${layoutBoxes.map(b => {
-                const fill = b.color || '#fff';
-                const stroke = b.borderColor === 'transparent' ? 'none' : (b.borderColor || '#94a3b8');
-                return `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="5"
+                const tier = _isTierLabel(b);
+                const fill = tier ? TIER_STYLE.color : (b.color || '#fff');
+                const stroke = tier ? 'none'
+                    : b.borderColor === 'transparent' ? 'none' : (b.borderColor || '#94a3b8');
+                const x = tier ? b.x + 1 : b.x;
+                const y = tier ? b.y + 1 : b.y;
+                const w = tier ? Math.max(0, b.w - 2) : b.w;
+                const h = tier ? Math.max(0, b.h - 2) : b.h;
+                const radius = tier ? Math.min(w, h) / 2 : 5;
+                return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}"
                     fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
             }).join('')}
         </svg>`;
@@ -1336,13 +1343,11 @@ var PaintLayoutModule = (function () {
     z-index:0;
   }
   .mes-print-logo {
-    position:absolute; left:42%; bottom:5%; width:16%; height:5.5%;
-    display:flex; align-items:flex-end; justify-content:center; gap:2%;
+    position:absolute; left:35%; bottom:5%; width:30%; height:8%;
+    display:flex; align-items:center; justify-content:center;
     background:#fff; z-index:11;
   }
-  .mes-print-logo img { display:block; object-fit:contain; }
-  .mes-print-logo-mark { width:23%; height:100%; }
-  .mes-print-logo-wordmark { width:75%; height:78%; margin-bottom:2%; }
+  .mes-print-logo img { display:block; width:100%; height:100%; object-fit:contain; }
   .print-title {
     position:absolute; left:15%; top:5.2%; width:70%; height:5.8%;
     display:flex; align-items:center; justify-content:center;

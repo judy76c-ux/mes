@@ -941,6 +941,18 @@ const PaintInventoryModule = (function() {
         else if (_activeTab === 'outgoing') _renderHistoryTable('outgoing');
     }
 
+    // 입·출고 저장 후 서버 재고를 다시 읽고 도료 재고 페이지 전체를 갱신한다.
+    // 브라우저 전체 새로고침은 비동기 출고 알림을 중단할 수 있어 SPA 페이지를 재렌더링한다.
+    async function _refreshAfterStockChange(listupDate) {
+        await Storage.refresh(STORE);
+        Router.navigate('paint-inventory');
+        if (listupDate) {
+            const dateInput = document.getElementById('paintOutListupDate');
+            if (dateInput) dateInput.value = listupDate;
+            renderPaintOutgoingListup();
+        }
+    }
+
     // ── 공급사별 재고 카드 HTML ────────────────────────────────────────
     function _buildSupplierCard(supplier, matItems) {
         const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -2346,7 +2358,8 @@ const PaintInventoryModule = (function() {
             }
         }
 
-        const date = _paintInvSaveDate(_currentListupDate());
+        const listupDate = _currentListupDate();
+        const date = _paintInvSaveDate(listupDate);
         const loginUser = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? (AuthModule.getCurrentUser() || {}) : {};
         const processedBy = loginUser.displayName || loginUser.username || issuer;
         const txOps = [];
@@ -2393,8 +2406,7 @@ const PaintInventoryModule = (function() {
         _outListupManualRows = (_outListupManualRows || []).filter(r => !doneKeys.has(r.key));
         _notifyPaintOutgoing(checkedRows, issuer);
         UIUtils.toast(`출고 ${checkedRows.length}건 완료 (출고자: ${issuer})`, 'success');
-        renderPaintOutgoingListup();
-        loadData();
+        await _refreshAfterStockChange(listupDate);
     }
 
     function _notifyPaintOutgoing(items, issuer) {
@@ -3605,7 +3617,7 @@ const PaintInventoryModule = (function() {
         PaintInventoryModule._bulkRecords = [];
         UIUtils.closeModal();
         UIUtils.toast(`기존 도료 창고 재고 삭제 후 ${newItems.length}건 등록 완료${createdMaterials ? `, 도료 마스터 ${createdMaterials}건 생성` : ''}`, 'success');
-        loadData();
+        await _refreshAfterStockChange();
     }
 
     async function saveNew(type) {
@@ -3722,7 +3734,7 @@ const PaintInventoryModule = (function() {
         if (type === '입고') window._sourceInspectionId = null;
         UIUtils.closeModal();
         UIUtils.toast('등록되었습니다.', 'success');
-        loadData();
+        await _refreshAfterStockChange();
     }
 
     function edit(id) {

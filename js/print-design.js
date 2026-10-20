@@ -7,13 +7,13 @@ var PrintDesign = (function () {
 
     const scriptUrl = document.currentScript && document.currentScript.src;
     const assetBase = new URL('../assets/print-design/', scriptUrl || document.baseURI).href;
-    const markSrc = assetBase + 'kc-mark.jpeg';
-    const wordmarkSrc = assetBase + 'kc-wordmark.jpeg';
+    const logoSrc = assetBase + 'kc-logo.png?v=1';
     const FRAME_ID = 'mesPrintDesignFrame';
     const STYLE_ID = 'mesPrintDesignStyle';
 
     // 인쇄 전에 로고를 읽어 두어 자동 인쇄 창에서도 빠지지 않게 한다.
-    [markSrc, wordmarkSrc].forEach(src => { const img = new Image(); img.src = src; });
+    const logoPreload = new Image();
+    logoPreload.src = logoSrc;
 
     function frameMarkup(whiteCenter) {
         return `<svg class="mes-print-frame-svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
@@ -27,8 +27,7 @@ var PrintDesign = (function () {
 
     function logoMarkup() {
         return `<div class="mes-print-logo" aria-label="KC 케미칼 주식회사">
-            <img class="mes-print-logo-mark" src="${markSrc}" alt="KC">
-            <img class="mes-print-logo-wordmark" src="${wordmarkSrc}" alt="KC 케미칼 주식회사">
+            <img src="${logoSrc}" alt="KC 케미칼 주식회사" loading="eager" decoding="sync">
         </div>`;
     }
 
@@ -51,13 +50,13 @@ var PrintDesign = (function () {
                     }
                     #${FRAME_ID} .mes-print-frame-svg { position:absolute; inset:0; width:100%; height:100%; }
                     #${FRAME_ID} .mes-print-logo {
-                        position:absolute; left:42%; bottom:5%; width:16%; height:5.5%;
-                        display:flex; align-items:flex-end; justify-content:center; gap:2%;
+                        position:absolute; left:35%; bottom:5%; width:30%; height:8%;
+                        display:flex; align-items:center; justify-content:center;
                         background:#fff;
                     }
-                    #${FRAME_ID} .mes-print-logo img { display:block; object-fit:contain; }
-                    #${FRAME_ID} .mes-print-logo-mark { width:23%; height:100%; }
-                    #${FRAME_ID} .mes-print-logo-wordmark { width:75%; height:78%; margin-bottom:2%; }
+                    #${FRAME_ID} .mes-print-logo img {
+                        display:block; width:100%; height:100%; object-fit:contain;
+                    }
                 }`;
             (doc.head || doc.documentElement).appendChild(style);
             const frame = doc.createElement('div');

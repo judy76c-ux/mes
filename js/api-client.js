@@ -84,6 +84,17 @@ const ApiClient = (function() {
     if (typeof Storage !== 'undefined' && typeof Storage.noteExternalMutation === 'function') {
       Storage.noteExternalMutation(storeName || '');
     }
+    // 새 MES 창에서 저장한 데이터는 원래 창의 메모리 캐시에도 반영돼야 한다.
+    // API 성공 후에만 알리고, 설정 등 스토어가 특정되지 않은 변경은 제외한다.
+    if (!storeName || typeof window === 'undefined') return;
+    try {
+      if (!window.opener || window.opener.closed) return;
+      const origin = window.location.origin;
+      window.opener.postMessage(
+        { type: 'mes:store-mutated', store: storeName },
+        origin === 'null' ? '*' : origin
+      );
+    } catch (e) { /* 독립 창이나 다른 출처의 부모 창은 무시 */ }
   }
 
   // 헬스체크 (init 대용) — 5초 타임아웃
