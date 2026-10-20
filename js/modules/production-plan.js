@@ -905,6 +905,7 @@ const ProductionPlanModule = (function() {
         const noteCoveredSlots = new Set();
         const continuationSpanBySlot = {};
         const continuationCoveredSlots = new Set();
+        const continuationMealBySlot = {}; // 식사 이후 이어지는 구간의 첫 슬롯 → 식사 슬롯('12:30'|'17:30')
         const planStartSlots = allSlots.filter(s => {
             const p = slotData[s];
             return _isPlanData(p);
@@ -951,6 +952,7 @@ const ProductionPlanModule = (function() {
                 if (continuationSpan <= 0) return;
                 const continuationStart = allSlots[afterMealIndex];
                 continuationSpanBySlot[continuationStart] = continuationSpan;
+                continuationMealBySlot[continuationStart] = mealSlot;
                 for (let i = afterMealIndex + 1; i < afterMealIndex + continuationSpan; i++) {
                     continuationCoveredSlots.add(allSlots[i]);
                 }
@@ -1110,6 +1112,12 @@ const ProductionPlanModule = (function() {
             // ① 첫 행(hasData): 단일 슬롯이면 "HH:MM ~ HH:MM", 여러 슬롯이면 "HH:MM ~"
             // ② continuation 행: 작업이 이 슬롯 안에서 끝나면 "~ HH:MM", 이어지면 공백
             // ③ 빈 슬롯: 슬롯 시간 그대로
+            // 점심/저녁 식사 이후 같은 계획이 이어지는 구간의 첫 행 — 원래 계획처럼 진하게 표시
+            const mealContinuationSlot = !hasData && isHighlight && activeItem ? continuationMealBySlot[slot] : '';
+            const mealContinuationLabel = mealContinuationSlot
+                ? `<div style="font-size:0.65rem;font-weight:700;color:var(--accent-blue,#2563eb);white-space:nowrap;">${mealContinuationSlot === '12:30' ? '점심 후 계속' : '저녁 후 계속'}</div>`
+                : '';
+            const inheritedTextColor = mealContinuationSlot ? 'inherit' : '#aaa';
             let timeCellText;
             if (hasData) {
                 const slotEndMin = _parseMin(slot) + 30;
@@ -1122,9 +1130,9 @@ const ProductionPlanModule = (function() {
                 const slotStartMin = _parseMin(slot);
                 const slotEndMin   = slotStartMin + 30;
                 const workEndMin   = _parseMin(activeEndTime);
-                timeCellText = (workEndMin > slotStartMin && workEndMin <= slotEndMin)
+                timeCellText = ((workEndMin > slotStartMin && workEndMin <= slotEndMin)
                     ? activeEndTime
-                    : '';
+                    : '') + mealContinuationLabel;
             } else {
                 // 마지막 작업 종료 직후 첫 번째 빈 슬롯: 권장 시작 시간 표시
                 if (_nextSuggestTime && !isMealTime) {
@@ -1155,11 +1163,11 @@ const ProductionPlanModule = (function() {
                 : '';
             const partNameHtml = item.isTest ? '' : (item.partName
                 ? _escapeHtml(item.partName)
-                : (!hasData && activeItem ? `<span style="color:#aaa;">${_escapeHtml(activeItem.partName || '')}</span>` : ''));
+                : (!hasData && activeItem ? `<span style="color:${inheritedTextColor};">${_escapeHtml(activeItem.partName || '')}</span>` : ''));
             const mergedPlanCells = mergedRowIsCovered ? '' : `
-                    <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="font-weight:800;color:#7c3aed;">TEST</span>' : (UIUtils.carModelLabel(item.carModel) || emptyNotice || (!hasData && !activeItem ? '' : (clickable ? '<span style="color:#ccc;">(클릭하여 입력)</span>' : `<span style="color:#aaa;">${UIUtils.carModelLabel(activeItem?.carModel) || ''}</span>`)))}</td>
+                    <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="font-weight:800;color:#7c3aed;">TEST</span>' : (UIUtils.carModelLabel(item.carModel) || emptyNotice || (!hasData && !activeItem ? '' : (clickable ? '<span style="color:#ccc;">(클릭하여 입력)</span>' : `<span style="color:${inheritedTextColor};">${UIUtils.carModelLabel(activeItem?.carModel) || ''}</span>`)))}</td>
                     <td class="editable-cell" ${trClick} ${rowSpanAttr} style="min-width:190px;vertical-align:middle;"><div style="text-align:center;line-height:1.35;overflow-wrap:anywhere;">${partNameHtml}</div></td>
-                    <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="color:#7c3aed;">-</span>' : (item.color || (!hasData && activeItem ? `<span style="color:#aaa;">${activeItem.color || ''}</span>` : ''))}</td>
+                    <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="color:#7c3aed;">-</span>' : (item.color || (!hasData && activeItem ? `<span style="color:${inheritedTextColor};">${activeItem.color || ''}</span>` : ''))}</td>
                     <td class="editable-cell text-right" ${trClick} ${rowSpanAttr}>${q > 0 ? UIUtils.formatNumber(q) : ''}</td>
                     <td class="editable-cell plan-note-cell" ${trClick} ${rowSpanAttr} title="${_escapeHtml((hasData ? item.workNote : '') || '')}" style="vertical-align:middle;">
                         <div class="plan-note-content">
