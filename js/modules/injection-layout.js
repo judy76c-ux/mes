@@ -1398,9 +1398,10 @@ var InjectionLayoutModule = (function () {
                 ${defs}${lines}</svg>`;
         }
 
-        /* A4 가로(297×210mm, 96dpi) 용지에서 화면 미리보기와 같은 비율로 축소 */
+        /* A4 가로(297×210mm, 96dpi) 용지에서 화면 미리보기와 같은 비율로 축소.
+           세로는 제목(아래 끝 11%)과 하단 로고(위 끝 88%) 사이 74%만 쓴다 — 넘으면 맨 아래 칸이 로고에 가린다. */
         const PRINT_SCALE = Math.min(297 / 25.4 * 96 * 0.88 / CANVAS_W,
-                                     210 / 25.4 * 96 * 0.82 / CANVAS_H).toFixed(4);
+                                     210 / 25.4 * 96 * 0.74 / CANVAS_H).toFixed(4);
 
         /* 현재 날짜 */
         const today = new Date().toLocaleDateString('ko-KR',
@@ -1465,7 +1466,7 @@ var InjectionLayoutModule = (function () {
   }
 
   #scaleWrap {
-    position:absolute; left:50%; top:49%;
+    position:absolute; left:50%; top:49.5%;
     width:${CANVAS_W}px; height:${CANVAS_H}px;
     transform-origin:center center;
     overflow:hidden; z-index:1;
@@ -1536,7 +1537,7 @@ var InjectionLayoutModule = (function () {
   function applyScale() {
     var paper = document.querySelector('.print-paper');
     var scale = Math.min(paper.clientWidth * 0.88 / CW,
-                         paper.clientHeight * 0.82 / CH, 1);
+                         paper.clientHeight * 0.74 / CH, 1);
     var wrap  = document.getElementById('scaleWrap');
     wrap.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
   }

@@ -222,7 +222,9 @@ var JigModule = (function () {
         return '<div style="font-size:0.8rem;font-weight:800;color:var(--text-primary);white-space:nowrap;">평균 증가량</div>' +
             '<div style="font-size:0.68rem;color:var(--text-muted);margin:4px 0 10px;line-height:1.35;">1회·2회 도막 평균</div>' +
             '<div style="font-size:1.28rem;font-weight:800;color:' + (ok ? 'var(--accent-blue)' : 'var(--text-muted)') + ';white-space:nowrap;">' +
-                (ok ? _fmtMm(one.avg) + ' <span style="font-size:0.78rem;font-weight:700;">mm</span>' : '—') +
+                (ok ? _fmtMm(one.avg) + ' <span style="font-size:0.78rem;font-weight:700;">mm</span>' +
+                    ' <span style="font-size:0.74rem;font-weight:600;color:var(--text-secondary);">(' +
+                    (Math.round(Number(one.avg) * 10000) / 10) + ' ㎛)</span>' : '—') +
             '</div>' +
             (ok
                 ? '<div style="font-size:0.72rem;color:var(--text-secondary);margin-top:8px;white-space:nowrap;">1회 ' + _fmtMmDelta(one.film1) + ' · 2회 ' + _fmtMmDelta(one.film2) + '</div>' +
