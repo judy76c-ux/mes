@@ -1616,7 +1616,7 @@ const AuthModule = (function () {
         if (key === 'overdue_inbound_b') return '이전 날짜 미입고 대기 (도장-B)';
         if (key === 'overdue_inbound_a') return '이전 날짜 미입고 대기 (도장-A)';
         if (key === 'laser_inbound') return '레이져 입고 확인 대기';
-        if (key === 'laser_jig') return '레이져 지그 조치';
+        if (key === 'laser_jig') return '도장 지그 조치 (레이져 품목)';
         if (key === 'paint_out') return '도료 창고 출고';
         if (key === 'paint_mix_b') return '도료 사용 미등록 (도장-B)';
         if (key === 'paint_mix_a') return '도료 사용 미등록 (도장-A)';
@@ -1648,7 +1648,7 @@ const AuthModule = (function () {
         } else if (key === 'laser_inbound') {
             text = '도장 실적 또는 사출→레이져 직행 출고가 「입고 확인 대기」에 오르면 지정한 사용자에게 알림이 갑니다.';
         } else if (key === 'laser_jig') {
-            text = '레이져 지그(레이저인쇄 품목 포함)가 수명 90%에 도달하거나 초과하면 지정한 사용자에게 알림이 갑니다. 도장 지그 수명관리의 「조치 필요」와 같습니다.';
+            text = '레이져 공정 품목에 쓰는 도장 지그가 수명 90%에 도달하거나 초과하면 지정한 사용자에게 알림이 갑니다. 도장 지그 수명관리의 「조치 필요」와 같습니다.';
         } else if (key === 'paint_out') {
             text = '도료 창고에서 출고 완료하면 지정한 사용자에게 알림이 갑니다.';
         } else if (key === 'paint_mix_a' || key === 'paint_mix_b') {
@@ -2117,8 +2117,10 @@ const AuthModule = (function () {
         saveIncomingInspNotifyRecipients(kind, collectIncomingInspNotifySelection(checkboxClass));
     }
 
-    function _loadKindNotifySent() {
-        if (_kindNotifySent) return Promise.resolve(_kindNotifySent);
+    // force: 다른 PC(같은 알림 감시를 켜 둔 다른 사용자 화면)가 방금 보낸 기록을 반영하려면
+    // 캐시를 쓰지 않고 서버 값을 다시 읽어야 한다. 캐시만 쓰면 PC마다 같은 건을 따로 보낸다.
+    function _loadKindNotifySent(force) {
+        if (_kindNotifySent && !force) return Promise.resolve(_kindNotifySent);
         if (_kindNotifySentLoading) return _kindNotifySentLoading;
         if (typeof Storage === 'undefined' || !Storage.getConfigValue) {
             _kindNotifySent = {};
@@ -2130,7 +2132,8 @@ const AuthModule = (function () {
                 return _kindNotifySent;
             })
             .catch(function () {
-                _kindNotifySent = {};
+                // 읽기 실패를 '보낸 기록 없음'으로 보면 전부 다시 발송된다 — 직전 기록을 유지한다.
+                if (!_kindNotifySent) _kindNotifySent = {};
                 return _kindNotifySent;
             })
             .then(function (map) {
@@ -2163,7 +2166,7 @@ const AuthModule = (function () {
                 return String((r && (r.id || r.sourceId || r.key)) || '').trim();
             };
         const logLabel = opts.logLabel || _incomingInspKindLabel(key);
-        _loadKindNotifySent().then(function () {
+        _loadKindNotifySent(true).then(function () {
             const sentMap = _kindNotifySent && typeof _kindNotifySent === 'object' ? _kindNotifySent : {};
             const byKind = (sentMap[key] && typeof sentMap[key] === 'object') ? sentMap[key] : {};
             const due = function (id) {
@@ -2338,6 +2341,8 @@ const AuthModule = (function () {
             UIUtils.toast('선택한 수신자를 찾을 수 없습니다.', 'warning');
             return false;
         }
+        // 자동 알림(senderName '시스템')은 마침 화면을 켜 둔 로그인 사용자 이름으로 나가면 안 된다.
+        const isSystem = payload?.senderName === '시스템';
         const rows = _getMessages();
         rows.push({
             id: _newMessageId(),
@@ -2345,8 +2350,8 @@ const AuthModule = (function () {
             body,
             category: String(payload?.category || 'general'),
             priority: String(payload?.priority || 'normal'),
-            senderId: String(current.id || ''),
-            senderName: String(current.displayName || current.username || ''),
+            senderId: isSystem ? 'system' : String(current.id || ''),
+            senderName: isSystem ? '시스템' : String(current.displayName || current.username || ''),
             recipients,
             sentAt: new Date().toISOString(),
             readBy: []

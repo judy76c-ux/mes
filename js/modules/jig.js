@@ -1745,7 +1745,7 @@ var JigModule = (function () {
         if (typeof AuthModule === 'undefined' || typeof AuthModule.incomingInspNotifyAdminButtonHtml !== 'function') {
             return '';
         }
-        return AuthModule.incomingInspNotifyAdminButtonHtml('laser_jig', { small: true, label: '레이져 지그 알림' });
+        return AuthModule.incomingInspNotifyAdminButtonHtml('laser_jig', { small: true, label: '도장 지그(레이져 품목) 알림' });
     }
 
     function _lifePinSection(cfg, jigs, orderingByJigId, rowOpts) {
@@ -4786,9 +4786,9 @@ var JigModule = (function () {
             return {
                 list: _collectLaserJigLifeActions(),
                 opts: {
-                    logLabel: '레이져 지그 조치',
-                    title: '레이져 지그 조치 필요',
-                    intro: '레이져 지그 수명이 90%에 도달했거나 초과했습니다. 도장 지그 수명관리에서 발주·조치를 진행해 주세요.',
+                    logLabel: '도장 지그 조치 (레이져 품목)',
+                    title: '도장 지그 수명 조치 필요 (레이져 품목)',
+                    intro: '레이져 공정 품목에 쓰는 도장 지그의 수명이 90%에 도달했거나 초과했습니다. 도장 지그 수명관리에서 발주·조치를 진행해 주세요.',
                     idOf: function (r) { return String((r && r.id) || ''); },
                     formatLine: function (r) {
                         const pct = Math.min(100, _lifePct(r));
