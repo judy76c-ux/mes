@@ -3722,6 +3722,7 @@ td.pq-overdue-date-cell {
 }
 .jig-life-table .jig-part-name-text {
     display: block;
+    max-width: min(22em, 24vw);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3730,6 +3731,7 @@ td.pq-overdue-date-cell {
 }
 .jig-life-table .jig-part-alias {
     display: block;
+    max-width: min(22em, 24vw);
     font-size: 0.72rem;
     font-weight: 400;
     color: var(--text-muted);

@@ -572,8 +572,10 @@ const Storage = (function() {
       throw err;
     }
 
+    const previous = items[index];
     items[index] = updated;
     _markMutation(storeName);
+    _emitChange(storeName, 'update', id, updated, previous);
     return updated;
   }
 
@@ -600,6 +602,7 @@ const Storage = (function() {
       ? cache[storeName].find(item => item && item.id === id) || { id }
       : null;
     const callerHint = planSnapshot ? _callerHint() : '';
+    const removedItem = (cache[storeName] || []).find(item => item && item.id === id) || null;
 
     try {
       await ApiClient.remove(storeName, id);
@@ -613,8 +616,23 @@ const Storage = (function() {
       cache[storeName] = cache[storeName].filter(item => item.id !== id);
     }
     _markMutation(storeName);
+    _emitChange(storeName, 'remove', id, null, removedItem);
 
     if (planSnapshot) await _logPlanDeletion(planSnapshot, options || {}, callerHint);
+  }
+
+  // 수정·삭제 알림 — 다른 모듈이 파생 데이터(예: 도장 실적 → JIG 사용 이력)를 따라 맞출 수 있게 한다.
+  // 어느 화면에서 고치거나 지워도 같은 경로(Storage.update/remove)를 지나므로 여기서 한 번만 낸다.
+  // item: 수정 후 레코드(삭제면 null), previous: 수정·삭제 전 레코드
+  function _emitChange(storeName, op, id, item, previous) {
+    try {
+      if (typeof window === 'undefined' || !window.dispatchEvent) return;
+      window.dispatchEvent(new CustomEvent('storage:changed', {
+        detail: { storeName, op, id, item, previous: previous || null }
+      }));
+    } catch (e) {
+      console.warn('[Storage] 변경 알림 실패:', e);
+    }
   }
 
   // 삭제를 호출한 코드 위치(첫 번째 storage.js 바깥 프레임) — 사유 없이 지워진 경우 경로 추적용

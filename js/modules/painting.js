@@ -1993,7 +1993,7 @@ const PaintingWorkModule = (function() {
                                         <th style="text-align:right;white-space:nowrap;padding:8px 10px;">오차 수량</th>
                                         <th style="text-align:right;white-space:nowrap;padding:8px 10px;">도장유실수</th>
                                         <th style="white-space:nowrap;padding:8px 10px;">작업시간</th>
-                                        <th style="text-align:right;white-space:nowrap;padding:8px 10px;">작업C.T</th>
+                                        <th style="text-align:right;white-space:nowrap;padding:8px 10px;" title="표준 = 도장투입수 ÷ CVT × 기본 C.T / 실제 = 작업시간(식사 시간 제외)">표준/실제</th>
                                         <th style="text-align:right;white-space:nowrap;padding:8px 10px;">효율</th>
                                         <th style="text-align:center;white-space:nowrap;padding:8px 10px;display:none;">CVT</th>
                                         <th style="text-align:right;white-space:nowrap;padding:8px 10px;">Spindle 수</th>
@@ -3742,6 +3742,114 @@ const PaintingWorkModule = (function() {
         if (shouldRenderList) renderWorkList();
     }
 
+    // 실적 CT(초/개) — 저장된 avgCT 대신 지금의 시작·종료시간과 생산수량으로 계산한다.
+    // 시간만 고쳐지고 avgCT가 옛 값으로 남은 실적이 있어 효율이 162%처럼 부풀려 보였다.
+    // 계산식은 저장 시와 같다: (종료-시작)분 × 60 ÷ 생산수량. 시간이 없으면 저장값을 쓴다.
+    function _workCT(d) {
+        if (!d) return 0;
+        const qty = Number(d.productionQty) || 0;
+        if (d.startTime && d.endTime && qty > 0) {
+            const s = String(d.startTime).split(':'), e = String(d.endTime).split(':');
+            const min = (parseInt(e[0]) * 60 + parseInt(e[1])) - (parseInt(s[0]) * 60 + parseInt(s[1]));
+            if (min > 0) return Number((min * 60 / qty).toFixed(2));
+        }
+        return Number(d.avgCT) || 0;
+    }
+
+    // ── 표준 작업시간 · 효율 · 빈 시간 ──────────────────────
+    // 식사 시간(생산계획과 같은 기준): 점심 12:30~13:30, 석식 17:30~18:00 — 작업시간·빈 시간에서 뺀다.
+    const _MEAL_BREAKS = [{ s: 12 * 60 + 30, e: 13 * 60 + 30 }, { s: 17 * 60 + 30, e: 18 * 60 }];
+
+    function _hmToMin(t) {
+        const m = String(t || '').match(/^(\d{1,2}):(\d{2})/);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    }
+
+    function _minToHm(min) {
+        const v = Math.round(min);
+        return String(Math.floor(v / 60)).padStart(2, '0') + ':' + String(v % 60).padStart(2, '0');
+    }
+
+    // s~e 구간에서 식사 시간을 뺀 분
+    function _netMinutes(s, e) {
+        if (!(e > s)) return 0;
+        let diff = e - s;
+        _MEAL_BREAKS.forEach(function (b) {
+            const os = Math.max(s, b.s), oe = Math.min(e, b.e);
+            if (os < oe) diff -= (oe - os);
+        });
+        return diff;
+    }
+
+    // 시작 시각에서 식사 시간을 건너뛰며 min분 작업했을 때의 종료 시각(분)
+    function _addNetMinutes(start, min) {
+        let cur = start, remain = min;
+        for (const b of _MEAL_BREAKS) {
+            if (cur >= b.e) continue;
+            if (cur < b.s) {
+                if (remain <= b.s - cur) break;
+                remain -= (b.s - cur);
+            }
+            cur = b.e;
+        }
+        return cur + remain;
+    }
+
+    // 제품 마스터에서 실적 라인 공정의 CVT·기본 C.T(초)
+    function _productLineSpec(prod, lineName) {
+        if (!prod) return { cvt: 0, ct: 0 };
+        const pick = function (test) {
+            for (let i = 1; i <= 6; i++) {
+                if (!test(String(prod['process' + i] || ''))) continue;
+                const cvt = Number(prod['cvt' + i]) || 0;
+                const ct = Number(prod['ct' + i]) || 0;
+                if (cvt && ct) return { cvt, ct };
+            }
+            return null;
+        };
+        return (lineName && pick(function (p) { return p === lineName; })) ||
+            pick(function (p) { return p.includes('도장'); }) ||
+            { cvt: 0, ct: 0 };
+    }
+
+    // 표준 작업시간 = 도장투입수 ÷ CVT × 기본 C.T, 효율 = 표준 ÷ 실제(식사 시간 제외)
+    // 라인은 불량품까지 투입된 수량만큼 돌므로 완료수가 아닌 투입수 기준 (Spindle 수 칸과 같은 기준)
+    function _workStdTime(d, prod) {
+        const qty = Number(_workQtys(d).inputQty) || 0;
+        const spec = _productLineSpec(prod, d.line);
+        const s = _hmToMin(d.startTime), e = _hmToMin(d.endTime);
+        const actualMin = (isFinite(s) && isFinite(e)) ? _netMinutes(s, e) : 0;
+        if (!qty || !spec.cvt || !spec.ct) return { actualMin, stdMin: 0 };
+        const stdMin = qty / spec.cvt * spec.ct / 60;
+        return {
+            actualMin,
+            stdMin,
+            cvt: spec.cvt,
+            ct: spec.ct,
+            qty,
+            stdEnd: isFinite(s) ? _minToHm(_addNetMinutes(s, stdMin)) : '',
+            eff: actualMin > 0 ? Math.round(stdMin / actualMin * 100) : 0
+        };
+    }
+
+    // 같은 날·같은 라인에서 바로 앞 작업 종료 ~ 이번 작업 시작 사이 빈 시간(분, 식사 시간 제외).
+    // 앞 작업과 겹치면 음수(겹친 분). 그날 첫 작업이면 null.
+    function _workGapBefore(d) {
+        const s = _hmToMin(d.startTime);
+        if (!isFinite(s)) return null;
+        const day = String(d.date || '').slice(0, 10);
+        let prevEnd = NaN;
+        (Storage.getAll(STORE) || []).forEach(function (w) {
+            if (!w || w.id === d.id) return;
+            if (String(w.date || '').slice(0, 10) !== day || String(w.line || '') !== String(d.line || '')) return;
+            const ws = _hmToMin(w.startTime), we = _hmToMin(w.endTime);
+            if (!isFinite(ws) || !isFinite(we) || ws >= s) return;
+            if (!isFinite(prevEnd) || we > prevEnd) prevEnd = we;
+        });
+        if (!isFinite(prevEnd)) return null;
+        return prevEnd <= s ? _netMinutes(prevEnd, s) : -(prevEnd - s);
+    }
+
     function _buildWorkListRowHtml(d) {
         // 사출 LOT은 더 이상 별도 칸에 늘어놓지 않고 "사출현장입고수(LOT수)" 칸에 개수만
         // 보여준다 — 대신 상세 LOT·수량 목록은 그 칸에 마우스를 올리면 볼 수 있게 툴팁으로 남긴다.
@@ -3749,35 +3857,36 @@ const PaintingWorkModule = (function() {
             ? d.lots.map(l => l.lotNo + (l.qty ? '(' + UIUtils.formatNumber(l.qty) + ')' : '')).join(', ')
             : (d.lotNo || '');
 
-        const timeStr = d.startTime
-            ? '<div style="font-size:0.7rem;line-height:1.3;">' + d.startTime + '</div>' +
-              (d.endTime ? '<div style="font-size:0.7rem;line-height:1.3;color:var(--text-muted);">' + d.endTime + '</div>' : '')
-            : '-';
-        const _plan = d.planId ? Storage.getById(PLAN_STORE, d.planId) : null;
-        let _baseCT = 0;
-        if (_plan && _plan.startTime && _plan.endTime && Number(_plan.planQty) > 0) {
-            const _bsh = parseInt(_plan.startTime.split(':')[0]);
-            const _bsm = parseInt(_plan.startTime.split(':')[1]);
-            const _beh = parseInt(_plan.endTime.split(':')[0]);
-            const _bem = parseInt(_plan.endTime.split(':')[1]);
-            const _pm = (_beh * 60 + _bem) - (_bsh * 60 + _bsm);
-            if (_pm > 0) _baseCT = (_pm * 60) / Number(_plan.planQty);
-        }
-
-        const ctStr = d.avgCT > 0
-            ? '<span style="color:var(--accent-blue);font-size:0.84rem;font-weight:600;">' + d.avgCT.toFixed(1) + '초</span>' +
-              (_baseCT > 0 ? '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:1px;">기본 ' + _baseCT.toFixed(1) + '초</div>' : '')
-            : '-';
-
-        const effStr = (() => {
-            if (!d.avgCT || !_baseCT) return '<span style="color:var(--text-muted);">-</span>';
-            const eff = Math.round(_baseCT / d.avgCT * 100);
-            const color = eff >= 100 ? '#16a34a' : eff >= 85 ? '#d97706' : '#dc2626';
-            return '<span style="font-weight:700;color:' + color + ';">' + eff + '%</span>';
-        })();
-
         const _products = Storage.getAll(DB.STORES.PRODUCTS) || [];
         const _prod = _products.find(p => p.carModel === d.carModel && p.partName === d.partName);
+        const _std = _workStdTime(d, _prod);
+        const _gap = _workGapBefore(d);
+        const gapStr = (_gap == null || Math.round(_gap) === 0) ? ''
+            : _gap > 0
+                ? '<div style="font-size:0.66rem;line-height:1.3;font-weight:700;color:' + (_gap >= 30 ? '#dc2626' : '#d97706') + ';" title="같은 라인 앞 작업 종료 후 이 작업 시작까지 빈 시간 (식사 시간 제외)">빈 시간 ' + Math.round(_gap) + '분</div>'
+                : '<div style="font-size:0.66rem;line-height:1.3;color:var(--text-muted);" title="같은 라인 앞 작업이 끝나기 전에 시작">앞 작업과 ' + Math.round(-_gap) + '분 겹침</div>';
+        const timeStr = d.startTime
+            ? '<div style="font-size:0.7rem;line-height:1.3;">' + d.startTime + '</div>' +
+              (d.endTime ? '<div style="font-size:0.7rem;line-height:1.3;color:var(--text-muted);">' + d.endTime + '</div>' : '') +
+              gapStr
+            : '-';
+
+        // 표준/실제 칸: 표준 = 도장투입수 ÷ CVT × 기본 C.T, 실제 = 작업시간(식사 시간 제외)
+        const ctStr = _std.stdMin > 0
+            ? '<span style="color:var(--accent-blue);font-size:0.84rem;font-weight:600;" title="투입 ' + UIUtils.formatNumber(_std.qty) + ' ÷ CVT ' + _std.cvt + ' × 기본 C.T ' + _std.ct + '초">표준 ' + Math.round(_std.stdMin) + '분</span>' +
+              '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:1px;">실제 ' + (_std.actualMin > 0 ? Math.round(_std.actualMin) + '분' : '-') + '</div>' +
+              (_std.stdEnd ? '<div style="font-size:0.66rem;color:var(--text-muted);">표준종료 ' + _std.stdEnd + '</div>' : '')
+            : (_std.actualMin > 0
+                ? '<span style="font-size:0.78rem;color:var(--text-muted);" title="제품 마스터에 이 라인의 CVT·C.T가 없습니다">실제 ' + Math.round(_std.actualMin) + '분</span>'
+                : '-');
+
+        const effStr = (() => {
+            if (!_std.stdMin || !_std.actualMin) return '<span style="color:var(--text-muted);">-</span>';
+            const eff = _std.eff;
+            const color = eff >= 100 ? '#16a34a' : eff >= 85 ? '#d97706' : '#dc2626';
+            return '<span style="font-weight:700;color:' + color + ';" title="표준 ' + Math.round(_std.stdMin) + '분 ÷ 실제 ' + Math.round(_std.actualMin) + '분">' + eff + '%</span>';
+        })();
+
         const _cvt = _getProductCvtForLine(_prod, d.line);
         const _inputQty  = _workQtys(d).inputQty;
         const _spindle   = (_cvt > 0 && _inputQty > 0) ? Math.ceil(_inputQty / _cvt) : 0;
@@ -9863,7 +9972,7 @@ const PaintingWorkModule = (function() {
             '<div style="display:flex;flex-wrap:wrap;gap:20px 36px;">' +
             vf('시작시간', d.startTime || '-') +
             vf('완료시간', d.endTime || '-') +
-            vf('작업C.T', (Number(d.avgCT) || 0) > 0 ? Number(d.avgCT).toFixed(1) + '초' : '-', 'var(--accent-blue)') +
+            vf('작업C.T', _workCT(d) > 0 ? _workCT(d).toFixed(1) + '초' : '-', 'var(--accent-blue)') +
             '</div></div></div>' +
             '</div>' +
 
@@ -11662,7 +11771,7 @@ const PaintingWorkModule = (function() {
                 (d.lotNo || '');
             return [d.date, d.line, d.carModel, d.partName, d.color, lotStr,
                 d.inputQty, d.productionQty, d.goodQty, d.defectQty,
-                d.workers || 0, d.startTime || '', d.endTime || '', d.avgCT || 0, d.note || ''
+                d.workers || 0, d.startTime || '', d.endTime || '', _workCT(d), d.note || ''
             ];
         });
         Storage.exportToCSV(headers, rows, '도장작업일지');

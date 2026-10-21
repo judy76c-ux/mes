@@ -1805,18 +1805,18 @@ var JigModule = (function () {
                     + '</td>')
                 : ('<td class="jig-col-short" style="' + tdn + 'text-align:center;color:var(--text-muted);">-</td>');
             const todayBadge = (showTodayBadge || todayIdMap[j.id])
-                ? '<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:0.66rem;font-weight:800;vertical-align:middle;">금일</span>'
+                ? '<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:0.66rem;font-weight:800;vertical-align:middle;white-space:nowrap;">금일</span>'
                 : '';
             const actionBadge = showActionBadge
                 ? (pct >= 100
-                    ? '<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-size:0.66rem;font-weight:800;vertical-align:middle;">수명초과</span>'
-                    : '<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:0.66rem;font-weight:800;vertical-align:middle;">조치 90%</span>')
+                    ? '<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-size:0.66rem;font-weight:800;vertical-align:middle;white-space:nowrap;">수명초과</span>'
+                    : '<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:999px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:0.66rem;font-weight:800;vertical-align:middle;white-space:nowrap;">조치 90%</span>')
                 : '';
             return '<tr' + (isNewCar && idx > 0 ? ' style="border-top:2px solid var(--border-color);"' : '') + '>' +
                 carCell +
                 '<td class="jig-col-part" style="' + td + '">' +
                     '<span class="jig-part-name-text" title="' + _esc(partTitle) + '">' + _esc(j.partName || '-') + '</span>' +
-                    (j._coUseCount > 1 ? '<span style="margin-left:6px;padding:1px 6px;border-radius:999px;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:0.66rem;font-weight:800;">공용 ' + j._coUseCount + '건</span>' : '') +
+                    (j._coUseCount > 1 ? '<span style="margin-left:6px;padding:1px 6px;border-radius:999px;background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;font-size:0.66rem;font-weight:800;white-space:nowrap;">공용 ' + j._coUseCount + '건</span>' : '') +
                     todayBadge + actionBadge +
                     (aliases.length ? '<span class="jig-part-alias">병합: ' + aliases.map(_esc).join(', ') + '</span>' : '') +
                 '</td>' +
@@ -1961,20 +1961,6 @@ var JigModule = (function () {
         _refreshAsShowCount();
     }
 
-    function _lifeTableAvailWidth(wrap) {
-        const page = wrap.closest('.jig-page') || document.getElementById('contentArea');
-        const block = wrap.closest('.jig-block');
-        const pageW = page ? Math.floor(page.clientWidth) : 0;
-        const blockW = block ? Math.floor(block.clientWidth) : 0;
-        const wrapW = Math.floor(wrap.clientWidth || 0);
-        const vals = [pageW, blockW, wrapW].filter(function (n) {
-            if (n <= 40) return false;
-            if (pageW && n > pageW + 2) return false;
-            return true;
-        });
-        return vals.length ? Math.min.apply(null, vals) : Math.max(320, pageW || wrapW || 800);
-    }
-
     function _fitJigLifePartNames() {
         document.querySelectorAll('#jigBlocks .jig-life-table').forEach(_fitOneJigLifeTable);
     }
@@ -1992,67 +1978,13 @@ var JigModule = (function () {
         const oldGroup = table.querySelector('colgroup');
         if (oldGroup) oldGroup.remove();
 
-        const avail = _lifeTableAvailWidth(wrap);
-        table.style.tableLayout = 'auto';
-        table.style.width = 'auto';
-        table.style.maxWidth = 'none';
-
-        const row = (table.tHead && table.tHead.rows[0]) || (table.tBodies[0] && table.tBodies[0].rows[0]);
-        if (!row) return;
-
-        let nameW = 0;
-        names.forEach(function (el) {
-            nameW = Math.max(nameW, el.scrollWidth);
-        });
-        const partSample = table.querySelector('th.jig-col-part, td.jig-col-part');
-        const pad = partSample ? (
-            (parseFloat(window.getComputedStyle(partSample).paddingLeft) || 0) +
-            (parseFloat(window.getComputedStyle(partSample).paddingRight) || 0)
-        ) : 16;
-        const colWidths = Array.from(row.cells).map(function (cell) {
-            return cell.getBoundingClientRect().width;
-        });
-        let otherW = 0;
-        Array.from(row.cells).forEach(function (cell, i) {
-            if (!cell.classList.contains('jig-col-part') && !cell.classList.contains('jig-col-progress')) {
-                otherW += colWidths[i] || 0;
-            }
-        });
-
-        const minProgress = 72;
-        const minPart = 88;
-        let partW = Math.ceil(nameW + pad + 2);
-        partW = Math.min(partW, Math.max(minPart, Math.round(avail * 0.28)));
-        let progressW = avail - otherW - partW;
-        if (progressW < minProgress) {
-            progressW = minProgress;
-            partW = Math.max(minPart, avail - otherW - progressW);
-        }
-        if (otherW + partW + progressW > avail) {
-            partW = Math.max(72, avail - otherW - minProgress);
-            progressW = Math.max(56, avail - otherW - partW);
-        }
-        if (otherW + 72 + 56 > avail) {
-            partW = 72;
-            progressW = Math.max(56, avail - otherW - partW);
-        }
-        const used = otherW + partW + progressW;
-        if (used < avail) progressW += (avail - used);
-
-        const group = document.createElement('colgroup');
-        Array.from(row.cells).forEach(function (cell, i) {
-            const col = document.createElement('col');
-            let w = colWidths[i] || 0;
-            if (cell.classList.contains('jig-col-part')) w = partW;
-            if (cell.classList.contains('jig-col-progress')) w = progressW;
-            col.style.width = Math.max(0, w) + 'px';
-            group.appendChild(col);
-        });
-        table.insertBefore(group, table.firstChild);
-        table.style.tableLayout = 'fixed';
-        table.style.width = avail + 'px';
-        table.style.maxWidth = '100%';
-        wrap.style.overflowX = (otherW + partW + progressW > avail + 1) ? 'auto' : 'hidden';
+        // 열 폭은 CSS(짧은 열 1%·nowrap, 진행률 열이 남는 폭 차지)에 맡긴다.
+        // 예전처럼 픽셀로 열 폭을 고정하면, 화면 배율 보정(zoom) 상태에서 측정값(getBoundingClientRect)과
+        // 실제 폭(clientWidth)의 기준이 달라 머리글이 겹치고 오른쪽 열(이전교체일·상태·수명조치)이 잘렸다.
+        table.style.tableLayout = '';
+        table.style.width = '';
+        table.style.maxWidth = '';
+        wrap.style.overflowX = '';
 
         names.forEach(function (el) {
             const base = parseFloat(window.getComputedStyle(el).fontSize) || 13;
@@ -4718,29 +4650,91 @@ var JigModule = (function () {
         return Number(prod.cvt1) || 0;
     }
 
-    async function addUsageFromWork(work) {
-        if (!work) return;
+    /* 도장 실적 1건 → JIG 자동 사용 이력(source 'auto_painting')을 실적의 현재 값에 맞춘다.
+       없으면 추가, 값이 다르면 수정, 계산 조건이 안 맞거나 실적이 삭제됐으면 이력을 지운다.
+       같은 실적에 대한 처리가 겹치면(저장 직후 호출 + 수정 이벤트) 중복 추가되므로 실적별로 차례대로 실행한다. */
+    const _usageSyncQueue = {};
+    function _syncUsageForWork(workId, work) {
+        const key = String(workId || (work && work.id) || '');
+        if (!key) return Promise.resolve();
+        const run = function () { return _doSyncUsageForWork(key, work); };
+        const prev = _usageSyncQueue[key] || Promise.resolve();
+        const next = prev.then(run, run);
+        const tail = next.catch(function (e) {
+            console.warn('[JigModule] JIG 사용 이력 동기화 실패:', key, e);
+        }).then(function () {
+            if (_usageSyncQueue[key] === tail) delete _usageSyncQueue[key];
+        });
+        _usageSyncQueue[key] = tail;
+        return tail; // 실패는 위에서 경고로 남긴다 — 호출하는 쪽(실적 저장)은 막지 않는다
+    }
+
+    function _usageTargetForWork(work) {
+        if (!work) return null;
         const line = _normalizeLine(work.line);
-        if (!line) return;
+        if (!line) return null;
         const cvt = _getProductCvt(work.carModel, work.partName);
         const inputQty = Number(work.inputQty) || 0;
-        if (!cvt || !inputQty) return;
-        const spindle = Math.ceil(inputQty / cvt);
-        const useCount = _calcUseCount(spindle, line);
+        if (!cvt || !inputQty) return null;
         const jig = _findJigForProduct(Storage.getAll(STORE) || [], work.carModel, work.partName, line);
-        if (!jig) return;
-        const logs = Storage.getAll(LOG_STORE) || [];
-        const replacementDate = _latestReplacementDate(logs, jig.id);
-        if (!_isOnOrAfterReplacement(work.date, replacementDate)) return;
-        if (logs.some(l => l.paintingWorkId === work.id && l.source === 'auto_painting')) return;
-        await Storage.add(LOG_STORE, {
+        if (!jig) return null;
+        const replacementDate = _latestReplacementDate(Storage.getAll(LOG_STORE) || [], jig.id);
+        if (!_isOnOrAfterReplacement(work.date, replacementDate)) return null;
+        const spindle = Math.ceil(inputQty / cvt);
+        return {
             jigId: jig.id,
             date: work.date,
-            workType: '도장 작업',
-            useCount,
-            note: `자동: SPINDLE ${_fmt(spindle)}개 (투입 ${_fmt(inputQty)} ÷ CVT ${cvt}) 1CYCLE=${line === 'A라인' ? A_LINE_CYCLE : B_LINE_CYCLE}`,
-            source: 'auto_painting',
-            paintingWorkId: work.id
+            useCount: _calcUseCount(spindle, line),
+            note: `자동: SPINDLE ${_fmt(spindle)}개 (투입 ${_fmt(inputQty)} ÷ CVT ${cvt}) 1CYCLE=${line === 'A라인' ? A_LINE_CYCLE : B_LINE_CYCLE}`
+        };
+    }
+
+    async function _doSyncUsageForWork(workId, work) {
+        const existing = (Storage.getAll(LOG_STORE) || []).filter(function (l) {
+            return l.source === 'auto_painting' && String(l.paintingWorkId || '') === workId;
+        });
+        const target = work ? _usageTargetForWork(work) : null;
+        if (!target) {
+            for (const log of existing) await Storage.remove(LOG_STORE, log.id);
+            return;
+        }
+        const keep = existing[0];
+        for (const log of existing.slice(1)) await Storage.remove(LOG_STORE, log.id);
+        if (!keep) {
+            await Storage.add(LOG_STORE, Object.assign({
+                workType: '도장 작업',
+                source: 'auto_painting',
+                paintingWorkId: workId
+            }, target));
+            return;
+        }
+        if (keep.jigId !== target.jigId || keep.date !== target.date ||
+            (Number(keep.useCount) || 0) !== target.useCount || keep.note !== target.note) {
+            await Storage.update(LOG_STORE, keep.id, target);
+        }
+    }
+
+    async function addUsageFromWork(work) {
+        if (!work || !work.id) return;
+        return _syncUsageForWork(work.id, work);
+    }
+
+    // JIG 횟수 계산에 쓰이는 칸 — 이 칸이 바뀐 수정만 이력을 다시 맞춘다.
+    // (출하 처리 등 다른 칸만 바뀐 수정에서 당시 CVT 기준 이력을 건드리지 않기 위함)
+    const _USAGE_FIELDS = ['inputQty', 'date', 'line', 'carModel', 'partName'];
+    if (typeof window !== 'undefined' && window.addEventListener) {
+        window.addEventListener('storage:changed', function (ev) {
+            const d = ev && ev.detail;
+            if (!d || d.storeName !== DB.STORES.PAINTING_WORK) return;
+            if (d.op === 'remove') {
+                _syncUsageForWork(d.id, null);
+                return;
+            }
+            if (d.op !== 'update' || !d.item) return;
+            const prev = d.previous || {};
+            const changed = _USAGE_FIELDS.some(function (f) { return String(prev[f] ?? '') !== String(d.item[f] ?? ''); });
+            if (!changed) return;
+            _syncUsageForWork(d.id, d.item);
         });
     }
 
