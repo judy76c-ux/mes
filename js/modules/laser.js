@@ -6153,8 +6153,10 @@ var LaserInspectionModule = (function() {
         document.getElementById('liDefectViewOverlay')?.remove();
     }
 
-    function showDefectTypeView(id) {
-        const defect = (Storage.getAll(DB.STORES.DEFECT_TYPES) || []).find(d => d && d.id === id);
+    async function showDefectTypeView(id) {
+        // 불량 예시 사진은 목록(lite)에 없으므로 볼 때 받는다.
+        if (Storage.ensurePhotos) await Storage.ensurePhotos(DB.STORES.DEFECT_TYPES);
+        const defect =(Storage.getAll(DB.STORES.DEFECT_TYPES) || []).find(d => d && d.id === id);
         if (!defect) {
             UIUtils.toast('불량유형 정보를 찾을 수 없습니다.', 'warning');
             return;

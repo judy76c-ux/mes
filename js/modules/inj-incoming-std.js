@@ -406,7 +406,9 @@ var InjIncomingStdModule = (function () {
     }
 
     /* 수입검사 기준서를 별도 오버레이로 보기 (등록 모달 위에 표시) */
-    function openViewFormOverlay(id) {
+    async function openViewFormOverlay(id) {
+        // 사출 수입검사 입력 화면 등 기준서 페이지 밖에서도 열리므로 이미지·도장을 여기서 받는다.
+        if (Storage.ensurePhotos) await Storage.ensurePhotos(STORE);
         const std = Storage.getById(STORE, id);
         if (!std) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
 

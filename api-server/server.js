@@ -296,16 +296,59 @@ app.get('/api/dashboard/summary', async (req, res) => {
 });
 
 // ?? 臾몄꽌 ?꾩껜 議고쉶 ??
+// ── 사진 필드 분리 (목록 경량화) ──
+// 사진(base64)이 대부분인 스토어는 ?lite=1 목록 조회 시 아래 필드를 빼고 보내고
+// 문서마다 _photosOmitted: true 를 붙인다. 사진이 필요한 화면은 lite 없이 전체를 받는다.
+// _photosOmitted 문서가 저장(PUT/bulk)되면 비어 있는 사진 필드는 DB의 기존 값을 유지한다
+// — 사진 없이 받은 문서를 그대로 저장해도 사진이 지워지지 않게. 마커는 저장하지 않는다.
+const PHOTO_FIELDS = {
+  prod_sub_materials: ['photos'],
+  defect_types: ['exampleImages', 'exampleImage'],
+  jig_master: ['jigPhotos', 'productFitPhotos', 'thicknessPointPhotos'],
+  inj_incoming_std: ['images', 'authorSeal', 'reviewerSeal', 'approverSeal'],
+  equip_sq_log: ['imageData'],
+};
+
+function _parseDoc(d) {
+  return typeof d === 'string' ? JSON.parse(d) : d;
+}
+
+function _isEmptyPhotoValue(v) {
+  return v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+}
+
+function _stripPhotos(storeName, doc) {
+  const fields = PHOTO_FIELDS[storeName];
+  if (!fields || !doc || typeof doc !== 'object') return doc;
+  const out = { ...doc };
+  fields.forEach(f => { delete out[f]; });
+  out._photosOmitted = true;
+  return out;
+}
+
+function _restoreOmittedPhotos(storeName, doc, existing) {
+  if (!doc || typeof doc !== 'object' || !doc._photosOmitted) return doc;
+  const out = { ...doc };
+  delete out._photosOmitted;
+  if (existing) {
+    (PHOTO_FIELDS[storeName] || []).forEach(f => {
+      if (_isEmptyPhotoValue(out[f]) && !_isEmptyPhotoValue(existing[f])) out[f] = existing[f];
+    });
+  }
+  return out;
+}
+
 app.get('/api/docs/:storeName', async (req, res) => {
   const { storeName } = req.params;
+  const lite = req.query.lite === '1' && !!PHOTO_FIELDS[storeName];
   try {
     const [rows] = await pool.query(
       'SELECT data FROM mes_documents WHERE store_name = ? ORDER BY created_at',
       [storeName]
     );
     const result = rows.map(r => {
-      const d = r.data;
-      return typeof d === 'string' ? JSON.parse(d) : d;
+      const d = _parseDoc(r.data);
+      return lite ? _stripPhotos(storeName, d) : d;
     });
     res.json(result);
   } catch (err) {
@@ -316,8 +359,15 @@ app.get('/api/docs/:storeName', async (req, res) => {
 // ?? 臾몄꽌 ???(upsert) ??
 app.put('/api/docs/:storeName/:id', async (req, res) => {
   const { storeName, id } = req.params;
-  const data = req.body;
+  let data = req.body;
   try {
+    if (data && data._photosOmitted) {
+      const [prev] = await pool.query(
+        'SELECT data FROM mes_documents WHERE store_name = ? AND id = ?',
+        [storeName, id]
+      );
+      data = _restoreOmittedPhotos(storeName, data, prev[0] ? _parseDoc(prev[0].data) : null);
+    }
     const json = JSON.stringify(data);
     await pool.query(
       `INSERT INTO mes_documents (id, store_name, data)
@@ -354,10 +404,16 @@ app.post('/api/docs/:storeName/bulk', async (req, res) => {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    // 湲곗〈 ?ㅽ넗???곗씠????젣 ???쇨큵 ?쎌엯
+    // 사진 없이 받은(_photosOmitted) 행은 지우기 전에 기존 사진을 잡아 두었다가 채운다.
+    const prevById = new Map();
+    if (rows.some(r => r && r._photosOmitted)) {
+      const [prevRows] = await conn.query('SELECT id, data FROM mes_documents WHERE store_name = ?', [storeName]);
+      prevRows.forEach(p => prevById.set(String(p.id), _parseDoc(p.data)));
+    }
     await conn.query('DELETE FROM mes_documents WHERE store_name = ?', [storeName]);
-    for (const row of rows) {
-      if (!row.id) continue;
+    for (const raw of rows) {
+      if (!raw.id) continue;
+      const row = _restoreOmittedPhotos(storeName, raw, prevById.get(String(raw.id)) || null);
       await conn.query(
         'INSERT INTO mes_documents (id, store_name, data) VALUES (?, ?, ?)',
         [row.id, storeName, JSON.stringify(row)]

@@ -110,8 +110,10 @@ const ApiClient = (function() {
   }
 
   // 전체 조회
-  async function getAll(storeName) {
-    return request('GET', `/api/docs/${storeName}`, undefined, 60000);
+  // options.lite: 사진 필드를 뺀 목록 (서버 PHOTO_FIELDS 대상 스토어만 적용, 그 외는 무시)
+  async function getAll(storeName, options) {
+    const query = options && options.lite ? '?lite=1' : '';
+    return request('GET', `/api/docs/${storeName}${query}`, undefined, 60000);
   }
 
   // 단건 저장 (upsert)

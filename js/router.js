@@ -613,6 +613,33 @@ const Router = (function() {
             return;
         }
 
+        // 사진 필드는 목록에서 빠져(lite) 있으므로, 사진을 쓰는 화면은 사진까지 받은 뒤 그린다.
+        const photoStores = _photoStoresForPage(pageName);
+        if (photoStores.length && typeof Storage !== 'undefined' && Storage.photosLoaded
+            && !Storage.photosLoaded(photoStores)) {
+            contentArea.innerHTML =
+                '<div style="display:flex;align-items:center;justify-content:center;gap:8px;padding:80px 0;color:var(--text-muted);">' +
+                '<span class="material-symbols-outlined" style="animation:spin 1s linear infinite;">progress_activity</span>' +
+                '사진 불러오는 중...</div>';
+            Storage.ensurePhotos(photoStores).then(function() {
+                if (currentPage === pageName) _renderModuleNow(pageName, contentArea);
+            });
+            return;
+        }
+        _renderModuleNow(pageName, contentArea);
+    }
+
+    function _photoStoresForPage(pageName) {
+        const S = DB.STORES;
+        if (pageName === 'painting-jig' || pageName === 'production-plan' || /^jig-/.test(pageName)) return [S.JIG_MASTER];
+        if (pageName === 'settings') return [S.DEFECT_TYPES];
+        if (pageName === 'inj-incoming-std') return [S.INJ_INCOMING_STD];
+        if (pageName === 'prod-sub-materials') return [S.PROD_SUB_MATERIALS];
+        if (pageName === 'prod-equipment') return [S.EQUIP_SQ_LOG];
+        return [];
+    }
+
+    function _renderModuleNow(pageName, contentArea) {
         if (modules[pageName] && typeof modules[pageName].render === 'function') {
             contentArea.innerHTML = '';
             try {

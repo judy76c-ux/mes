@@ -178,10 +178,71 @@ const Storage = (function() {
     return Object.values(STORES).filter(s => s !== 'config');
   }
 
+  // 백그라운드 워밍 맨 뒤로 보낼 대용량 스토어 (나열 순서 = 로드 순서).
+  // 정의 순서대로 받으면 대용량이 먼저 회선을 잡아, 태블릿에서는 대시보드에 필요한
+  // 작은 스토어들이 수 분 뒤에야 도착했다. 사진 스토어(PHOTO_STORES)는 lite 로 받아 작으므로 제외.
+  const HEAVY_STORES_LAST = [
+    STORES.WORK_STANDARDS,      // 작업표준서 페이지 이미지
+    STORES.EQUIP_CONVEYOR_STD,  // 컨베이어 실행 기록
+  ].filter(Boolean);
+
+  // ── 사진 필드 지연 로드 ──────────────────────────────────────────
+  // 아래 스토어는 사진 필드를 뺀 목록(lite)으로 받는다. 사진을 쓰는 화면은
+  // ensurePhotos(store) 를 await 한 뒤 그린다 — 한 번 받으면 이 창에서는 계속 전체로 유지.
+  // lite 문서에는 서버가 _photosOmitted 를 붙이고, 그대로 저장돼도 서버가 기존 사진을 보존한다.
+  // (사진 필드 목록은 api-server/server.js 의 PHOTO_FIELDS 와 맞춘다)
+  const PHOTO_STORES = [
+    STORES.PROD_SUB_MATERIALS,
+    STORES.DEFECT_TYPES,
+    STORES.JIG_MASTER,
+    STORES.INJ_INCOMING_STD,
+    STORES.EQUIP_SQ_LOG,
+  ].filter(Boolean);
+  const _photoFullStores = new Set();
+  const _photoLoading = new Map();
+
+  function _isLiteLoad(storeName) {
+    return PHOTO_STORES.includes(storeName) && !_photoFullStores.has(storeName);
+  }
+
+  // 사진까지 받아 둔 상태인지 (사진 스토어가 아니면 항상 true)
+  function photosLoaded(storeNames) {
+    return (Array.isArray(storeNames) ? storeNames : [storeNames])
+      .every(s => !PHOTO_STORES.includes(s) || _photoFullStores.has(s));
+  }
+
+  async function ensurePhotos(storeNames) {
+    const list = _uniqueStores(Array.isArray(storeNames) ? storeNames : [storeNames])
+      .filter(s => PHOTO_STORES.includes(s) && !_photoFullStores.has(s));
+    if (!list.length || offlineMode) return;
+    await Promise.all(list.map(storeName => {
+      if (_photoLoading.has(storeName)) return _photoLoading.get(storeName);
+      const task = (async () => {
+        try {
+          const items = await ApiClient.getAll(storeName);
+          if (Array.isArray(items)) {
+            cache[storeName] = items;
+            _photoFullStores.add(storeName);
+            _markStoreReady(storeName);
+          }
+        } catch (e) {
+          // 실패해도 화면은 사진 없이 그린다(저장 시 서버가 기존 사진 보존).
+          console.warn(`[Storage] 사진 포함 로드 실패: ${storeName}`, e);
+        } finally {
+          _photoLoading.delete(storeName);
+        }
+      })();
+      _photoLoading.set(storeName, task);
+      return task;
+    }));
+  }
+
   function _getRemainingStores(priorityStores) {
     const all = _getAllStoreList();
     const pri = new Set(_uniqueStores(priorityStores));
-    return all.filter(s => !pri.has(s));
+    const heavy = new Set(HEAVY_STORES_LAST);
+    return all.filter(s => !pri.has(s) && !heavy.has(s))
+      .concat(HEAVY_STORES_LAST.filter(s => !pri.has(s) && all.includes(s)));
   }
 
   // ── NAS 연결 불가 전용 상단 배너 ─────────────────────────────────
@@ -256,7 +317,10 @@ const Storage = (function() {
         return cache[storeName];
       }
 
-      const remoteItems = await ApiClient.getAll(storeName);
+      const lite = _isLiteLoad(storeName);
+      const remoteItems = await ApiClient.getAll(storeName, { lite });
+      // 받는 사이 ensurePhotos 가 사진 포함 전체를 채웠으면 lite 결과로 덮지 않는다.
+      if (lite && _photoFullStores.has(storeName)) return cache[storeName];
       if (Array.isArray(remoteItems) && remoteItems.length > 0) {
         cache[storeName] = remoteItems;
         _markStoreReady(storeName);
@@ -1008,6 +1072,8 @@ const Storage = (function() {
     exportJSON,
     today,
     isInitialized,
+    ensurePhotos,           // 사진 필드 포함 전체 로드 (lite 스토어)
+    photosLoaded,           // 사진까지 받아 둔 상태인지
     isStoreReady,           // 특정 스토어가 권위 있는 소스에서 1회 이상 로드됐는지
     areStoresReady,         // 여러 스토어가 모두 준비됐는지
     isOffline,              // 세션 중 API 쓰기 실패 시 true

@@ -9018,9 +9018,18 @@ const SettingsModule = (function() {
         `;
     }
 
-    function backupAll() {
+    async function backupAll() {
         const backup = {};
         const stores = Object.entries(DB.STORES).filter(([k, v]) => v !== 'config');
+        // 사진 스토어는 평소 사진 없이(lite) 캐시되므로 백업 전에 사진까지 받는다.
+        if (Storage.ensurePhotos) {
+            await Storage.ensurePhotos(stores.map(([k, v]) => v));
+        }
+        const missingPhotos = stores.some(([k, v]) => (Storage.getAll(v) || []).some(r => r && r._photosOmitted));
+        if (missingPhotos) {
+            UIUtils.toast('사진 데이터를 받지 못해 백업을 중단했습니다. 잠시 후 다시 시도하세요.', 'error');
+            return;
+        }
         stores.forEach(([key, storeName]) => {
             backup[storeName] = Storage.getAll(storeName);
         });

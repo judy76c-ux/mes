@@ -39,7 +39,21 @@ const DashboardModule = (function() {
             STORE.PROD_QUALITY_PERFORMANCE,
             STORE.JIG_MASTER,
             STORE.JIG_LOG,
-            STORE.JIG_ORDERING
+            STORE.JIG_ORDERING,
+            // 대용량 스토어가 워밍 맨 뒤로 밀려 '*'(전체 완료)가 늦게 오므로,
+            // 대시보드가 읽는 나머지 스토어도 도착 즉시 반영한다.
+            STORE.PAINT_INCOMING_INSPECTIONS,
+            STORE.PAINT_INVENTORY,
+            STORE.PROD_CONDITIONS,
+            STORE.PROD_IMPROVEMENT_ACTIVITIES,
+            STORE.SALES_DELIVERY_PLAN,
+            STORE.EQUIP_FPROOF_LOG,
+            STORE.EQUIP_ILLUMINATION_LOG,
+            STORE.LASER_INSPECTIONS,
+            STORE.BOARD_POSTS,
+            STORE.BOARD_REPLIES,
+            STORE.OPERATORS,
+            STORE.INSPECTORS
         ].filter(Boolean));
 
         _cacheWarmUnsub = Storage.onCacheWarm(function(storeName, meta) {
@@ -47,12 +61,15 @@ const DashboardModule = (function() {
             if (!document.getElementById('dashLineProgress') && !document.getElementById('dashMonitorTiles')) return;
             if (storeName !== '*' && !watch.has(storeName)) return;
 
-            // 과도한 리렌더 방지: 1회만, 약간 지연
+            // 과도한 리렌더 방지: 대기 중인 갱신이 있으면 합친다.
+            // 백그라운드 워밍은 스토어가 하나씩 도착하므로 간격을 넓혀, 태블릿에서
+            // 화면 전체 재생성(지그·FIFO 집계 포함)이 스토어마다 반복되지 않게 한다.
             if (_cacheWarmRefreshTimer) return;
+            const delay = (meta && meta.phase === 'background') ? 1200 : 250;
             _cacheWarmRefreshTimer = setTimeout(function() {
                 _cacheWarmRefreshTimer = null;
                 try { DashboardModule.refresh(true); } catch (e) {}
-            }, 250);
+            }, delay);
         });
     }
 
