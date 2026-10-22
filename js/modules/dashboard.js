@@ -1159,13 +1159,18 @@ const DashboardModule = (function() {
         });
     }
 
-    function _initTvSlides() {
-        const stage = document.getElementById('dashTvStage'); if (!stage) return;
+    function _renderTvContent() {
+        if (!document.getElementById('dashTvStage')) return;
         try { _renderTvCharts(); } catch (e) { console.warn('[Dashboard] TV 차트 실패:', e); }
         try { _renderTvIncomingTable(); _renderTvWarehouseTables(); } catch (e) { console.warn('[Dashboard] TV 표 실패:', e); }
         try { _renderTvJigCharts(); _renderTvJigList(); } catch (e) { console.warn('[Dashboard] TV 지그 실패:', e); }
         try { _renderTvQuality(); } catch (e) { console.warn('[Dashboard] TV 품질 실적 실패:', e); }
         try { _renderTvFifo(); } catch (e) { console.warn('[Dashboard] TV FIFO 실패:', e); }
+    }
+
+    function _initTvSlides() {
+        const stage = document.getElementById('dashTvStage'); if (!stage) return;
+        _renderTvContent();
         _syncFullscreenBtn();
         document.addEventListener('fullscreenchange', _syncFullscreenBtn);
         const all = Array.from(stage.querySelectorAll('.dash-tv-slide'));
@@ -1236,7 +1241,50 @@ const DashboardModule = (function() {
         }, true);
     }
 
+    // 이미 그려진 대시보드면 틀(블럭·슬라이드)은 두고 내용만 다시 채운다.
+    // 시작 직후 데이터가 스토어별로 도착할 때마다 화면 전체를 새로 만들면
+    // 빈 화면 → 페이드인 → 블럭 재배치가 반복돼 깜박였다.
+    function _refreshInPlace(container) {
+        const monitor = document.body.classList.contains('monitor-mode');
+        if (!container) return false;
+        if (!monitor) {
+            if (!container.querySelector('#dashLayoutGrid')) return false;
+            renderIncomingSummary();
+            renderProductionTiles();
+            _scheduleIdleWork(renderProcessViolation);
+            _scheduleIdleWork(renderFifoViolation);
+            renderManagerAlerts();
+            renderQualityStdWarnings();
+            renderPaintPending();
+            renderAlertRow().catch(e => console.warn('[Dashboard] 경보 렌더 실패:', e));
+            _scheduleIdleWork(renderJigLifeAlerts);
+            _scheduleIdleWork(renderMonitorTiles);
+            renderImprovementTiles();
+            _loadSummary();
+            return true;   // 블럭 크기가 바뀌면 ResizeObserver 가 자동 정렬한다
+        }
+        if (!container.querySelector('#dashTvStage')) return false;
+        renderExecutiveSummary();
+        renderLineProgress();
+        renderIncomingSummary();
+        renderShippingSummary();
+        renderWarehouseSummary();
+        renderAttentionSummary();
+        renderNotificationSummary();
+        renderManagerAlerts();
+        renderQualityStdWarnings();
+        renderPaintPending();
+        renderAlertRow().catch(e => console.warn('[Dashboard] 경보 렌더 실패:', e));
+        _scheduleIdleWork(renderJigLifeAlerts);
+        _scheduleIdleWork(renderMonitorTiles);
+        renderImprovementTiles();
+        _loadSummary();
+        setTimeout(_renderTvContent, 400);   // 슬라이드 순서·타이머는 유지
+        return true;
+    }
+
     function render(container) {
+        if (_refreshInPlace(container)) return;
         if (!document.body.classList.contains('monitor-mode')) {
             renderStandardDashboard(container);
             return;
