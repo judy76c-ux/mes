@@ -458,6 +458,16 @@ body.sidebar-hidden .sidebar-toggle .material-symbols-outlined {
     overflow-x: hidden;
     padding: 0.7em 0.5em;
     -webkit-overflow-scrolling: touch;
+    /* 태블릿: 손가락 드래그가 글자 선택이 아닌 세로 스크롤로 처리되도록 */
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.sidebar-nav.drag-scrolling {
+    cursor: grabbing;
 }
 
 /* 스크롤바 커스텀 */

@@ -320,6 +320,7 @@ const Router = (function() {
         setupMobileMenu();
         setupSidebarToggle();
         setupSidebarExpandControls();
+        setupSidebarDragScroll();
         updateDateTime();
         setInterval(updateDateTime, 60000);
 
@@ -673,6 +674,64 @@ const Router = (function() {
             const sidebar = document.getElementById('sidebar');
             if (sidebar) sidebar.classList.toggle('mobile-open');
         });
+    }
+
+    // 터치가 마우스로 전달되는 태블릿에서도 메뉴를 끌어서 스크롤할 수 있게 한다.
+    // (실제 터치 포인터는 브라우저 기본 스크롤에 맡긴다)
+    function setupSidebarDragScroll() {
+        const nav = document.getElementById('sidebarNav');
+        if (!nav) return;
+
+        let startY = 0;
+        let startScroll = 0;
+        let pointerId = null;
+        let moved = false;
+        let suppressClick = false;
+
+        nav.addEventListener('pointerdown', function(event) {
+            if (event.pointerType === 'touch' || event.button !== 0) return;
+            if (nav.scrollHeight <= nav.clientHeight) return;
+            pointerId = event.pointerId;
+            startY = event.clientY;
+            startScroll = nav.scrollTop;
+            moved = false;
+        });
+
+        nav.addEventListener('pointermove', function(event) {
+            if (pointerId !== event.pointerId) return;
+            const dy = event.clientY - startY;
+            if (!moved && Math.abs(dy) < 6) return;
+            if (!moved) {
+                moved = true;
+                nav.classList.add('drag-scrolling');
+                try { nav.setPointerCapture(pointerId); } catch (e) {}
+            }
+            nav.scrollTop = startScroll - dy;
+            event.preventDefault();
+        });
+
+        const endDrag = function(event) {
+            if (pointerId !== event.pointerId) return;
+            pointerId = null;
+            if (moved) {
+                suppressClick = true;
+                setTimeout(function() { suppressClick = false; }, 0);
+            }
+            moved = false;
+            nav.classList.remove('drag-scrolling');
+        };
+        nav.addEventListener('pointerup', endDrag);
+        nav.addEventListener('pointercancel', endDrag);
+
+        // 드래그로 스크롤한 직후의 클릭은 메뉴 이동으로 처리하지 않는다.
+        nav.addEventListener('click', function(event) {
+            if (!suppressClick) return;
+            suppressClick = false;
+            event.preventDefault();
+            event.stopPropagation();
+        }, true);
+
+        nav.addEventListener('dragstart', function(event) { event.preventDefault(); });
     }
 
     function setupSidebarExpandControls() {
