@@ -987,6 +987,239 @@ const UIUtils = (function () {
         }
     }
 
+    // ── PDF 공통 뷰어 (PDF.js) ──────────────────────────────────────────
+    // 안드로이드 크롬은 iframe/embed 안의 PDF를 표시하지 못하므로(빈 화면·다운로드),
+    // PDF.js로 각 페이지를 canvas에 그려 태블릿에서도 같은 화면에서 보이게 한다.
+    const PDFJS_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+    let _pdfJsPromise = null;
+
+    function loadPdfJs() {
+        if (window.pdfjsLib) {
+            if (!window.pdfjsLib.GlobalWorkerOptions.workerSrc) {
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.min.js';
+            }
+            return Promise.resolve(window.pdfjsLib);
+        }
+        if (_pdfJsPromise) return _pdfJsPromise;
+        _pdfJsPromise = new Promise(function (resolve, reject) {
+            const script = document.createElement('script');
+            script.src = PDFJS_BASE + 'pdf.min.js';
+            script.async = true;
+            script.onload = function () {
+                if (!window.pdfjsLib) { reject(new Error('pdfjsLib not available')); return; }
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_BASE + 'pdf.worker.min.js';
+                resolve(window.pdfjsLib);
+            };
+            script.onerror = function () { reject(new Error('PDF.js 로드 실패')); };
+            document.head.appendChild(script);
+        }).catch(function (err) {
+            _pdfJsPromise = null;
+            throw err;
+        });
+        return _pdfJsPromise;
+    }
+
+    function isPdfFile(type, name) {
+        return String(type || '').toLowerCase().includes('pdf') || /\.pdf$/i.test(String(name || ''));
+    }
+
+    async function _pdfBytes(src) {
+        if (src instanceof Blob) return new Uint8Array(await src.arrayBuffer());
+        const s = String(src || '');
+        const m = /^data:[^,]*;base64,/i.exec(s);
+        if (m) {
+            const bin = atob(s.slice(m[0].length));
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            return bytes;
+        }
+        const res = await fetch(s);
+        if (!res.ok) throw new Error('파일을 불러오지 못했습니다 (' + res.status + ')');
+        return new Uint8Array(await res.arrayBuffer());
+    }
+
+    function _injectPdfViewerStyles() {
+        if (document.getElementById('_pdfViewerStyle')) return;
+        const style = document.createElement('style');
+        style.id = '_pdfViewerStyle';
+        style.textContent = `
+            .pdfv-overlay { position:fixed; inset:0; z-index:20000; display:flex; flex-direction:column; background:#2b2f36; }
+            .pdfv-bar { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding:8px 12px; background:#1a1f2b; color:#fff; flex-shrink:0; }
+            .pdfv-title { flex:1 1 160px; min-width:0; font-size:13px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+            .pdfv-bar button, .pdfv-bar a { display:inline-flex; align-items:center; gap:3px; min-height:36px; padding:0 12px; border:0; border-radius:8px;
+                background:#2d3561; color:#fff; font-size:13px; font-weight:600; cursor:pointer; text-decoration:none; white-space:nowrap; }
+            .pdfv-bar button:hover, .pdfv-bar a:hover { background:#3d4d8a; }
+            .pdfv-bar .pdfv-close { background:#b91c1c; }
+            .pdfv-bar .material-symbols-outlined { font-size:18px; }
+            .pdfv-zoom { min-width:52px; text-align:center; font-size:13px; font-weight:700; }
+            .pdfv-pages { flex:1; overflow:auto; padding:16px 8px 40px; display:flex; flex-direction:column; align-items:flex-start; gap:14px; -webkit-overflow-scrolling:touch; }
+            .pdfv-pages canvas { display:block; flex-shrink:0; margin:0 auto; background:#fff; box-shadow:0 2px 12px rgba(0,0,0,.45); max-width:none; }
+            .pdfv-msg { margin:auto; padding:24px; max-width:420px; text-align:center; color:#e5e7eb; font-size:14px; line-height:1.6; }
+            .pdfv-msg a { color:#93c5fd; font-weight:700; }
+            @media print {
+                body.pdfv-printing > *:not(.pdfv-overlay) { display:none !important; }
+                body.pdfv-printing .pdfv-overlay { position:static; background:#fff; display:block; }
+                body.pdfv-printing .pdfv-bar { display:none !important; }
+                body.pdfv-printing .pdfv-pages { display:block; overflow:visible; padding:0; }
+                body.pdfv-printing .pdfv-pages canvas { width:100% !important; height:auto !important; box-shadow:none; page-break-after:always; break-after:page; }
+            }
+        `;
+        document.head.appendChild(style);
+    }
+
+    /**
+     * PDF를 화면 위 전체 창으로 연다.
+     * @param {{src: string|Blob, title?: string, fileName?: string, autoPrint?: boolean}} options
+     *   src: data URL / blob URL / 서버 URL / Blob
+     */
+    function openPdfViewer(options) {
+        const opts = options || {};
+        const src = opts.src;
+        if (!src) { toast('PDF 파일이 없습니다.', 'warning'); return; }
+        _injectPdfViewerStyles();
+
+        const fileName = opts.fileName || 'document.pdf';
+        const linkHref = typeof src === 'string' ? src : URL.createObjectURL(src);
+        const overlay = document.createElement('div');
+        overlay.className = 'pdfv-overlay';
+        overlay.innerHTML = `
+            <div class="pdfv-bar">
+                <div class="pdfv-title">${_esc(opts.title || fileName)}</div>
+                <span class="pdfv-zoom" data-role="pageinfo"></span>
+                <button type="button" data-act="out" title="축소"><span class="material-symbols-outlined">zoom_out</span></button>
+                <span class="pdfv-zoom" data-role="zoom">100%</span>
+                <button type="button" data-act="in" title="확대"><span class="material-symbols-outlined">zoom_in</span></button>
+                <button type="button" data-act="fit" title="화면 폭에 맞춤"><span class="material-symbols-outlined">fit_width</span>폭 맞춤</button>
+                <button type="button" data-act="print" title="인쇄"><span class="material-symbols-outlined">print</span>인쇄</button>
+                <a data-role="download" href="${_esc(linkHref)}" download="${_esc(fileName)}" title="다운로드"><span class="material-symbols-outlined">download</span>다운로드</a>
+                <button type="button" class="pdfv-close" data-act="close" title="닫기"><span class="material-symbols-outlined">close</span>닫기</button>
+            </div>
+            <div class="pdfv-pages"><div class="pdfv-msg">PDF를 불러오는 중...</div></div>`;
+        document.body.appendChild(overlay);
+
+        const pagesEl = overlay.querySelector('.pdfv-pages');
+        const zoomEl = overlay.querySelector('[data-role="zoom"]');
+        const pageInfoEl = overlay.querySelector('[data-role="pageinfo"]');
+        let pdf = null;
+        let zoom = 1;
+        let renderSeq = 0;
+        let closed = false;
+        let rerenderTimer = 0;
+
+        function close() {
+            if (closed) return;
+            closed = true;
+            renderSeq++;
+            document.removeEventListener('keydown', onKey, true);
+            window.removeEventListener('afterprint', afterPrint);
+            document.body.classList.remove('pdfv-printing');
+            overlay.remove();
+            if (pdf) { try { pdf.destroy(); } catch (e) {} }
+            if (linkHref !== src) URL.revokeObjectURL(linkHref);
+        }
+
+        function onKey(e) {
+            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+        }
+
+        function afterPrint() {
+            document.body.classList.remove('pdfv-printing');
+        }
+
+        function print() {
+            if (!pdf) return;
+            document.body.classList.add('pdfv-printing');
+            window.print();
+            setTimeout(afterPrint, 1000);
+        }
+
+        function updatePageInfo() {
+            if (!pdf) return;
+            const canvases = pagesEl.querySelectorAll('canvas');
+            const top = pagesEl.scrollTop + pagesEl.clientHeight / 3;
+            let current = 1;
+            canvases.forEach(function (c, i) { if (c.offsetTop <= top) current = i + 1; });
+            pageInfoEl.textContent = current + ' / ' + pdf.numPages;
+        }
+
+        async function renderAll() {
+            const seq = ++renderSeq;
+            zoomEl.textContent = Math.round(zoom * 100) + '%';
+            const availW = Math.max(200, pagesEl.clientWidth - 16);
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const frag = document.createDocumentFragment();
+            const canvases = [];
+            for (let n = 1; n <= pdf.numPages; n++) {
+                const c = document.createElement('canvas');
+                frag.appendChild(c);
+                canvases.push(c);
+            }
+            const prevRatio = pagesEl.scrollHeight ? pagesEl.scrollTop / pagesEl.scrollHeight : 0;
+            for (let n = 1; n <= pdf.numPages; n++) {
+                const page = await pdf.getPage(n);
+                if (seq !== renderSeq) return;
+                const base = page.getViewport({ scale: 1 });
+                const cssScale = (availW / base.width) * zoom;
+                const viewport = page.getViewport({ scale: cssScale * dpr });
+                const c = canvases[n - 1];
+                c.width = Math.floor(viewport.width);
+                c.height = Math.floor(viewport.height);
+                c.style.width = Math.floor(viewport.width / dpr) + 'px';
+                c.style.height = Math.floor(viewport.height / dpr) + 'px';
+                await page.render({ canvasContext: c.getContext('2d'), viewport: viewport }).promise;
+                if (seq !== renderSeq) return;
+                if (n === 1) {
+                    pagesEl.innerHTML = '';
+                    pagesEl.appendChild(frag);
+                    pagesEl.scrollTop = prevRatio * pagesEl.scrollHeight;
+                }
+            }
+            updatePageInfo();
+        }
+
+        function setZoom(next) {
+            zoom = Math.max(0.5, Math.min(4, Math.round(next * 100) / 100));
+            zoomEl.textContent = Math.round(zoom * 100) + '%';
+            clearTimeout(rerenderTimer);
+            rerenderTimer = setTimeout(function () { if (pdf) renderAll(); }, 150);
+        }
+
+        overlay.querySelector('.pdfv-bar').addEventListener('click', function (e) {
+            const btn = e.target.closest('[data-act]');
+            if (!btn) return;
+            const act = btn.dataset.act;
+            if (act === 'close') close();
+            else if (act === 'in') setZoom(zoom + 0.25);
+            else if (act === 'out') setZoom(zoom - 0.25);
+            else if (act === 'fit') setZoom(1);
+            else if (act === 'print') print();
+        });
+        pagesEl.addEventListener('scroll', updatePageInfo, { passive: true });
+        document.addEventListener('keydown', onKey, true);
+        window.addEventListener('afterprint', afterPrint);
+
+        (async function () {
+            try {
+                const lib = await loadPdfJs();
+                const bytes = await _pdfBytes(src);
+                if (closed) return;
+                pdf = await lib.getDocument({ data: bytes }).promise;
+                if (closed) { pdf.destroy(); return; }
+                await renderAll();
+                if (opts.autoPrint && !closed) setTimeout(print, 300);
+            } catch (err) {
+                console.error('[PDF Viewer]', err);
+                if (closed) return;
+                pagesEl.innerHTML = `<div class="pdfv-msg">PDF를 표시하지 못했습니다.<br>
+                    <small>${_esc(err && err.message || err)}</small><br><br>
+                    <a href="${_esc(linkHref)}" target="_blank" rel="noopener">새 탭에서 열기</a> ·
+                    <a href="${_esc(linkHref)}" download="${_esc(fileName)}">다운로드</a></div>`;
+            }
+        })();
+
+        return { close: close };
+    }
+
     // ── Public API ───────────────────────────────────────────────────────
     return {
         guardClick,
@@ -1019,7 +1252,10 @@ const UIUtils = (function () {
         filterKnownCarModels,
         renderPagination,
         makeDraggableModal,
-        normalizeColorAlias
+        normalizeColorAlias,
+        loadPdfJs,
+        isPdfFile,
+        openPdfViewer
     };
 })();
 

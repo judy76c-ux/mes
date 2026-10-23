@@ -6709,6 +6709,11 @@ var ProdStandardsModule = (function() {
             UIUtils.toast('열람할 TDS 파일을 찾을 수 없습니다.', 'warning');
             return;
         }
+        /* PDF는 태블릿에서도 보이도록 공통 뷰어(PDF.js)로 연다 */
+        if (UIUtils.isPdfFile(doc.fileType, doc.fileName)) {
+            UIUtils.openPdfViewer({ src, title: `${doc.paintName || ''} · ${doc.fileName || 'TDS'}`, fileName: doc.fileName || 'TDS.pdf' });
+            return;
+        }
         /* 서버 URL인 경우 바로 새 탭으로 열기 */
         if (doc.fileUrl) {
             window.open(src, '_blank');
@@ -6731,6 +6736,10 @@ var ProdStandardsModule = (function() {
         const doc = _paintTdsRecords().find(r => r.id === id);
         const src = doc && _tdsFileSrc(doc);
         if (!src) { UIUtils.toast('인쇄할 TDS 파일을 찾을 수 없습니다.', 'warning'); return; }
+        if (UIUtils.isPdfFile(doc.fileType, doc.fileName)) {
+            UIUtils.openPdfViewer({ src, title: `${doc.paintName || ''} · ${doc.fileName || 'TDS'}`, fileName: doc.fileName || 'TDS.pdf', autoPrint: true });
+            return;
+        }
         const win = window.open('', '_blank');
         if (!win) { UIUtils.toast('팝업 차단을 해제한 뒤 다시 시도하세요.', 'warning'); return; }
         const isImage = String(doc.fileType || '').startsWith('image/');
@@ -8641,141 +8650,12 @@ body {
             return;
         }
 
-        // base64 → Blob URL
-        const b64 = drawing.data.split(',')[1];
-        const byteChars = atob(b64);
-        const byteArr = new Uint8Array(byteChars.length);
-        for (let i = 0; i < byteChars.length; i++) byteArr[i] = byteChars.charCodeAt(i);
-        const blob    = new Blob([byteArr], { type: 'application/pdf' });
-        const blobUrl = URL.createObjectURL(blob);
-
-        const title = `${_curCarModel} / ${_curPartName} — ${drawing.name}`;
-        const win = window.open('', '_blank',
-            'width=1100,height=860,scrollbars=yes,resizable=yes,menubar=no,toolbar=no');
-        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업 허용 후 다시 시도하세요.', 'warning'); return; }
-
-        win.document.write(`<!DOCTYPE html>
-<html lang="ko">
-<head>
-<meta charset="UTF-8">
-<title>${title}</title>
-<style>
-  *{box-sizing:border-box;margin:0;padding:0;}
-  body{display:flex;flex-direction:column;height:100vh;background:#2b2b2b;font-family:'Segoe UI',sans-serif;}
-  .toolbar{
-    background:#1a1a2e;color:#fff;padding:10px 18px;
-    display:flex;align-items:center;gap:10px;
-    box-shadow:0 2px 8px rgba(0,0,0,.5);
-    flex-shrink:0;
-    user-select:none;
-  }
-  .toolbar .title{font-size:13px;color:#aaa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;}
-  .toolbar button{
-    background:#2d3561;color:#fff;border:none;border-radius:6px;
-    padding:6px 14px;font-size:13px;cursor:pointer;
-    display:flex;align-items:center;gap:4px;transition:background .15s;
-  }
-  .toolbar button:hover{background:#3d4d8a;}
-  .toolbar .zoom-label{
-    min-width:52px;text-align:center;font-size:14px;font-weight:700;
-    background:#111;padding:4px 10px;border-radius:6px;
-  }
-  .toolbar .sep{width:1px;height:24px;background:#3a3a5c;margin:0 4px;}
-  .viewer{flex:1;overflow:auto;display:flex;justify-content:center;align-items:flex-start;padding:20px;}
-  .pdf-outer{display:flex;justify-content:center;}
-  .pdf-scaler{transform-origin:top center;transition:transform .18s ease;}
-  embed,iframe{display:block;border:none;background:#fff;box-shadow:0 4px 24px rgba(0,0,0,.5);}
-</style>
-</head>
-<body>
-<div class="toolbar">
-  <button onclick="zoomOut()" title="축소 (-)">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/><path d="M7 9h5v1H7z"/></svg>
-    축소
-  </button>
-  <div class="zoom-label" id="zoomLabel">100%</div>
-  <button onclick="zoomIn()" title="확대 (+)">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/><path d="M7 9h5v1H7z"/><path d="M9 7v5h1V7z"/></svg>
-    확대
-  </button>
-  <button onclick="resetZoom()" title="원래 크기">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"/></svg>
-    초기화
-  </button>
-  <button onclick="fitWidth()" title="너비 맞춤">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h8v2H5v14h14v-6h2v8H3V3zm14 0h4v4h-2V5.41l-7.29 7.3-1.42-1.42L17.59 4H15V2z"/></svg>
-    너비맞춤
-  </button>
-  <div class="sep"></div>
-  <button onclick="printPdf()" title="인쇄">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z"/></svg>
-    인쇄
-  </button>
-  <div class="sep"></div>
-  <div class="title">${title}</div>
-</div>
-<div class="viewer" id="viewer">
-  <div class="pdf-outer">
-    <div class="pdf-scaler" id="scaler">
-      <embed id="pdfEmbed" src="${blobUrl}" type="application/pdf"
-        width="900" height="1150">
-    </div>
-  </div>
-</div>
-<script>
-  var scale = 1;
-  var STEP  = 0.15;
-  var MIN   = 0.3;
-  var MAX   = 3.5;
-  var scaler    = document.getElementById('scaler');
-  var zoomLabel = document.getElementById('zoomLabel');
-  var viewer    = document.getElementById('viewer');
-
-  function applyScale() {
-    scaler.style.transform = 'scale(' + scale + ')';
-    // 스케일 후 실제 크기로 outer 높이 보정
-    var embed = document.getElementById('pdfEmbed');
-    var h = embed ? embed.offsetHeight * scale : 0;
-    scaler.parentElement.style.height = (h + 40) + 'px';
-    scaler.parentElement.style.width  = (embed ? embed.offsetWidth * scale : 900) + 'px';
-    zoomLabel.textContent = Math.round(scale * 100) + '%';
-  }
-  function zoomIn()    { scale = Math.min(MAX, parseFloat((scale + STEP).toFixed(2))); applyScale(); }
-  function zoomOut()   { scale = Math.max(MIN, parseFloat((scale - STEP).toFixed(2))); applyScale(); }
-  function resetZoom() { scale = 1; applyScale(); }
-  function fitWidth()  {
-    var vw  = viewer.clientWidth - 40;
-    var ew  = 900;
-    scale   = parseFloat((vw / ew).toFixed(2));
-    applyScale();
-  }
-  function printPdf()  {
-    var iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
-    iframe.src = '${blobUrl}';
-    document.body.appendChild(iframe);
-    iframe.onload = function() { iframe.contentWindow.print(); };
-  }
-
-  // 마우스 휠 줌 (Ctrl + 휠)
-  viewer.addEventListener('wheel', function(e) {
-    if (!e.ctrlKey) return;
-    e.preventDefault();
-    if (e.deltaY < 0) zoomIn(); else zoomOut();
-  }, { passive: false });
-
-  // 키보드 단축키
-  document.addEventListener('keydown', function(e) {
-    if (e.ctrlKey && (e.key === '+' || e.key === '=')) { e.preventDefault(); zoomIn(); }
-    if (e.ctrlKey && e.key === '-') { e.preventDefault(); zoomOut(); }
-    if (e.ctrlKey && e.key === '0') { e.preventDefault(); resetZoom(); }
-  });
-
-  window.addEventListener('load', function() { applyScale(); });
-<\/script>
-</body>
-</html>`);
-        win.document.close();
+        // 태블릿(안드로이드 크롬)에서도 보이도록 공통 PDF 뷰어(PDF.js)로 연다
+        UIUtils.openPdfViewer({
+            src: drawing.data,
+            title: `${_curCarModel} / ${_curPartName} — ${drawing.name}`,
+            fileName: drawing.name || 'drawing.pdf'
+        });
     }
 
     // 추가 파라미터 행 삽입

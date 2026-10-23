@@ -9953,6 +9953,26 @@ const SettingsModule = (function() {
         return Boolean(type) && (type === 'application/pdf' || type.startsWith('image/'));
     }
 
+    function _fillPdfReferencePreview(design) {
+        if (!design || design._pdfPreviewPending || design.referencePreviewDataUrl) return;
+        design._pdfPreviewPending = true;
+        _buildPdfReferencePreview(design.referenceDataUrl).then(preview => {
+            if (!preview?.referencePreviewDataUrl) return;
+            Object.assign(design, preview);
+            const holder = document.getElementById('doc-reference-preview');
+            if (holder) {
+                holder.innerHTML = `<img src="${preview.referencePreviewDataUrl}" alt="${design.referenceName || 'reference'}"
+                    style="width:100%;height:100%;object-fit:contain;object-position:center top;opacity:.32;box-shadow:0 0 0 1px rgba(148,163,184,.28);">`;
+            }
+        }).catch(error => {
+            console.warn('[Settings] pdf preview build failed', error);
+            const holder = document.getElementById('doc-reference-preview');
+            if (holder) holder.firstElementChild && (holder.firstElementChild.textContent = 'PDF 미리보기를 만들지 못했습니다.');
+        }).finally(() => {
+            delete design._pdfPreviewPending;
+        });
+    }
+
     function _renderDocReference(design, size) {
         if (!design || !design.referenceDataUrl) return '';
         const { transform } = _docReferenceTransform(design);
@@ -9990,12 +10010,11 @@ const SettingsModule = (function() {
                     </div>`;
         }
         if ((design.referenceType || '') === 'application/pdf') {
+            // 미리보기 이미지가 아직 없으면 PDF.js로 만들어 끼워 넣는다
+            // (object/embed는 안드로이드 크롬에서 PDF를 표시하지 못함)
+            _fillPdfReferencePreview(design);
             return `<div id="doc-reference-preview" style="position:absolute;left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px;display:flex;align-items:center;justify-content:center;overflow:hidden;pointer-events:none;transform:${transform};transform-origin:center center;z-index:1;">
-                        <object data="${design.referenceDataUrl}#toolbar=0&navpanes=0&scrollbar=0" type="application/pdf"
-                            style="width:100%;height:100%;opacity:.45;">
-                            <embed src="${design.referenceDataUrl}#toolbar=0&navpanes=0&scrollbar=0" type="application/pdf"
-                                style="width:100%;height:100%;opacity:.45;">
-                        </object>
+                        <div style="padding:10px 14px;border:1px dashed #94a3b8;border-radius:10px;background:rgba(255,255,255,.9);color:#64748b;font-size:12px;">PDF 미리보기 준비 중...</div>
                     </div>`;
         }
         return `<div id="doc-reference-preview" style="position:absolute;left:${box.x}px;top:${box.y}px;width:${box.w}px;padding:18px;border:1px dashed #94a3b8;border-radius:14px;background:rgba(255,255,255,.94);color:#334155;pointer-events:none;transform:${transform};transform-origin:center center;z-index:1;">?? ??: ${design.referenceName || '??'} (${_referenceKindLabel(design.referenceType)})</div>`;

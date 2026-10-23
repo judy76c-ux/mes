@@ -1279,6 +1279,11 @@ var ShippingCertificateModule = (function () {
     function openStandardFile(id) {
         const standard = _standards.find(s => s.id === id);
         if (!standard || !standard.fileDataUrl) { UIUtils.toast('등록된 양식 파일이 없습니다.', 'info'); return; }
+        // PDF는 태블릿에서도 보이도록 공통 뷰어(PDF.js)로 연다
+        if (UIUtils.isPdfFile(standard.fileType, standard.fileName) || /^data:application\/pdf/i.test(standard.fileDataUrl)) {
+            UIUtils.openPdfViewer({ src: standard.fileDataUrl, title: standard.fileName || '업체 양식', fileName: standard.fileName || '업체 양식.pdf' });
+            return;
+        }
         const win = window.open('', '_blank');
         if (!win) { UIUtils.toast('파일을 열 창을 열 수 없습니다. 팝업 차단을 확인하세요.', 'warning'); return; }
         win.document.write(`<title>${_esc(standard.fileName || '업체 양식')}</title><iframe src="${standard.fileDataUrl}" style="border:0;width:100vw;height:100vh;"></iframe>`);
