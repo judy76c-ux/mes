@@ -1604,6 +1604,7 @@ var JigModule = (function () {
         _healStaleJigLife().then(function (n) {
             if (n) renderBlocks(_applyJigFilters(_enrichedJigs(), { skipCar: true }));
         }).catch(function () { /* ignore */ });
+        _scheduleAutoOrder(0);
     }
 
     function _applyJigFilters(jigs, opts) {
@@ -1727,7 +1728,10 @@ var JigModule = (function () {
         (Storage.getAll(DB.STORES.JIG_ORDERING) || []).forEach(function (o) {
             if (o.jigId) orderingByJigId[o.jigId] = o;
         });
-        return pool.filter(_needsLifeAction).map(function (j) {
+        const actionPool = pool.filter(_needsLifeAction);
+        // 대시보드·현황 모니터에서 조회될 때도 발주 누락을 메운다(대기 후 1회, 후보 없으면 즉시 종료).
+        if (actionPool.length) _scheduleAutoOrder(1500);
+        return actionPool.map(function (j) {
             const ids = Array.isArray(j._coUseIds) ? j._coUseIds : [j.id];
             const ordering = ids.map(function (id) { return orderingByJigId[id]; }).find(Boolean);
             return {
@@ -4278,11 +4282,32 @@ var JigModule = (function () {
             </div>`;
     }
 
+    /* 발주 상태: 대기(등록) → [발주 처리] 입고 대기중 → [입고 처리] 완료.
+       '진행중'은 예전 수동 상태값 — 입고 대기중과 같이 취급한다. */
+    const ORDER_STATUS_WAIT = '대기';
+    const ORDER_STATUS_INCOMING = '입고 대기중';
+    const ORDER_STATUS_DONE = '완료';
+
+    function _orderStatusBadge(status) {
+        const st = status || ORDER_STATUS_WAIT;
+        const bg = st === ORDER_STATUS_DONE ? 'var(--accent-green)'
+            : (st === ORDER_STATUS_INCOMING || st === '진행중') ? 'var(--accent-blue)'
+            : 'var(--accent-orange)';
+        return '<span style="background:' + bg + ';color:#fff;padding:2px 8px;border-radius:4px;font-size:0.75rem;font-weight:600;white-space:nowrap;">' + _esc(st) + '</span>';
+    }
+
+    // 필요 수량 기본값 — 지그 대장의 '발주 수량'(필요 수량 × 101%, 지그 대장에서 CVT·라인 기준으로 계산해 둔 값)
+    function _defaultOrderNeedQty(jig) {
+        return Math.max(0, Number(jig && jig.orderQty) || 0);
+    }
+
     async function renderOrderingPage(container) {
-        const orderings = Storage.getAll(DB.STORES.JIG_ORDERING) || [];
+        _scheduleAutoOrder(0); // 이미 수명을 넘긴 지그의 발주 누락을 메운다(등록되면 이 화면을 다시 그림)
+        const orderings = (Storage.getAll(DB.STORES.JIG_ORDERING) || []).slice();
         const jigs = Storage.getAll(STORE) || [];
         const jigMap = {};
         jigs.forEach(j => { jigMap[j.id] = j; });
+        const td = 'style="white-space:nowrap;"';
 
         container.innerHTML = `
             <div class="fade-in-up jig-page">
@@ -4294,61 +4319,186 @@ var JigModule = (function () {
                         </button>
                     </div>
                 </div>
-                <div class="card"><div class="card-body">
-                    <table class="data-table">
-                        <thead><tr><th>발주일</th><th>납기일</th><th>차종</th><th>품명</th><th>라인</th><th>상태</th><th>비고</th><th>작업</th></tr></thead>
+                <div class="card"><div class="card-body" style="overflow-x:auto;">
+                    <table class="data-table" style="width:auto;min-width:100%;">
+                        <thead><tr><th>발주일</th><th>납기일</th><th>차종</th><th>품명</th><th>라인</th><th>지그사진</th><th>결합사진</th><th>필요 수량</th><th>상태</th><th>비고</th><th>작업</th></tr></thead>
                         <tbody>
                             ${orderings.length ? orderings.sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || '')).map(row => {
                                 const jig = jigMap[row.jigId] || {};
+                                const hasQty = row.needQty != null && row.needQty !== '';
+                                const qty = hasQty ? Number(row.needQty) || 0 : _defaultOrderNeedQty(jig);
+                                const st = row.status || ORDER_STATUS_WAIT;
+                                const flowBtn = st === ORDER_STATUS_WAIT
+                                    ? `<button class="btn btn-sm btn-primary" onclick="JigModule.processOrdering('${_js(row.id)}')" title="발주 처리 — 상태를 '입고 대기중'으로 바꿉니다">발주 처리</button> `
+                                    : (st === ORDER_STATUS_INCOMING || st === '진행중')
+                                        ? `<button class="btn btn-sm btn-success" onclick="JigModule.receiveOrdering('${_js(row.id)}')" title="입고 처리 — 상태를 '완료'로 바꿉니다">입고 처리</button> `
+                                        : '';
                                 return `<tr>
-                                    <td>${_esc(row.orderDate || '-')}</td>
-                                    <td>${_esc(row.dueDate || '-')}</td>
-                                    <td>${_esc(jig.carModel || '-')}</td>
-                                    <td>${_esc(jig.partName || '-')}</td>
-                                    <td>${_esc(jig.line || '-')}</td>
-                                    <td><span style="background:${row.status === '완료' ? 'var(--accent-green)' : row.status === '진행중' ? 'var(--accent-blue)' : 'var(--accent-orange)'};color:#fff;padding:2px 8px;border-radius:4px;font-size:0.75rem;font-weight:600;">${_esc(row.status || '대기')}</span></td>
-                                    <td style="color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;" title="${_esc(row.note || '')}">${_esc(row.note || '')}</td>
-                                    <td><button class="btn btn-sm btn-outline" onclick="JigModule.editOrdering('${_js(row.id)}')">수정</button> <button class="btn btn-sm btn-danger" onclick="JigModule.removeOrdering('${_js(row.id)}')">삭제</button></td>
+                                    <td ${td}>${_esc(row.orderDate || '-')}</td>
+                                    <td ${td}>${_esc(row.dueDate || '-')}</td>
+                                    <td ${td}>${_esc(jig.carModel || '-')}</td>
+                                    <td ${td}>${_esc(jig.partName || '-')}</td>
+                                    <td ${td}>${_esc(jig.line || '-')}</td>
+                                    <td>${jig.id ? _photoThumbs(jig, 'jigPhotos') : '-'}</td>
+                                    <td>${jig.id ? _photoThumbs(jig, 'productFitPhotos') : '-'}</td>
+                                    <td style="text-align:right;white-space:nowrap;font-weight:700;"${hasQty ? '' : ' title="지그 대장 발주 수량 기본값"'}>${qty ? _fmt(qty) + ' EA' : '-'}${hasQty ? '' : (qty ? ' <span style="font-size:0.68rem;color:var(--text-muted);font-weight:400;">(기본)</span>' : '')}</td>
+                                    <td ${td}>${_orderStatusBadge(st)}${row.receivedDate ? '<div style="font-size:0.68rem;color:var(--text-muted);">입고 ' + _esc(row.receivedDate) + '</div>' : ''}</td>
+                                    <td style="color:var(--text-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_esc(row.note || '')}">${row.autoCreated ? '<span style="background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:4px;font-size:0.7rem;font-weight:700;margin-right:4px;">자동</span>' : ''}${_esc(row.note || '')}</td>
+                                    <td ${td}>${flowBtn}<button class="btn btn-sm btn-outline" onclick="JigModule.editOrdering('${_js(row.id)}')">수정</button> <button class="btn btn-sm btn-danger" onclick="JigModule.removeOrdering('${_js(row.id)}')">삭제</button></td>
                                 </tr>`;
-                            }).join('') : `<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--text-muted);">등록된 발주가 없습니다.</td></tr>`}
+                            }).join('') : `<tr><td colspan="11" style="text-align:center;padding:32px;color:var(--text-muted);">등록된 발주가 없습니다.</td></tr>`}
                         </tbody>
                     </table>
                 </div></div>
             </div>`;
     }
 
-    /** 조치 필요(수명 90% 이상) 지그를 발주 관리에 자동 등록한 뒤 발주 관리 화면으로 이동한다.
-     *  이미 발주가 등록된 지그는 건너뛴다. */
-    async function autoRegisterActionOrders() {
-        const actionJigs = (_enrichedJigs() || []).filter(_needsLifeAction);
+    async function _setOrderingStatus(id, patch, okMsg) {
+        if (!Storage.getById(DB.STORES.JIG_ORDERING, id)) { UIUtils.toast('발주를 찾을 수 없습니다.', 'warning'); return; }
+        try {
+            await Storage.update(DB.STORES.JIG_ORDERING, id, patch);
+            UIUtils.toast(okMsg, 'success');
+            renderOrderingPage(document.getElementById('contentArea'));
+        } catch (e) {
+            UIUtils.toast('처리 실패: ' + e.message, 'error');
+        }
+    }
+
+    /** 발주 처리 — 대기 → 입고 대기중. 발주일은 실제 발주한 날(오늘)로 기록하고, 처음 등록일은 registeredDate 로 남긴다. */
+    function processOrdering(id) {
+        const row = Storage.getById(DB.STORES.JIG_ORDERING, id);
+        if (!row) return;
+        const jig = Storage.getById(STORE, row.jigId) || {};
+        const label = (jig.carModel || '-') + ' / ' + (jig.partName || '-') + (jig.line ? ' (' + jig.line + ')' : '');
+        UIUtils.confirm(`[${label}] 발주 처리하시겠습니까?\n상태가 '${ORDER_STATUS_INCOMING}'으로 바뀝니다.`, () => {
+            const patch = {
+                status: ORDER_STATUS_INCOMING,
+                orderDate: _today(),
+                registeredDate: row.registeredDate || row.orderDate || '',
+                processedBy: _currentUserName() || '',
+                processedAt: new Date().toISOString()
+            };
+            if (row.needQty == null || row.needQty === '') patch.needQty = _defaultOrderNeedQty(jig);
+            _setOrderingStatus(id, patch, '발주 처리되었습니다. (입고 대기중)');
+        });
+    }
+
+    /** 입고 처리 — 입고 대기중 → 완료 (입고일 기록) */
+    function receiveOrdering(id) {
+        const row = Storage.getById(DB.STORES.JIG_ORDERING, id);
+        if (!row) return;
+        UIUtils.confirm(`입고 처리하시겠습니까?\n상태가 '${ORDER_STATUS_DONE}'로 바뀝니다.`, () => {
+            _setOrderingStatus(id, {
+                status: ORDER_STATUS_DONE,
+                receivedDate: _today(),
+                receivedBy: _currentUserName() || ''
+            }, '입고 처리되었습니다.');
+        });
+    }
+
+    /* ── 수명 도달 지그 발주 자동 등록 ──────────────────────────────
+       기준: 수명관리 '조치 필요 (90% 사용)'과 같다(공용 지그 묶음, A/S 품목 제외).
+       한 지그(공용 묶음)의 '현재 수명 주기'(마지막 교체·박리 세척 이후)에 발주는 1건만 둔다.
+         - 미완료(대기/진행중) 발주가 있으면 → 이미 발주됨
+         - 완료 발주라도 마지막 교체일 이후(교체 이력이 없으면 언제든) 발주한 것이면 → 이번 주기 발주로 본다
+         - 교체로 수명이 리셋되면 이전 완료 발주는 지난 주기 → 다시 수명이 차면 새로 발주
+       여러 PC가 동시에 등록해도 1건이 되게: 저장 직전 서버에서 발주 목록을 다시 받아 재확인하고,
+       id 를 (지그 묶음 + 교체일)로 정해 서버 upsert 로 합쳐지게 한다. */
+    const AUTO_ORDER_NOTE = '수명 도달 자동 등록';
+    const _AUTO_ORDER_STORES = [STORE, LOG_STORE, DB.STORES.JIG_ORDERING, DB.STORES.PRODUCTS];
+
+    function _lifeOrderTargets() {
+        const itemTypeMap = _productItemTypeMap();
+        const pool = _collapseCoUseJigs((_enrichedJigs() || []).filter(function (j) {
+            return !_isAsItemType(_jigItemType(j, itemTypeMap));
+        }));
         const orderings = Storage.getAll(DB.STORES.JIG_ORDERING) || [];
-        const orderedJigIds = new Set(orderings.map(function (o) { return o.jigId; }).filter(Boolean));
-        const targets = actionJigs.filter(function (j) { return !orderedJigIds.has(j.id); });
-
-        if (!actionJigs.length) {
-            UIUtils.toast('조치 필요 지그가 없습니다.', 'info');
-            return;
-        }
-        if (!targets.length) {
-            UIUtils.toast('조치 필요 지그는 이미 모두 발주 등록되어 있습니다.', 'info');
-            Router.navigate('jig-ordering');
-            return;
-        }
-
-        const today = _today();
-        let n = 0;
-        for (const j of targets) {
-            const pct = Math.min(100, Math.round(_lifePct(j)));
-            await Storage.add(DB.STORES.JIG_ORDERING, {
-                jigId: j.id,
-                orderDate: today,
-                dueDate: '',
-                status: '대기',
-                note: '수명 ' + pct + '% 도달 · 자동 등록'
+        return pool.filter(_needsLifeAction).map(function (j) {
+            const ids = (Array.isArray(j._coUseIds) ? j._coUseIds : [j.id]).map(String);
+            const resetDate = (Storage.getAll(LOG_STORE) || []).reduce(function (latest, log) {
+                if (ids.indexOf(String(log.jigId)) < 0 || !_isResetWorkType(log.workType)) return latest;
+                const d = String(log.date || '');
+                return d && (!latest || d > latest) ? d : latest;
+            }, '');
+            // 묶음 대표(primary)는 사용률에 따라 바뀌므로, 키는 가장 작은 지그ID로 고정한다.
+            const keyId = ids.slice().sort()[0];
+            const autoKey = keyId + '|' + (resetDate || 'init');
+            return { jig: j, ids: ids, resetDate: resetDate, autoKey: autoKey, orderId: 'jigord_auto_' + (keyId + '_' + (resetDate || 'init')).replace(/[^0-9A-Za-z_-]/g, '') };
+        }).filter(function (t) {
+            return !orderings.some(function (o) {
+                if (o.id === t.orderId || o.autoKey === t.autoKey) return true;
+                if (t.ids.indexOf(String(o.jigId || '')) < 0) return false;
+                if (o.status !== '완료') return true;
+                return !t.resetDate || String(o.orderDate || '') > t.resetDate;
             });
-            n++;
-        }
-        UIUtils.toast(n + '건 발주 등록 완료.', 'success');
+        });
+    }
+
+    let _autoOrderRunning = null;
+    let _autoOrderTimer = null;
+
+    /** 수명 도달 지그 중 이번 주기 발주가 없는 것을 발주 관리에 등록한다. 등록한 건수를 돌려준다.
+     *  opts.silent: 토스트 생략 */
+    function autoOrderLifeActionJigs(opts) {
+        if (_autoOrderRunning) return _autoOrderRunning;
+        _autoOrderRunning = (async function () {
+            if (!Storage.areStoresReady(_AUTO_ORDER_STORES)) return 0;
+            if (Storage.isOffline && Storage.isOffline()) return 0;
+            // 캐시만 보고 후보가 없으면 서버 조회 없이 끝낸다(대시보드 등에서 자주 불림).
+            if (!_lifeOrderTargets().length) return 0;
+            await Storage.refresh(DB.STORES.JIG_ORDERING);
+            const targets = _lifeOrderTargets();
+            if (!targets.length) return 0;
+            const today = _today();
+            const created = [];
+            for (const t of targets) {
+                const pct = Math.min(100, Math.round(_lifePct(t.jig)));
+                try {
+                    await Storage.add(DB.STORES.JIG_ORDERING, {
+                        id: t.orderId,
+                        jigId: t.jig.id,
+                        orderDate: today,
+                        dueDate: '',
+                        status: '대기',
+                        note: AUTO_ORDER_NOTE + ' (수명 ' + pct + '%)',
+                        registeredBy: '시스템',
+                        autoKey: t.autoKey,
+                        autoCreated: true
+                    });
+                    created.push(t.jig);
+                } catch (e) {
+                    console.warn('[JigModule] 지그 발주 자동 등록 실패:', t.jig.id, e);
+                }
+            }
+            if (created.length && !(opts && opts.silent) && typeof UIUtils !== 'undefined') {
+                const first = created[0];
+                const label = (_jigCarKey(first) || '-') + ' ' + (first.partName || '') + (first.line ? ' (' + first.line + ')' : '');
+                UIUtils.toast('지그 수명 도달 — 발주 관리에 자동 등록: ' + label + (created.length > 1 ? ' 외 ' + (created.length - 1) + '건' : ''), 'warning');
+            }
+            return created.length;
+        })().finally(function () { _autoOrderRunning = null; });
+        return _autoOrderRunning;
+    }
+
+    // 사용 이력 반영·화면 진입처럼 연달아 불리는 곳에서 쓴다 — 잠깐 모았다가 1번만 실행.
+    function _scheduleAutoOrder(delayMs) {
+        if (_autoOrderTimer) clearTimeout(_autoOrderTimer);
+        _autoOrderTimer = setTimeout(function () {
+            _autoOrderTimer = null;
+            autoOrderLifeActionJigs().then(function (n) {
+                if (!n) return;
+                const area = document.getElementById('contentArea');
+                if (area && document.querySelector('.jig-page') && typeof Router !== 'undefined' && Router.getCurrentPage && Router.getCurrentPage() === 'jig-ordering') {
+                    renderOrderingPage(area);
+                }
+            }).catch(function (e) { console.warn('[JigModule] 지그 발주 자동 등록 오류:', e); });
+        }, delayMs == null ? 800 : delayMs);
+    }
+
+    /** '발주 관리' 버튼 — 자동 등록을 즉시 한 번 돌리고 발주 관리 화면으로 이동한다. */
+    async function autoRegisterActionOrders() {
+        const n = await autoOrderLifeActionJigs({ silent: true });
+        if (n) UIUtils.toast(n + '건 발주 등록 완료.', 'success');
         Router.navigate('jig-ordering');
     }
 
@@ -4664,6 +4814,7 @@ var JigModule = (function () {
             console.warn('[JigModule] JIG 사용 이력 동기화 실패:', key, e);
         }).then(function () {
             if (_usageSyncQueue[key] === tail) delete _usageSyncQueue[key];
+            _scheduleAutoOrder(); // 사용 횟수가 늘어 수명에 도달했으면 발주 자동 등록
         });
         _usageSyncQueue[key] = tail;
         return tail; // 실패는 위에서 경고로 남긴다 — 호출하는 쪽(실적 저장)은 막지 않는다
@@ -4823,6 +4974,7 @@ var JigModule = (function () {
         recalcAllJigMasterLife,
         fixUnmatchedJigPartNames,
         autoRegisterActionOrders,
+        autoOrderLifeActionJigs,
         getLifeActionJigs,
         getAllJigLife,
         toggleShowAsItems,

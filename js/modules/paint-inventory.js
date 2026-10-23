@@ -23,6 +23,10 @@ const PaintInventoryModule = (function() {
     let _pageOut    = 1;
     let _pageSizeOut = 50;
     let _outListupManualRows = [];
+    const _historyFilters = {
+        incoming: { from: '', to: '', manufacturer: '', supplier: '' },
+        outgoing: { from: '', to: '', manufacturer: '', supplier: '' }
+    };
     const MIX_STORE = DB.STORES.PROD_CONDITIONS;
     const PAINT_MIX_DOC_KIND = 'paint_mix';
 
@@ -130,10 +134,38 @@ const PaintInventoryModule = (function() {
         const title = isIn ? '입고 이력' : '출고 이력';
         const icon = isIn ? 'move_to_inbox' : 'outbox';
         const dateHeader = isIn ? '입고 일자' : '출고 일자';
+        const filter = _historyFilters[tab];
+        const materials = Storage.getAll(MATERIALS_STORE) || [];
+        const filterOptions = function (field, label) {
+            const values = [...new Set(materials.map(function (m) {
+                return String(m && m[field] || '').trim();
+            }).filter(Boolean))].sort(function (a, b) { return a.localeCompare(b, 'ko'); });
+            const idPart = field === 'manufacturer' ? 'Manufacturer' : 'Supplier';
+            return `<select class="form-select" id="paintInv${idPart}${suffix}"
+                        aria-label="${title} ${label}" style="width:150px;font-size:0.82rem;padding:5px 8px;">
+                        <option value="">${label} 전체</option>
+                        ${values.map(function (v) { return `<option value="${_escapeHtml(v)}"${filter[field] === v ? ' selected' : ''}>${_escapeHtml(v)}</option>`; }).join('')}
+                    </select>`;
+        };
         return `
                 <div class="card">
                     <div class="card-header">
-                        <h4><span class="material-symbols-outlined">${icon}</span> ${title}</h4>
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <h4 style="margin:0;"><span class="material-symbols-outlined">${icon}</span> ${title}</h4>
+                            <span id="paintInvFilterSummary${suffix}" style="font-size:0.76rem;color:var(--text-muted);"></span>
+                        </div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--border-color);background:var(--bg-secondary);">
+                        <span style="font-size:0.8rem;font-weight:600;white-space:nowrap;">기간 조회</span>
+                        <input type="date" class="form-input" id="paintInvDateFrom${suffix}" value="${filter.from}"
+                            aria-label="${title} 시작일" style="width:145px;font-size:0.82rem;padding:5px 8px;">
+                        <span style="color:var(--text-muted);">~</span>
+                        <input type="date" class="form-input" id="paintInvDateTo${suffix}" value="${filter.to}"
+                            aria-label="${title} 종료일" style="width:145px;font-size:0.82rem;padding:5px 8px;">
+                        ${filterOptions('manufacturer', '도료사')}
+                        ${filterOptions('supplier', '구매처')}
+                        <button type="button" class="btn btn-sm btn-primary" onclick="PaintInventoryModule.applyHistoryFilter('${tab}')">조회</button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="PaintInventoryModule.resetHistoryFilter('${tab}')">전체</button>
                     </div>
                     <div class="card-body" style="padding:0;">
                         <div class="data-table-wrapper">
@@ -184,6 +216,63 @@ const PaintInventoryModule = (function() {
             ? InvCalc.recordStamp(rec)
             : (rec && rec.date) || '';
         return _fmtDateCell(stamp);
+    }
+
+    function _recordDateIso(rec) {
+        const stamp = (typeof InvCalc !== 'undefined' && InvCalc.recordStamp)
+            ? InvCalc.recordStamp(rec)
+            : (rec && rec.date) || '';
+        const raw = String(stamp || '').trim();
+        return _toIsoDate(raw.slice(0, 10)) || _toIsoDate(rec && rec.date);
+    }
+
+    function _filterSummary(tab) {
+        const f = _historyFilters[tab] || {};
+        const parts = [];
+        if (f.from || f.to) parts.push(`${f.from || '전체'} ~ ${f.to || '전체'}`);
+        if (f.manufacturer) parts.push(`도료사: ${f.manufacturer}`);
+        if (f.supplier) parts.push(`구매처: ${f.supplier}`);
+        return parts.length ? `(${parts.join(' · ')})` : '';
+    }
+
+    function applyHistoryFilter(tab) {
+        if (tab !== 'incoming' && tab !== 'outgoing') return;
+        const suffix = tab === 'incoming' ? 'In' : 'Out';
+        const from = document.getElementById('paintInvDateFrom' + suffix);
+        const to = document.getElementById('paintInvDateTo' + suffix);
+        const manufacturer = document.getElementById('paintInvManufacturer' + suffix);
+        const supplier = document.getElementById('paintInvSupplier' + suffix);
+        const next = {
+            from: from ? from.value : '',
+            to: to ? to.value : '',
+            manufacturer: manufacturer ? manufacturer.value : '',
+            supplier: supplier ? supplier.value : ''
+        };
+        if (next.from && next.to && next.from > next.to) {
+            UIUtils.toast('시작일은 종료일보다 늦을 수 없습니다.', 'warning');
+            return;
+        }
+        _historyFilters[tab] = next;
+        if (tab === 'incoming') _pageIn = 1;
+        else _pageOut = 1;
+        const summary = document.getElementById('paintInvFilterSummary' + suffix);
+        if (summary) summary.textContent = _filterSummary(tab);
+        _renderHistoryTable(tab);
+    }
+
+    function resetHistoryFilter(tab) {
+        if (tab !== 'incoming' && tab !== 'outgoing') return;
+        _historyFilters[tab] = { from: '', to: '', manufacturer: '', supplier: '' };
+        const suffix = tab === 'incoming' ? 'In' : 'Out';
+        ['DateFrom', 'DateTo', 'Manufacturer', 'Supplier'].forEach(function (part) {
+            const el = document.getElementById('paintInv' + part + suffix);
+            if (el) el.value = '';
+        });
+        if (tab === 'incoming') _pageIn = 1;
+        else _pageOut = 1;
+        const summary = document.getElementById('paintInvFilterSummary' + suffix);
+        if (summary) summary.textContent = '';
+        _renderHistoryTable(tab);
     }
 
     /** 수입검사일 — 기록의 inspDate, 연동 검사, 동일 LOT 입고에서 복원 */
@@ -621,6 +710,20 @@ const PaintInventoryModule = (function() {
         const materials = Storage.getAll(MATERIALS_STORE);
         let arr = (Storage.getAll(STORE) || []).filter(function (d) {
             return isIn ? d.type !== '출고' : d.type === '출고';
+        });
+        const filter = _historyFilters[tab] || {};
+        const materialsById = {};
+        (Storage.getAll(MATERIALS_STORE) || []).forEach(function (m) {
+            if (m && m.id) materialsById[m.id] = m;
+        });
+        arr = arr.filter(function (d) {
+            const date = _recordDateIso(d);
+            const mat = materialsById[d.materialId] || {};
+            if (filter.from && (!date || date < filter.from)) return false;
+            if (filter.to && (!date || date > filter.to)) return false;
+            if (filter.manufacturer && String(mat.manufacturer || '').trim() !== filter.manufacturer) return false;
+            if (filter.supplier && String(mat.supplier || '').trim() !== filter.supplier) return false;
+            return true;
         });
         arr.sort(function (a, b) {
             const sa = (typeof InvCalc !== 'undefined' && InvCalc.recordStamp) ? InvCalc.recordStamp(a) : (a.date || '');
@@ -5672,6 +5775,8 @@ const PaintInventoryModule = (function() {
     return {
         render,
         _switchTab,
+        applyHistoryFilter,
+        resetHistoryFilter,
         loadData,
         diagnosePaintStandby,
         renderAuthorBar,
