@@ -3948,6 +3948,7 @@ const PaintingWorkModule = (function() {
         const _inQ = Number(_qtys.inputQty) || 0;
         const _prodQ = Number(_qtys.productionQty) || 0;
         // 계획수량 대비 초과/부족 — 도장투입수 앞에 작게 ▲(초과)/▼(부족)로 표시
+        const _plan = d.planId ? Storage.getById(PLAN_STORE, d.planId) : null;
         const _planQtyNum = (_plan && Number(_plan.planQty) > 0) ? Number(_plan.planQty) : 0;
         const inputMarkHtml = d.overPlanQty
             ? '<span style="color:#d97706;font-weight:700;font-size:0.72rem;" title="계획수량 초과 등록됨">▲</span> '
