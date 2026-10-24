@@ -1604,7 +1604,32 @@ var JigModule = (function () {
         _healStaleJigLife().then(function (n) {
             if (n) renderBlocks(_applyJigFilters(_enrichedJigs(), { skipCar: true }));
         }).catch(function () { /* ignore */ });
+        _backfillMissingUsage().then(function (n) {
+            if (n) renderBlocks(_applyJigFilters(_enrichedJigs(), { skipCar: true }));
+        }).catch(function () { /* ignore */ });
         _scheduleAutoOrder(0);
+    }
+
+    /* 자동 사용 이력이 없는 도장 실적만 찾아 이력을 채운다 (예: 지그 매칭 조건이 넓어져 새로 연결되는 실적).
+       기존 이력은 지우거나 고치지 않는다 — 전체 재계산과 달리 손으로 맞춘 누적 보정을 흔들지 않는다. */
+    let _usageBackfillBusy = false;
+    async function _backfillMissingUsage() {
+        if (_usageBackfillBusy) return 0;
+        const logged = {};
+        (Storage.getAll(LOG_STORE) || []).forEach(function (l) {
+            if (l.source === 'auto_painting' && l.paintingWorkId) logged[l.paintingWorkId] = true;
+        });
+        const missing = (Storage.getAll(DB.STORES.PAINTING_WORK) || []).filter(function (w) {
+            return w && w.id && !logged[w.id] && _usageTargetForWork(w);
+        });
+        if (!missing.length) return 0;
+        _usageBackfillBusy = true;
+        try {
+            for (let i = 0; i < missing.length; i++) await _syncUsageForWork(missing[i].id, missing[i]);
+            return missing.length;
+        } finally {
+            _usageBackfillBusy = false;
+        }
     }
 
     function _applyJigFilters(jigs, opts) {
