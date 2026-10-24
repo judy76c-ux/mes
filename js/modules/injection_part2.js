@@ -7081,6 +7081,7 @@ var InjectionWarehouseModule = (function() {
      *  = 수입검사 입고량 + 도장현장 반납 재입고량.
      * 재고실사는 이 상한을 넘겨 LOT 수량을 올릴 수 없다 (수입검사에서 LOT·수량 확정 후 입고되므로).
      * hasBasis=false 면 근거가 없는 것(컷오버 이전 레거시 직접입고 등) — 상한을 강제하지 않는다.
+     * 반납은 이미 출고한 재고의 재입고라 그것만으로는 근거가 되지 않는다 — 수입검사 기록이 있어야 한다.
      */
     let _authLotQtyCache = null;
     function _resetAuthLotQtyCache() { _authLotQtyCache = null; }
@@ -7093,7 +7094,7 @@ var InjectionWarehouseModule = (function() {
         const returnQty = Number(_authLotQtyCache.ret[key]) || 0;
         return {
             authorized: inspQty + returnQty,
-            hasBasis: (inspQty > 0 || returnQty > 0),
+            hasBasis: inspQty > 0,
             inspQty: inspQty,
             returnQty: returnQty
         };

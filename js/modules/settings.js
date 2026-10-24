@@ -1044,8 +1044,8 @@ const SettingsModule = (function() {
                                                 ${(() => {
                                 // 검사 유형은 파란 공정 뱃지에서 제외하고 초록 뱃지로만 표시
                                 const _inspSet = new Set(['외관 검사', '외관+각인 검사']);
-                                const _procBadge = (proc, cvt, ct) => proc && !_inspSet.has(proc)
-                                    ? `<div style="display:flex;align-items:center;gap:4px;flex-shrink:0;white-space:nowrap;"><span class="badge badge-info" style="white-space:nowrap;">${proc}</span> <span style="color:var(--text-muted);">${cvt || '-'}|${ct || '-'}</span></div>`
+                                const _procBadge = (proc, cvt, ct, n) => proc && !_inspSet.has(proc)
+                                    ? `<div style="display:flex;align-items:center;gap:4px;flex-shrink:0;white-space:nowrap;">${_isProductAltSlot(p, n) ? '<span style="color:#7c3aed;font-weight:700;font-size:0.75rem;">또는</span>' : ''}<span class="badge badge-info" style="white-space:nowrap;">${proc}</span> <span style="color:var(--text-muted);">${cvt || '-'}|${ct || '-'}</span></div>`
                                     : '';
                                 // 검사 유형 제외한 마지막 실공정 기준으로 검사 유형 결정
                                 const _computedInspType = (() => {
@@ -1084,10 +1084,10 @@ const SettingsModule = (function() {
                                     ? `<div style="display:flex;align-items:center;gap:4px;flex-shrink:0;white-space:nowrap;"><span class="badge" style="white-space:nowrap;${_inspBadgeStyle}">${_inspLabel}</span> <span style="color:var(--text-muted);">${_aCvt || '-'}|${_aCt || '-'}</span></div>`
                                     : '';
                                 return [
-                                    _procBadge(p.process1, p.cvt1, p.ct1),
-                                    _procBadge(p.process2, p.cvt2, p.ct2),
-                                    _procBadge(p.process3, p.cvt3, p.ct3),
-                                    _procBadge(p.process4, p.cvt4, p.ct4),
+                                    _procBadge(p.process1, p.cvt1, p.ct1, 1),
+                                    _procBadge(p.process2, p.cvt2, p.ct2, 2),
+                                    _procBadge(p.process3, p.cvt3, p.ct3, 3),
+                                    _procBadge(p.process4, p.cvt4, p.ct4, 4),
                                     _appearBadge
                                 ].filter(Boolean).join('<span class="material-symbols-outlined" style="font-size:14px;color:var(--text-muted);flex-shrink:0;">arrow_forward</span>');
                             })()}
@@ -1251,8 +1251,11 @@ const SettingsModule = (function() {
 
         // 도장-A / 도장-B 컬러 행 초기 표시 여부 (둘 다 있을 때만)
         const _procVals = [v('process1'), v('process2'), v('process3'), v('process4')];
-        const _showPaintColorRow = _procVals.includes('도장-A') && _procVals.includes('도장-B');
-        const _paintCounts = _procVals.reduce((counts, proc) => {
+        // 대체 라인: 앞 공정과 둘 중 한 라인에서 작업하는 도장 칸 — 단계 수·2색 판단에서 뺀다
+        const _altPossible = n => n >= 2 && _isAltPaintPair(_procVals[n - 2], _procVals[n - 1]);
+        const _seqProcVals = _procVals.filter((proc, i) => !(_altPossible(i + 1) && p['processAlt' + (i + 1)]));
+        const _showPaintColorRow = _seqProcVals.includes('도장-A') && _seqProcVals.includes('도장-B');
+        const _paintCounts = _seqProcVals.reduce((counts, proc) => {
             if (proc === '도장-A' || proc === '도장-B') counts[proc] = (counts[proc] || 0) + 1;
             return counts;
         }, {});
@@ -1275,7 +1278,7 @@ const SettingsModule = (function() {
                     `).join('');
                 }).join('')}
             </div>` : '';
-        const _filledProcs = _procVals.filter(Boolean);
+        const _filledProcs = _seqProcVals.filter(Boolean);
         const _stageTotal = _filledProcs.length + 1; // +1 = 외관검사
         const _stageBg = _stageTotal >= 4 ? '#7c3aed' : _stageTotal === 3 ? 'var(--accent-blue)' : 'var(--accent-green)';
 
@@ -1626,6 +1629,10 @@ const SettingsModule = (function() {
                         <input type="text" class="form-input" id="${idPrefix}Worker2" placeholder="0" value="${v('worker2') || ({'도장-A':'6','도장-B':'10','레이저':'3','레이져':'3'})[v('process2')] || ''}" style="margin-top:0;width:52px;">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">명</span>
                     </div>
+                    <label id="${idPrefix}AltWrap2" title="앞 공정과 둘 중 한 라인에서 작업 (예: 도장-B 또는 도장-A)" style="display:${_altPossible(2) ? 'flex' : 'none'};align-items:center;gap:4px;white-space:nowrap;font-size:0.8rem;font-weight:600;color:#7c3aed;cursor:pointer;">
+                        <input type="checkbox" id="${idPrefix}Alt2" ${_altPossible(2) && p.processAlt2 ? 'checked' : ''} onchange="SettingsModule.onProductProcessChange('${idPrefix}')">
+                        제조공정-1 대체 라인
+                    </label>
                     <div style="display:flex;gap:4px;">
                         <button type="button" class="btn btn-sm btn-outline" id="${idPrefix}AddBtn3" style="height:38px; padding:0 10px; ${v('process3') ? 'display:none !important;' : ''}" onclick="this.style.setProperty('display', 'none', 'important'); document.getElementById('${idPrefix}Row3').style.setProperty('display', 'flex', 'important');">
                             <span class="material-symbols-outlined" style="font-size:18px;">add</span>
@@ -1656,6 +1663,10 @@ const SettingsModule = (function() {
                         <input type="text" class="form-input" id="${idPrefix}Worker3" placeholder="0" value="${v('worker3') || ({'도장-A':'6','도장-B':'10','레이저':'3','레이져':'3'})[v('process3')] || ''}" style="margin-top:0;width:52px;">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">명</span>
                     </div>
+                    <label id="${idPrefix}AltWrap3" title="앞 공정과 둘 중 한 라인에서 작업 (예: 도장-B 또는 도장-A)" style="display:${_altPossible(3) ? 'flex' : 'none'};align-items:center;gap:4px;white-space:nowrap;font-size:0.8rem;font-weight:600;color:#7c3aed;cursor:pointer;">
+                        <input type="checkbox" id="${idPrefix}Alt3" ${_altPossible(3) && p.processAlt3 ? 'checked' : ''} onchange="SettingsModule.onProductProcessChange('${idPrefix}')">
+                        제조공정-2 대체 라인
+                    </label>
                     <div style="display:flex;gap:4px;">
                         <button type="button" class="btn btn-sm btn-outline" id="${idPrefix}AddBtn4" style="height:38px; padding:0 10px; ${v('process4') ? 'display:none !important;' : ''}" onclick="this.style.setProperty('display', 'none', 'important'); document.getElementById('${idPrefix}Row4').style.setProperty('display', 'flex', 'important');">
                             <span class="material-symbols-outlined" style="font-size:18px;">add</span>
@@ -1686,6 +1697,10 @@ const SettingsModule = (function() {
                         <input type="text" class="form-input" id="${idPrefix}Worker4" placeholder="0" value="${v('worker4') || ({'도장-A':'6','도장-B':'10','레이저':'3','레이져':'3'})[v('process4')] || ''}" style="margin-top:0;width:52px;">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">명</span>
                     </div>
+                    <label id="${idPrefix}AltWrap4" title="앞 공정과 둘 중 한 라인에서 작업 (예: 도장-B 또는 도장-A)" style="display:${_altPossible(4) ? 'flex' : 'none'};align-items:center;gap:4px;white-space:nowrap;font-size:0.8rem;font-weight:600;color:#7c3aed;cursor:pointer;">
+                        <input type="checkbox" id="${idPrefix}Alt4" ${_altPossible(4) && p.processAlt4 ? 'checked' : ''} onchange="SettingsModule.onProductProcessChange('${idPrefix}')">
+                        제조공정-3 대체 라인
+                    </label>
                     <button type="button" class="btn btn-sm btn-danger" style="height:38px; padding:0 10px;" onclick="SettingsModule.removeProcessRow('${idPrefix}', 4)">
                         <span class="material-symbols-outlined" style="font-size:18px;">remove</span>
                     </button>
@@ -2688,12 +2703,39 @@ const SettingsModule = (function() {
         updateProductInjInfo(idPrefix);
     }
 
+    /* 대체 라인 — 앞 칸과 다른 도장 라인(도장-A ↔ 도장-B)일 때만 '둘 중 한 라인'으로 표시할 수 있다.
+       데이터는 process1~4 그대로 두고 processAlt{n}=true 만 남긴다 (라인별 CVT 조회는 기존대로 동작). */
+    function _isAltPaintPair(prevProc, proc) {
+        const lines = ['도장-A', '도장-B'];
+        return lines.includes(prevProc) && lines.includes(proc) && prevProc !== proc;
+    }
+
+    function _isProductAltSlot(p, n) {
+        return !!(p && n >= 2 && p['processAlt' + n] && _isAltPaintPair(p['process' + (n - 1)], p['process' + n]));
+    }
+
+    function _isFormAltSlot(prefix, n) {
+        if (n < 2) return false;
+        const g = id => (document.getElementById(id) || {}).value || '';
+        const box = document.getElementById(`${prefix}Alt${n}`);
+        return !!(box && box.checked && _isAltPaintPair(g(`${prefix}Process${n - 1}`), g(`${prefix}Process${n}`)));
+    }
+
     /* 제조공정 셀렉트 변경 시 도장-A/B 컬러 행 표시/숨김 + 단계 수 업데이트 */
     const _DEFAULT_WORKERS = { '도장-A': '6', '도장-B': '10', '레이저': '3', '레이져': '3' };
 
     function onProductProcessChange(prefix) {
         const g = id => (document.getElementById(id) || {}).value || '';
-        const procs = [1,2,3,4].map(i => g(`${prefix}Process${i}`)).filter(Boolean);
+        const allProcs = [1,2,3,4].map(i => g(`${prefix}Process${i}`));
+        // 대체 라인 체크는 앞 칸과 다른 도장 라인일 때만 보인다. 조건이 깨지면 체크도 푼다.
+        [2,3,4].forEach(n => {
+            const wrap = document.getElementById(`${prefix}AltWrap${n}`);
+            const box = document.getElementById(`${prefix}Alt${n}`);
+            const ok = _isAltPaintPair(allProcs[n - 2], allProcs[n - 1]);
+            if (wrap) wrap.style.display = ok ? 'flex' : 'none';
+            if (box && !ok) box.checked = false;
+        });
+        const procs = allProcs.filter((proc, i) => proc && !_isFormAltSlot(prefix, i + 1));
         const hasA = procs.includes('도장-A');
         const hasB = procs.includes('도장-B');
         const paintCounts = procs.reduce((counts, proc) => {
@@ -2812,6 +2854,8 @@ const SettingsModule = (function() {
             if (sel) sel.value = '';
             if (cvt) cvt.value = '';
             if (ct)  ct.value = '';
+            const alt = document.getElementById(`${prefix}Alt${i}`);
+            if (alt) alt.checked = false;
             const row = document.getElementById(`${prefix}Row${i}`);
             if (row) row.style.setProperty('display', 'none', 'important');
         }
@@ -2854,6 +2898,9 @@ const SettingsModule = (function() {
             worker2: _normalizeProcess(g(`${prefix}Process2`).trim()) ? g(`${prefix}Worker2`).trim() : '',
             worker3: _normalizeProcess(g(`${prefix}Process3`).trim()) ? g(`${prefix}Worker3`).trim() : '',
             worker4: _normalizeProcess(g(`${prefix}Process4`).trim()) ? g(`${prefix}Worker4`).trim() : '',
+            processAlt2: _isFormAltSlot(prefix, 2),
+            processAlt3: _isFormAltSlot(prefix, 3),
+            processAlt4: _isFormAltSlot(prefix, 4),
             appearanceCvt: g(`${prefix}AppearanceCvt`).trim(),
             appearanceCt: g(`${prefix}AppearanceCt`).trim(),
             appearanceWorkers: '1', // 외관검사 CVT/C.TIME은 항상 1인 기준
@@ -3226,7 +3273,8 @@ const SettingsModule = (function() {
             if (!proc) return '';
             const cvt = p['cvt' + n] || '-';
             const ct = p['ct' + n] || '-';
-            return `<span class="badge badge-info" style="margin:0 4px 4px 0;white-space:nowrap;">${esc(proc)} <span style="opacity:0.75;">${esc(cvt)}|${esc(ct)}</span></span>`;
+            const orTag = _isProductAltSlot(p, n) ? '<span style="color:#7c3aed;font-weight:700;font-size:0.75rem;margin-right:4px;">또는</span>' : '';
+            return `${orTag}<span class="badge badge-info" style="margin:0 4px 4px 0;white-space:nowrap;">${esc(proc)} <span style="opacity:0.75;">${esc(cvt)}|${esc(ct)}</span></span>`;
         }).filter(Boolean).join('');
         const paintHtml = (Array.isArray(p.paintMaterials) ? p.paintMaterials : []).length
             ? (p.paintMaterials || []).map(row => {

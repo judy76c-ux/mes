@@ -782,11 +782,15 @@ var JigModule = (function () {
         return !!target && _jigPartNames(jig).includes(target);
     }
 
+    // 실적 → 지그 찾기. 대표 라인이 같은 지그 → 적용 라인이 같은 지그 → (A/B 둘 다 도장하는 품목) 같은 차종·품명 지그 순.
+    // 라인별 지그가 따로 있으면 그 지그로, 하나뿐이면 어느 라인 실적이든 그 지그에 누적된다.
     function _findJigForProduct(jigs, carModel, partName, line) {
         const car = String(carModel || '').trim();
-        return (jigs || []).find(j =>
+        const list = jigs || [];
+        return list.find(j =>
             _jigCarKeys(j).indexOf(car) >= 0 && j.line === line && _jigMatchesPart(j, partName)
-        );
+        ) || list.find(j => _jigMatchesWorkJob(j, { car: car, part: partName, line: line }))
+          || list.find(j => _jigMatchesWorkJob(j, { car: car, part: partName, line: null }));
     }
 
     function _jigMatchesWorkJob(jig, job) {
@@ -866,12 +870,12 @@ var JigModule = (function () {
         return Object.keys(hp).reduce(function (s, k) { return s + (Number(hp[k]) || 0); }, 0);
     }
 
-    function _cvtForPart(carModel, partName, jig) {
-        let cvt = _getProductCvt(carModel, partName);
+    function _cvtForPart(carModel, partName, jig, line) {
+        let cvt = _getProductCvt(carModel, partName, line);
         if (cvt) return cvt;
         const names = _jigPartNames(jig);
         for (let i = 0; i < names.length; i++) {
-            cvt = _getProductCvt(carModel, names[i]);
+            cvt = _getProductCvt(carModel, names[i], line);
             if (cvt) return cvt;
         }
         return 0;
@@ -879,7 +883,7 @@ var JigModule = (function () {
 
     function _qtyToJigUse(qty, carModel, partName, line, jig) {
         const q = Number(qty) || 0;
-        const cvt = _cvtForPart(carModel, partName, jig);
+        const cvt = _cvtForPart(carModel, partName, jig, line);
         if (!line || !cvt || q <= 0) return 0;
         return _calcUseCount(Math.ceil(q / cvt), line);
     }
@@ -947,9 +951,7 @@ var JigModule = (function () {
             const line = _normalizeLine(plan.line);
             const qty = Number(plan.planQty) || _sumHourlyPlanQty(plan);
             if (!qty) return;
-            const jig = (jigs || []).find(function (j) {
-                return _jigMatchesWorkJob(j, { car: plan.carModel, part: plan.partName, line: line });
-            });
+            const jig = _findJigForProduct(jigs, plan.carModel, plan.partName, line);
             if (!jig) return;
             const dayUse = _qtyToJigUse(qty, plan.carModel, plan.partName, line, jig);
             if (!dayUse) return;
@@ -1035,11 +1037,9 @@ var JigModule = (function () {
             if (String(w.date || '').slice(0, 10) !== today) return;
             if (w.id && countedWorkIds[w.id]) return;
             const line = _normalizeLine(w.line);
-            const jig = (jigs || []).find(function (j) {
-                return _jigMatchesWorkJob(j, { car: w.carModel, part: w.partName, line: line });
-            });
+            const jig = _findJigForProduct(jigs, w.carModel, w.partName, line);
             if (!jig) return;
-            const cvt = _getProductCvt(w.carModel, w.partName);
+            const cvt = _getProductCvt(w.carModel, w.partName, line);
             const inputQty = Number(w.inputQty) || 0;
             if (!line || !cvt || !inputQty) return;
             const spindle = Math.ceil(inputQty / cvt);
@@ -1212,7 +1212,7 @@ var JigModule = (function () {
             const work = _paintingWorkById(log.paintingWorkId);
             const inputQty = work ? (Number(work.inputQty) || 0) : 0;
             const productionQty = work ? (Number(work.productionQty) || Number(work.inputQty) || 0) : 0;
-            const cvt = work ? _getProductCvt(work.carModel, work.partName) : 0;
+            const cvt = work ? _getProductCvt(work.carModel, work.partName, _normalizeLine(work.line)) : 0;
             const spindle = (work && cvt && inputQty) ? Math.ceil(inputQty / cvt) : 0;
             const lotText = _workLotText(work);
             const sourceLabel = _isCountAdjustLog(log)
@@ -1902,7 +1902,11 @@ var JigModule = (function () {
         });
         const todayJobs = _todayPaintingJobs();
         const todayAll = filtered.filter(function (j) {
-            return todayJobs.some(function (job) { return _jigMatchesWorkJob(j, job); });
+            return todayJobs.some(function (job) {
+                if (_jigMatchesWorkJob(j, job)) return true;
+                const hit = _findJigForProduct(Storage.getAll(STORE) || [], job.car, job.part, job.line);
+                return !!hit && hit.id === j.id;
+            });
         });
         const todayAllIds = {};
         todayAll.forEach(function (j) { todayAllIds[j.id] = true; });
@@ -3873,7 +3877,9 @@ var JigModule = (function () {
             partAliases,
             carAliases,
             merged: partAliases.length > 1 || carAliases.length > 0,
-            line: prev.line || _lineForMaster(carModel, partName),
+            // 적용 라인을 고르면 대표 라인(A/B라인)도 따라 바꾼다 — 실적 매칭·화면 표시가 이 값을 쓴다.
+            line: (appliedLines.length && _normalizeLine(_baseProcessLine(appliedLines[0])))
+                || prev.line || _lineForMaster(carModel, partName),
             initialThicknessMm: initialThicknessMm || 0,
             thicknessPointMm: thicknessPointMm,
             filmThicknessMm,
@@ -4790,9 +4796,15 @@ var JigModule = (function () {
         return Math.round(spindle / cycle);
     }
 
-    function _getProductCvt(carModel, partName) {
+    // line을 주면 그 라인 도장 공정의 CVT를 쓴다 (A/B 둘 다 도장하는 품목은 라인마다 CVT가 다르다).
+    function _getProductCvt(carModel, partName, line) {
         const prod = (Storage.getAll(DB.STORES.PRODUCTS) || []).find(p => p.carModel === carModel && p.partName === partName);
         if (!prod) return 0;
+        if (line) {
+            for (let i = 1; i <= 4; i++) {
+                if (_lineFromProcessValue(prod['process' + i]) === line && Number(prod['cvt' + i])) return Number(prod['cvt' + i]);
+            }
+        }
         for (let i = 1; i <= 4; i++) {
             const proc = String(prod['process' + i] || '').toLowerCase();
             if (proc.includes('도장') || proc.includes('paint')) return Number(prod['cvt' + i]) || 0;
@@ -4824,7 +4836,7 @@ var JigModule = (function () {
         if (!work) return null;
         const line = _normalizeLine(work.line);
         if (!line) return null;
-        const cvt = _getProductCvt(work.carModel, work.partName);
+        const cvt = _getProductCvt(work.carModel, work.partName, line);
         const inputQty = Number(work.inputQty) || 0;
         if (!cvt || !inputQty) return null;
         const jig = _findJigForProduct(Storage.getAll(STORE) || [], work.carModel, work.partName, line);
@@ -4904,7 +4916,7 @@ var JigModule = (function () {
             let skipped = 0;
             for (const work of works) {
                 const line = _normalizeLine(work.line);
-                const cvt = _getProductCvt(work.carModel, work.partName);
+                const cvt = _getProductCvt(work.carModel, work.partName, line);
                 const inputQty = Number(work.inputQty) || 0;
                 if (!line || !cvt || !inputQty) { skipped++; continue; }
                 const spindle = Math.ceil(inputQty / cvt);
