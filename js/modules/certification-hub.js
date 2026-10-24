@@ -992,11 +992,13 @@ var CertMultiskillEvalModule = (function () {
 ════════════════════════════════════════════════════════════════════ */
 var CertMultiskillAnalysisModule = (function () {
     const KEY = 'cert_multiskill_analysis_v1';
+    const PROCESS_KEY = 'cert_multiskill_processes_v1';
     const C = CertCommon;
-    const DEFAULT_PROCESSES = ['P1', 'P2', '하우징커버 조립 설비', '자재', '포장/외관 검사'];
+    const DEFAULT_PROCESSES = ['하우징커버 조립 설비', '자재', '포장/외관 검사'];
 
     async function _getProcesses(rows) {
-        const set = new Set(DEFAULT_PROCESSES);
+        const saved = await C.load(PROCESS_KEY);
+        const set = new Set(saved.length ? saved : DEFAULT_PROCESSES);
         rows.forEach(function (r) { Object.keys(r.grades || {}).forEach(function (p) { set.add(p); }); });
         return Array.from(set);
     }
@@ -1035,7 +1037,7 @@ var CertMultiskillAnalysisModule = (function () {
 
         container.innerHTML = `
             <div class="fade-in-up">
-                ${CertProcessUI.renderSection('cert-multiskill-analysis', '<button class="btn btn-primary btn-sm" onclick="CertMultiskillAnalysisModule.openModal()"><span class="material-symbols-outlined">add</span> 작업자 등록</button>')}
+                ${CertProcessUI.renderSection('cert-multiskill-analysis', '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-outline btn-sm" onclick="CertMultiskillAnalysisModule.openProcessModal()"><span class="material-symbols-outlined">list_alt</span> 공정명 관리</button><button class="btn btn-primary btn-sm" onclick="CertMultiskillAnalysisModule.openModal()"><span class="material-symbols-outlined">add</span> 작업자 등록</button></div>')}
                 <div class="card">
                     <div class="card-body">
                         ${legend}
@@ -1060,7 +1062,8 @@ var CertMultiskillAnalysisModule = (function () {
         const rows = await C.load(KEY);
         const r = id ? rows.find(function (x) { return x.id === id; }) : null;
         const grades = (r && r.grades) || {};
-        const procRows = DEFAULT_PROCESSES.map(function (p) {
+        const processes = await _getProcesses(rows);
+        const procRows = processes.map(function (p) {
             const val = grades[p] || '';
             return `
                 <div style="display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--border-color);">
@@ -1087,6 +1090,56 @@ var CertMultiskillAnalysisModule = (function () {
              <button class="btn btn-primary" onclick="CertMultiskillAnalysisModule.save('${id || ''}')">저장</button>`,
             'lg'
         );
+    }
+
+    async function openProcessModal() {
+        const rows = await C.load(KEY);
+        const processes = await _getProcesses(rows);
+        const items = processes.map(function (p) {
+            const used = rows.some(function (r) { return Object.prototype.hasOwnProperty.call(r.grades || {}, p); });
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-bottom:1px solid var(--border-color);">
+                <span>${C.esc(p)}${used ? ' <small style="color:var(--text-muted);">(사용 중)</small>' : ''}</span>
+                <button class="btn btn-xs btn-danger" onclick="CertMultiskillAnalysisModule.removeProcess('${C.js(p)}')">삭제</button>
+            </div>`;
+        }).join('');
+        UIUtils.showModal('공정명 관리', `
+            <p style="margin:0 0 12px;color:var(--text-muted);font-size:.84rem;">등록한 공정명이 작업자별 다기능 등급 항목으로 표시됩니다.</p>
+            <div style="display:flex;gap:8px;margin-bottom:12px;">
+                <input class="form-input" id="maProcessName" placeholder="예: 도장-A, 사출 1호기" maxlength="80">
+                <button class="btn btn-primary" onclick="CertMultiskillAnalysisModule.saveProcess()">등록</button>
+            </div>
+            <div style="border:1px solid var(--border-color);border-radius:8px;overflow:hidden;">${items || '<div style="padding:18px;text-align:center;color:var(--text-muted);">등록된 공정명이 없습니다.</div>'}</div>
+        `, '<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>', 'sm');
+    }
+
+    async function saveProcess() {
+        const input = document.getElementById('maProcessName');
+        const name = (input && input.value || '').trim();
+        if (!name) { UIUtils.toast('공정명을 입력하세요.', 'warning'); return; }
+        const rows = await C.load(KEY);
+        const processes = await _getProcesses(rows);
+        if (processes.some(function (p) { return p.toLowerCase() === name.toLowerCase(); })) {
+            UIUtils.toast('이미 등록된 공정명입니다.', 'warning'); return;
+        }
+        processes.push(name);
+        await C.save(PROCESS_KEY, processes);
+        UIUtils.toast('공정명이 등록되었습니다.', 'success');
+        await openProcessModal();
+    }
+
+    async function removeProcess(name) {
+        const rows = await C.load(KEY);
+        const used = rows.some(function (r) { return Object.prototype.hasOwnProperty.call(r.grades || {}, name); });
+        if (used) {
+            UIUtils.toast('기존 평가 데이터에 사용 중인 공정명은 삭제할 수 없습니다.', 'warning');
+            return;
+        }
+        const message = '이 공정명을 삭제하시겠습니까?';
+        UIUtils.confirm(message, async function () {
+            const processes = (await _getProcesses(rows)).filter(function (p) { return p !== name; });
+            await C.save(PROCESS_KEY, processes);
+            await openProcessModal();
+        });
     }
 
     async function save(id) {
@@ -1122,7 +1175,8 @@ var CertMultiskillAnalysisModule = (function () {
         });
     }
 
-    return { render: render, init: render, openModal: openModal, save: save, remove: remove };
+    return { render: render, init: render, openModal: openModal, save: save, remove: remove,
+        openProcessModal: openProcessModal, saveProcess: saveProcess, removeProcess: removeProcess };
 })();
 
 /* ════════════════════════════════════════════════════════════════════

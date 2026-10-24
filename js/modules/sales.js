@@ -1387,9 +1387,6 @@ var SalesDeliveryPlanModule = (function() {
                         <button class="btn btn-primary" onclick="SalesDeliveryPlanModule.openAddModal()">
                             <span class="material-symbols-outlined">grid_on</span> 차종별 등록
                         </button>
-                        <button class="btn btn-outline" onclick="SalesDeliveryPlanModule.openExcelUploadModal()">
-                            <span class="material-symbols-outlined">upload_file</span> 납품등록 (엑셀)
-                        </button>
                     </div>
                 </div>
 

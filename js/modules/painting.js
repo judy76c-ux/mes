@@ -1061,6 +1061,10 @@ const PaintingWorkModule = (function() {
     let _autoInboundTimer = null;
     let _qualityIssueWatchTimer = null;
     let _qualityIssueWatchLoading = false;
+    // 초기 우선 로딩이 일시적으로 실패하면 Storage가 빈 배열을 유지할 수 있다.
+    // 페이지에서는 그 빈 배열을 곧바로 0건으로 확정하지 않고, 스토어 재조회가
+    // 끝날 때까지 같은 요청을 합쳐 한 번만 재시도한다.
+    let _workStoreReloadPromise = null;
 
     function _normalizePaintLine(line) {
         var s = String(line || '').trim();
@@ -3694,7 +3698,8 @@ const PaintingWorkModule = (function() {
         const start = (startEl && startEl.value) ? startEl.value : UIUtils.daysAgo(7);
         const end = (endEl && endEl.value) ? endEl.value : UIUtils.daysAgo(0);
 
-        return Storage.getAll(STORE)
+        const allWorks = Storage.getAll(STORE);
+        return (Array.isArray(allWorks) ? allWorks : [])
             .filter(d => {
                 // 도장작업일(date) 또는 등록일(registeredAt) 중 하나라도 기간에 들어가면 표시
                 // (예전엔 registeredAt만 봐서 작업일은 7/30인데 등록이 7/31이면 목록에서 사라짐)
@@ -3714,6 +3719,35 @@ const PaintingWorkModule = (function() {
                 const dc = (b.date || '').localeCompare(a.date || '');
                 return dc !== 0 ? dc : (b.startTime || '').localeCompare(a.startTime || '');
             });
+    }
+
+    async function _ensureWorkStoreReady() {
+        if (typeof Storage === 'undefined') return;
+        const waitBounded = function (promise, timeoutMs) {
+            return Promise.race([
+                Promise.resolve(promise),
+                new Promise(function (resolve) { setTimeout(resolve, timeoutMs); })
+            ]);
+        };
+        // 캐시가 이미 있으면 초기화 완료 플래그보다 캐시를 우선 사용한다.
+        // 네트워크 재조회가 목록 표시를 막지 않도록 모든 대기는 제한한다.
+        if (typeof Storage.getAll === 'function') {
+            const cached = Storage.getAll(STORE);
+            if (Array.isArray(cached) && cached.length) return;
+        }
+        if (typeof Storage.waitForInitialData === 'function') {
+            try { await waitBounded(Storage.waitForInitialData(), 1500); } catch (e) {}
+        }
+        if (typeof Storage.isStoreReady !== 'function' || Storage.isStoreReady(STORE)) return;
+        if (typeof Storage.refresh !== 'function') return;
+        if (!_workStoreReloadPromise) {
+            _workStoreReloadPromise = waitBounded(Storage.refresh(STORE), 5000)
+                .catch(function (e) {
+                    console.warn('[PaintingWorkModule] 작업 실적 스토어 재조회 실패:', e);
+                })
+                .finally(function () { _workStoreReloadPromise = null; });
+        }
+        await _workStoreReloadPromise;
     }
 
     function updateWorkPartFilter(shouldRenderList) {
@@ -4099,6 +4133,11 @@ const PaintingWorkModule = (function() {
     }
 
     async function renderWorkList() {
+        const suffixForCurrentLine = _lineDomSuffix(_currentLine);
+        const loadingCount = document.getElementById('pwWorkCount' + suffixForCurrentLine);
+        if (loadingCount) loadingCount.textContent = '조회 중…';
+        await _ensureWorkStoreReady();
+
         // "레이져대기입고" 배지 판정에 필요한 확인 캐시를 먼저 채워둔다(없으면 항상 미확인으로 보임).
         if (typeof LaserStandbyModule !== 'undefined' && typeof LaserStandbyModule.ensureInboundConfirmLoaded === 'function') {
             try { await LaserStandbyModule.ensureInboundConfirmLoaded(); } catch (e) { console.warn('[PaintingWorkModule] laser inbound confirm preload failed:', e); }

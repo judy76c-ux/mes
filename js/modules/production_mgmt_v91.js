@@ -2452,9 +2452,9 @@ var ProdStandardsModule = (function() {
         const body = `
             <div>
                 ${imgData
-                    ? `<div style="text-align:center;">
+                    ? `<div style="height:calc(96vh - 130px);min-height:320px;display:flex;align-items:center;justify-content:center;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;box-sizing:border-box;">
                            <img src="${imgData}" alt="${_esc(def.title)}"
-                               style="max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;">
+                               style="width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;border:1px solid #e2e8f0;border-radius:4px;">
                        </div>`
                     : `<div style="min-height:260px;display:flex;align-items:center;justify-content:center;color:#94a3b8;
                                border:2px dashed #e2e8f0;border-radius:8px;">
@@ -2468,7 +2468,7 @@ var ProdStandardsModule = (function() {
             def.title,
             body,
             `${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
-            'xl'
+            'xxxl'
         );
     }
 
@@ -4270,7 +4270,7 @@ var ProdStandardsModule = (function() {
                     </span>
                 </div>` : ''}
                 <div ${dropAttrs(process, station)}
-                    style="display:flex;flex-wrap:wrap;gap:4px;
+                    style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;align-items:stretch;
                            ${_processStandardMoveEdit ? 'min-height:40px;outline:1px dashed rgba(37,99,235,.22);outline-offset:3px;border-radius:6px;padding:4px;' : ''}">
                     ${(standards || []).map(std => renderStd(std, process, station)).join('')}
                 </div>
@@ -4304,7 +4304,7 @@ var ProdStandardsModule = (function() {
                         ${_processStandardMoveEdit ? `<button type="button" onclick="event.stopPropagation();ProdStandardsModule._openProcessStandardAddMenu('도장(공통)','공통')"
                             style="border:1px dashed #0d9488;background:#fff;color:#0f766e;border-radius:5px;padding:3px 8px;font-size:10px;font-weight:800;cursor:pointer;">+ 공통 기준서</button>` : ''}
                     </div>
-                    <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;align-items:stretch;">
                         ${paintCommonStandards.map(std => renderStd(std, PAINT_COMMON_PROCESS, PAINT_COMMON_STATION, true)).join('')
                             || '<span style="font-size:.7rem;color:#94a3b8;">등록된 공통 기준서가 없습니다.</span>'}
                     </div>
@@ -4380,7 +4380,7 @@ var ProdStandardsModule = (function() {
                                 </button>` : ''}
                             </div>
                             <div ${dropAttrs(group.process, st.station)}
-                                style="display:flex;flex-wrap:wrap;gap:4px;align-items:flex-start;
+                                style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;align-items:stretch;
                                        ${_processStandardMoveEdit ? 'min-height:36px;outline:1px dashed rgba(37,99,235,.22);outline-offset:3px;border-radius:8px;padding:4px;' : ''}">
                                 ${st.standards.map(std => renderStd(std, group.process, st.station)).join('')}
                             </div>
@@ -26142,6 +26142,49 @@ var ProdQualityModule = (function() {
             .filter(Boolean);
     }
 
+    function _itemHasGlossManagement(item = {}) {
+        const key = String(item.key || '');
+        const label = String(item.label || '');
+        return key === 'gloss' || /광택|gloss/i.test(`${key} ${label}`);
+    }
+
+    /** 초중종물 품목별 기준 — 광택 관리 대상 차종·품명 목록 (양산품만) */
+    function getGlossManagedCatalog(filterCar = '') {
+        const expanded = _paintProcessProductRows(filterCar, { massProductionOnly: true });
+        const managed = expanded.filter(p => {
+            const items = _productSpecItems(p.carModel, p.partName, p.color, {
+                fallbackToMaster: false,
+                paintProcess: p.paintProcess || '',
+                fallbackColors: p.fallbackColors || []
+            });
+            return items.some(_itemHasGlossManagement);
+        });
+        const byCar = {};
+        managed.forEach(p => {
+            if (!byCar[p.carModel]) byCar[p.carModel] = { carModel: p.carModel, parts: [] };
+            const items = _productSpecItems(p.carModel, p.partName, p.color, {
+                fallbackToMaster: false,
+                paintProcess: p.paintProcess || '',
+                fallbackColors: p.fallbackColors || []
+            }).filter(_itemHasGlossManagement);
+            byCar[p.carModel].parts.push({
+                partName: p.partName,
+                color: p.color,
+                paintProcess: p.paintProcess || '',
+                line: p.paintProcess || '',
+                itemType: p.itemType || '',
+                glossItemLabels: items.map(i => i.label || i.key).filter(Boolean)
+            });
+        });
+        Object.values(byCar).forEach(g => {
+            g.parts.sort((a, b) => a.partName.localeCompare(b.partName, 'ko') || a.paintProcess.localeCompare(b.paintProcess, 'ko'));
+        });
+        const productsForCars = Storage.getAll(DB.STORES.PRODUCTS) || [];
+        return UIUtils.sortCarModels(Object.keys(byCar), productsForCars)
+            .map(car => byCar[car])
+            .filter(Boolean);
+    }
+
     /**
      * 제조관리 표준 > 색차/광택 기준서 — 초중종물 품목별 기준을 차종·컬러 단위로 묶는다.
      * 도장 공정 제품(품목별 기준 목록과 같은 공정별 컬러 해석)을 기준으로 행을 만들고,
@@ -26223,8 +26266,8 @@ var ProdQualityModule = (function() {
                 if (month && d.slice(0, 7) !== month) return false;
                 if (start && d < start) return false;
                 if (end && d > end) return false;
-                if (car && r.carModel !== car) return false;
-                if (part && r.partName !== part) return false;
+                if (car && !_sameHistoryLookup(r.carModel, car)) return false;
+                if (part && !_sameHistoryLookup(r.partName, part)) return false;
                 return true;
             })
             .sort((a, b) => String(b.recordDate || b.date || '').localeCompare(String(a.recordDate || a.date || '')))
@@ -26259,13 +26302,88 @@ var ProdQualityModule = (function() {
             if (lot) return lot;
         }
         // 같은 날·차종·품명·컬러의 도장 작업일지에서 사출 LOT 탐색
+        return lotOfWork(_sameDayMeasureWork(record));
+    }
+
+    function _sameDayMeasureWork(record = {}) {
         const d = String(record.date || record.recordDate || '').slice(0, 10);
-        if (!d) return '';
+        if (!d) return null;
         const key = [d, _normText(record.carModel), _normText(record.partName), _normText(record.color)].join('|').toLowerCase();
-        const w = (Storage.getAll(PAINT_WORK_STORE) || []).find(x =>
+        return (Storage.getAll(PAINT_WORK_STORE) || []).find(x =>
             [String(x.date || '').slice(0, 10), _normText(x.carModel), _normText(x.partName), _normText(x.color)].join('|').toLowerCase() === key
-        );
-        return lotOfWork(w);
+        ) || null;
+    }
+
+    // 측정 기록의 사출 LOT → 사출 수입검사 연결 [{ lot, inspId, inspDate }]
+    // 1) 연결된 도장 작업일지 trace(입고 시 확정된 계보) 2) 같은 차종·LOT 수입검사 조회
+    function resolveMeasureInjLinks(record = {}) {
+        const lots = _resolveHistoryInjLot(record).split(/[,\s/]+/).map(s => s.trim()).filter(Boolean);
+        if (!lots.length) return [];
+        const issue = record.issueId ? Storage.getById(STORE, record.issueId) : null;
+        const work = (issue && issue.workId ? Storage.getById(PAINT_WORK_STORE, issue.workId) : null)
+            || _sameDayMeasureWork(record);
+        // 서버 왕복 후 배열이 {"0":..} 객체로 저장된 기록도 있어 값 목록으로 편다
+        const tracedRaw = (work && typeof Trace !== 'undefined') ? Trace.of(work).injLots : null;
+        const traced = Array.isArray(tracedRaw) ? tracedRaw
+            : (tracedRaw && typeof tracedRaw === 'object' ? Object.values(tracedRaw) : []);
+        const measureDate = String(record.date || record.recordDate || '').slice(0, 10);
+        const partLower = _normText(record.partName).toLowerCase();
+        // 사출 품명(LH/RH 등)이 도장 품명에 단어로 들어 있으면 같은 품목으로 본다
+        const partHit = insp => {
+            const injPart = _normText(insp.partName).toLowerCase();
+            return !!injPart && (partLower === injPart || new RegExp('(^|[^a-z0-9])' + injPart.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9]|$)').test(partLower));
+        };
+        const carInsp = (Storage.getAll(DB.STORES.INJECTION_INSPECTIONS) || [])
+            .filter(insp => _normText(insp.carModel) === _normText(record.carModel));
+        // 도장 작업일지에 투입 사출 품명(injPartName·lots[].partName)이 있으면 그 품명 검사만 연결.
+        // 없으면 이 차종 수입검사가 품명(LH/RH)으로 구분돼 있을 때 같은 품명 검사만 — 다른 품목 오연결 방지
+        const injParts = new Set([
+            work && work.injPartName,
+            ...((work && Array.isArray(work.lots)) ? work.lots.map(l => l && l.partName) : []),
+            ...traced.map(r => r && r.partName)
+        ].map(v => _normText(v).toLowerCase()).filter(Boolean));
+        const partScoped = !injParts.size && carInsp.some(partHit);
+        const partOk = insp => injParts.size
+            ? injParts.has(_normText(insp.partName).toLowerCase())
+            : (!partScoped || partHit(insp));
+        return lots.map(lot => {
+            const t = traced.find(r => String(r.lot || '') === lot && r.inspId);
+            if (t) return { lot, inspId: t.inspId, inspDate: String(t.inspDate || '').slice(0, 10) };
+            const hits = carInsp.filter(insp => {
+                if (!partOk(insp)) return false;
+                const rows = (insp.lots && insp.lots.length) ? insp.lots : [{ lotNo: insp.lotNo }];
+                return rows.some(l => _normText(l && l.lotNo) === lot);
+            }).map(insp => {
+                const d = String(insp.date || '').slice(0, 10);
+                return { insp, d, score: (!measureDate || d <= measureDate ? 2 : 0) };
+            }).sort((a, b) => b.score - a.score || b.d.localeCompare(a.d));
+            if (hits[0]) return { lot, inspId: hits[0].insp.id, inspDate: hits[0].d };
+            const inv = _inhouseInjReceipt(record, lot, injParts, partHit, measureDate);
+            return inv ? { lot, inspId: '', inspDate: '', invId: inv.id, invDate: String(inv.date || '').slice(0, 10) }
+                : { lot, inspId: '', inspDate: '' };
+        });
+    }
+
+    // 사내 사출품은 수입검사가 없어 사출 창고 입고 기록으로 연결 — 측정일 이전 입고 중 가장 최근.
+    // 도장현장 반납·일괄 현재고 보정은 원래 입고가 아니라 제외
+    function _inhouseInjReceipt(record, lot, injParts, partHit, measureDate) {
+        const mats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
+        const isInhouse = r => _normText(r.supplier) === '사내'
+            || _normText((mats.find(m => m.id === r.injMaterialId) || {}).supplier) === '사내';
+        const hits = (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || []).filter(r => {
+            if (r.type !== '입고' || r._deleted) return false;
+            if (/반납|일괄 현재고 보정/.test(String(r.source || ''))) return false;
+            if (_normText(r.carModel) !== _normText(record.carModel)) return false;
+            const p = _normText(r.partName).toLowerCase();
+            if (injParts.size ? !injParts.has(p) : !partHit(r)) return false;
+            if (!isInhouse(r)) return false;
+            const rows = (r.lots && r.lots.length) ? r.lots : [{ lotNo: r.lotNo }];
+            return rows.some(l => _normText(l && l.lotNo) === lot);
+        }).map(r => {
+            const d = String(r.date || '').slice(0, 10);
+            return { r, d, score: (!measureDate || d <= measureDate ? 2 : 0) };
+        }).sort((a, b) => b.score - a.score || b.d.localeCompare(a.d));
+        return hits[0] ? hits[0].r : null;
     }
 
     // 이력 행의 '기준' — 저장 당시 기준이 비어 있던(발행 시점에 품목별 기준 미설정) 기록은
@@ -26392,6 +26510,18 @@ var ProdQualityModule = (function() {
 
     function _normText(v) {
         return String(v || '').trim();
+    }
+
+    // 초중종물 이력과 제품 마스터의 차종·품명 표기가 공백/대시 차이로
+    // 달라도 같은 품목으로 조회되도록 비교용 키만 정규화한다.
+    function _historyLookupKey(v) {
+        return _normText(v)
+            .replace(/[\s\u3000]+/g, '')
+            .replace(/[‐‑‒–—−]/g, '-');
+    }
+
+    function _sameHistoryLookup(a, b) {
+        return _historyLookupKey(a) === _historyLookupKey(b);
     }
 
     // 도장 공정별 컬러 해석: 목록(_expandDualProcess)과 동일하게 paintColorA/B를 우선 사용.
@@ -29370,9 +29500,11 @@ window.addEventListener('afterprint', () => {
         ,saveMeasureRecord
         ,removeMeasureFilmData
         ,getMeasureHistoryRows
+        ,resolveMeasureInjLinks
         ,getColorManagedCatalog
         ,getColorGlossStandardRows
         ,getFilmManagedCatalog
+        ,getGlossManagedCatalog
         ,openMeasureHistory
         ,renderMeasureHistoryTable
         ,applyPreset
@@ -37099,10 +37231,14 @@ var ProdSpcModule = (function() {
         4: { A2: 0.729, D3: 0,     D4: 2.282 },
         5: { A2: 0.577, D3: 0,     D4: 2.115 },
     };
+    // X̄ 평균 관리범위 완화 배율. 경계값 주변의 과도한 이탈 판정을 줄이되,
+    // R(범위) 관리한계와 제품 규격(상·하한)은 기존 기준을 유지한다.
+    const XBAR_LIMIT_RELAX_FACTOR = 6.0;
 
     let _xbarChart = null;
     let _rChart    = null;
     let _filmCharts = {};
+    const _statsContexts = {};
     let _activeCategory = null;
 
     const FILM_LAYER_KEYS = ['film_under', 'film_top'];
@@ -37230,6 +37366,20 @@ var ProdSpcModule = (function() {
             idPrefix: 'spcFilmCar',
             selectCar: 'selectFilmCar',
             selectPart: 'selectFilmPart'
+        },
+        gloss: {
+            kind: 'gloss',
+            accent: '#f59e0b',
+            listTitle: '광택 관리 차종 · 품명',
+            listSummary: '양산 · 광택 관리',
+            emptyIcon: 'blur_on',
+            emptyTitle: '양산 차종 중 광택 관리 대상 품명이 없습니다.',
+            emptyHint: '초중종물 관리 → 품목별 기준에서 광택 항목을 설정하세요.',
+            carOptAll: '전체 (양산 · 광택 관리)',
+            infoHtml: '<strong>광택 SPC</strong> — <strong>양산</strong> 차종 중 광택 관리 품명만 표시합니다.',
+            idPrefix: 'spcGlossCar',
+            selectCar: 'selectGlossCar',
+            selectPart: 'selectGlossPart'
         }
     };
 
@@ -37239,6 +37389,9 @@ var ProdSpcModule = (function() {
         }
         if (categoryKey === 'film' && typeof ProdQualityModule !== 'undefined' && ProdQualityModule.getFilmManagedCatalog) {
             return ProdQualityModule.getFilmManagedCatalog(filterCar);
+        }
+        if (categoryKey === 'gloss' && typeof ProdQualityModule !== 'undefined' && ProdQualityModule.getGlossManagedCatalog) {
+            return ProdQualityModule.getGlossManagedCatalog(filterCar);
         }
         return [];
     }
@@ -37280,9 +37433,13 @@ var ProdSpcModule = (function() {
         return _managedCarOptions('film', sel, includeAll);
     }
 
+    function _glossManagedCarOptions(sel, includeAll) {
+        return _managedCarOptions('gloss', sel, includeAll);
+    }
+
     function _managedPartOptions(categoryKey, car, selToken) {
         const group = _managedCatalog(categoryKey).find(g => g.carModel === car);
-        const label = categoryKey === 'film' ? '도막 관리' : '색차 관리';
+        const label = categoryKey === 'film' ? '도막 관리' : categoryKey === 'gloss' ? '광택 관리' : '색차 관리';
         if (!group) return `<option value="">품명 선택</option><option value="" disabled>${label} 품목 없음</option>`;
         const opts = '<option value="">전체 (해당 차종)</option>';
         return opts + group.parts.map(p => {
@@ -37300,71 +37457,8 @@ var ProdSpcModule = (function() {
         return _managedPartOptions('film', car, selToken);
     }
 
-    function _xbarTargetKey(car, part, itemKey) {
-        return [String(car || ''), String(part || ''), String(itemKey || '')].join('|');
-    }
-
-    function _xbarInputId(itemKey) {
-        return itemKey === 'film_under' ? 'spcXbarTarget_under'
-            : itemKey === 'film_top' ? 'spcXbarTarget_top' : 'spcXbarTarget';
-    }
-
-    function _readXbarTarget(itemKey) {
-        const raw = document.getElementById(_xbarInputId(itemKey))?.value;
-        if (raw === undefined || raw === null || String(raw).trim() === '') return null;
-        const value = Number(raw);
-        return Number.isFinite(value) ? value : null;
-    }
-
-    async function _loadXbarTargets() {
-        const car = document.getElementById('spcCar')?.value || '';
-        const part = document.getElementById('spcPart')?.value || '';
-        const itemKeys = _activeManagedCategoryKey() === 'film' ? FILM_LAYER_KEYS
-            : [document.getElementById('spcItem')?.value || _activeCategory?.defaultItem || 'film_under'];
-        try {
-            const config = await Storage.getConfig();
-            const targets = config && config.spcXbarTargets && typeof config.spcXbarTargets === 'object'
-                ? config.spcXbarTargets : {};
-            itemKeys.forEach(itemKey => {
-                const input = document.getElementById(_xbarInputId(itemKey));
-                if (!input) return;
-                const saved = targets[_xbarTargetKey(car, part, itemKey)];
-                input.value = saved !== undefined && Number.isFinite(Number(saved)) ? Number(saved) : '';
-            });
-            search();
-        } catch (e) {
-            console.warn('[ProdSpc] 기준 X̄ 불러오기 실패:', e);
-        }
-    }
-
-    async function saveXbarTargets() {
-        const car = document.getElementById('spcCar')?.value || '';
-        const part = document.getElementById('spcPart')?.value || '';
-        const itemKeys = _activeManagedCategoryKey() === 'film' ? FILM_LAYER_KEYS
-            : [document.getElementById('spcItem')?.value || _activeCategory?.defaultItem || 'film_under'];
-        const values = itemKeys.map(itemKey => ({ itemKey, raw: String(document.getElementById(_xbarInputId(itemKey))?.value || '').trim() }));
-        if (values.some(v => v.raw !== '' && !Number.isFinite(Number(v.raw)))) {
-            UIUtils.toast('기준 X̄에는 숫자만 입력하세요.', 'warning');
-            return;
-        }
-        try {
-            const config = await Storage.getConfig();
-            const targets = config && config.spcXbarTargets && typeof config.spcXbarTargets === 'object'
-                ? { ...config.spcXbarTargets } : {};
-            values.forEach(({ itemKey, raw }) => {
-                const key = _xbarTargetKey(car, part, itemKey);
-                if (raw === '') delete targets[key];
-                else targets[key] = Number(raw);
-            });
-            config.spcXbarTargets = targets;
-            await Storage.saveConfig(config);
-            UIUtils.toast('기준 X̄가 저장되었습니다.', 'success');
-            search();
-        } catch (e) {
-            console.error('[ProdSpc] 기준 X̄ 저장 실패:', e);
-            UIUtils.toast('기준 X̄ 저장에 실패했습니다.', 'error');
-        }
-    }
+    // 품명·관리항목 변경 시 조회만 다시 실행한다. 기준 X̄ 수동 저장은 제거했다.
+    function _loadXbarTargets() { search(); }
 
     function _partManagedDataSummary(categoryKey, part, carModel, start, end) {
         const kind = MANAGED_SPC_CFG[categoryKey]?.kind || categoryKey;
@@ -37404,24 +37498,6 @@ var ProdSpcModule = (function() {
         const u = sum?.underCount ?? 0;
         const t = sum?.topCount ?? 0;
         return `<span style="white-space:nowrap;font-size:0.72rem;">하도 - ${u}건 | 상도 - ${t}건</span>`;
-    }
-
-    function _balanceCatalogColumns(catalog) {
-        const left = [];
-        const right = [];
-        let leftWeight = 0;
-        let rightWeight = 0;
-        catalog.forEach(group => {
-            const weight = (group.parts?.length || 0) + 3;
-            if (leftWeight <= rightWeight) {
-                left.push(group);
-                leftWeight += weight;
-            } else {
-                right.push(group);
-                rightWeight += weight;
-            }
-        });
-        return { left, right };
     }
 
     function _renderManagedCarCard(cfg, categoryKey, group, start, end) {
@@ -37495,12 +37571,96 @@ var ProdSpcModule = (function() {
             </div></div>`;
             return;
         }
-        const { left, right } = _balanceCatalogColumns(catalog);
-        const renderCol = groups => groups.map(g => _renderManagedCarCard(cfg, categoryKey, g, start, end)).join('');
-        el.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-start;">
-            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;">${renderCol(left)}</div>
-            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;">${renderCol(right)}</div>
-        </div>`;
+        // 차종 미선택: 차종별 DATA 요약만. 차종을 고르면(상단 차종 선택과 연동) 그 차종의 품명 목록을 연다
+        if (!filterCar) {
+            el.innerHTML = _renderManagedCarSummary(cfg, categoryKey, catalog, start, end);
+            return;
+        }
+        el.innerHTML = `
+            <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+                <button type="button" class="btn btn-sm btn-outline" onclick="ProdSpcModule.showAllManagedCars()">
+                    <span class="material-symbols-outlined" style="font-size:16px;">arrow_back</span> 전체 차종 요약
+                </button>
+            </div>
+            ${catalog.map(g => _renderManagedCarCard(cfg, categoryKey, g, start, end)).join('')}`;
+    }
+
+    // 차종 1개의 DATA 요약 — 품명 목록의 '최근DATA'와 같은 기준(라인 일치·수치 있는 항목)
+    function _managedCarDataSummary(categoryKey, group, start, end) {
+        const kind = MANAGED_SPC_CFG[categoryKey]?.kind || categoryKey;
+        const records = new Set();
+        const under = new Set();
+        const top = new Set();
+        let lastDate = '';
+        group.parts.forEach(part => {
+            _historyRows({ kind, start, end, car: group.carModel, part: part.partName })
+                .filter(({ record, item }) => {
+                    if (part.paintProcess && record.line && record.line !== part.paintProcess) return false;
+                    return _hasNumericVals(item);
+                })
+                .forEach(({ record, item }) => {
+                    if (!record?.id) return;
+                    records.add(record.id);
+                    if (kind === 'film') {
+                        if (_itemMatchesKey(item, 'film_under')) under.add(record.id);
+                        if (_itemMatchesKey(item, 'film_top')) top.add(record.id);
+                    }
+                    const d = _recordDate(record);
+                    if (d > lastDate) lastDate = d;
+                });
+        });
+        return { recordCount: records.size, underCount: under.size, topCount: top.size, lastDate };
+    }
+
+    function _renderManagedCarSummary(cfg, categoryKey, catalog, start, end) {
+        const isFilm = categoryKey === 'film';
+        const rows = catalog.map(g => ({ g, sum: _managedCarDataSummary(categoryKey, g, start, end) }));
+        return `
+            <div class="card" style="margin:0;">
+                <div class="card-body" style="padding:0;">
+                    <div class="data-table-wrapper">
+                        <table class="data-table" style="font-size:0.82rem;">
+                            <thead>
+                                <tr>
+                                    <th>차종</th>
+                                    <th style="text-align:right;white-space:nowrap;">품목 수</th>
+                                    ${isFilm
+                                        ? '<th style="text-align:right;white-space:nowrap;">하도 DATA</th><th style="text-align:right;white-space:nowrap;">상도 DATA</th>'
+                                        : '<th style="text-align:right;white-space:nowrap;">DATA</th>'}
+                                    <th style="white-space:nowrap;">최근 측정일</th>
+                                    <th style="text-align:center;">품명 목록</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${rows.map(({ g, sum }) => `
+                                    <tr style="cursor:pointer;" onclick="ProdSpcModule.${cfg.selectCar}('${_js(g.carModel)}')">
+                                        <td style="white-space:nowrap;"><span class="material-symbols-outlined" style="color:${cfg.accent};font-size:18px;vertical-align:middle;margin-right:4px;">directions_car</span><strong>${_esc(g.carModel)}</strong></td>
+                                        <td style="text-align:right;">${g.parts.length}</td>
+                                        ${isFilm
+                                            ? `<td style="text-align:right;font-weight:700;">${sum.underCount}건</td><td style="text-align:right;font-weight:700;">${sum.topCount}건</td>`
+                                            : `<td style="text-align:right;font-weight:700;">${sum.recordCount}건</td>`}
+                                        <td style="font-family:monospace;white-space:nowrap;">${_esc(sum.lastDate || '-')}</td>
+                                        <td style="text-align:center;">
+                                            <button type="button" class="btn btn-sm btn-primary" style="padding:2px 8px;font-size:0.72rem;"
+                                                onclick="event.stopPropagation();ProdSpcModule.${cfg.selectCar}('${_js(g.carModel)}')">조회</button>
+                                        </td>
+                                    </tr>`).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    function showAllManagedCars() {
+        const catKey = _activeManagedCategoryKey();
+        if (!catKey) return;
+        const carEl = document.getElementById('spcCar');
+        if (carEl) carEl.value = '';
+        const partEl = document.getElementById('spcPart');
+        if (partEl) partEl.innerHTML = _managedPartOptions(catKey, '', '');
+        _renderManagedCarSections(catKey, '');
+        _renderEmptyCategory(true, catKey === 'film');
     }
 
     function _renderColorCarSections(filterCar = '') {
@@ -37523,8 +37683,16 @@ var ProdSpcModule = (function() {
         _selectManagedCar('film', carModel);
     }
 
+    function selectGlossCar(carModel) {
+        _selectManagedCar('gloss', carModel);
+    }
+
     function selectFilmPart(carModel, partName, paintProcess = '', itemKey = '') {
         _selectManagedPart('film', carModel, partName, paintProcess, itemKey);
+    }
+
+    function selectGlossPart(carModel, partName, paintProcess = '') {
+        _selectManagedPart('gloss', carModel, partName, paintProcess);
     }
 
     function _selectManagedCar(categoryKey, carModel) {
@@ -37588,6 +37756,65 @@ var ProdSpcModule = (function() {
         return byType;
     }
 
+    function _paintLotOf(date) {
+        const ymd = String(date || '').slice(0, 10).replace(/[^0-9]/g, '');
+        return ymd.length === 8 ? ymd.slice(2) : '';
+    }
+
+    function _injLinksOf(record) {
+        if (typeof ProdQualityModule !== 'undefined' && ProdQualityModule.resolveMeasureInjLinks) {
+            return ProdQualityModule.resolveMeasureInjLinks(record);
+        }
+        const lot = String(record.lotNo || '').trim();
+        return lot ? [{ lot, inspId: '', inspDate: '' }] : [];
+    }
+
+    function _injLinksText(p) {
+        return (p.injLinks || []).map(l => l.lot).join(', ');
+    }
+
+    function _injLotCell(p) {
+        const links = p.injLinks || [];
+        if (!links.length) return '<td style="font-family:monospace;font-size:0.8rem;">-</td>';
+        const html = links.map(l => l.inspId
+            ? `<a href="javascript:void(0)" style="color:var(--accent-blue);text-decoration:underline;" title="사출 수입검사 보기 (${_esc(l.inspDate || '-')})" onclick="event.preventDefault();ProdSpcModule.openInjIncoming('${_js(l.inspId)}')">${_esc(l.lot)}</a>`
+            : l.invId
+                // 사내 사출품: 수입검사 대신 사출 창고 입고 기록 (점선 밑줄로 구분)
+                ? `<a href="javascript:void(0)" style="color:var(--accent-green);text-decoration:underline dotted;" title="사출 창고 입고 보기 (${_esc(l.invDate || '-')})" onclick="event.preventDefault();ProdSpcModule.openInjReceipt('${_js(l.invId)}')">${_esc(l.lot)}</a>`
+                : `<span title="연결된 사출 수입검사·창고 입고가 없습니다.">${_esc(l.lot)}</span>`).join(', ');
+        return `<td style="font-family:monospace;font-size:0.8rem;white-space:nowrap;">${html}</td>`;
+    }
+
+    // 도장 LOT → 그 측정의 초중종물 관리 발행본(DATA 보기). 발행본이 없으면 글자만
+    function _paintLotCell(p) {
+        const text = p.paintLot || '-';
+        const base = 'font-family:monospace;font-size:0.8rem;white-space:nowrap;';
+        if (!p.paintLot || !p.issueId || !Storage.getById(Q_STORE, p.issueId)
+            || typeof ProdQualityModule === 'undefined' || !ProdQualityModule.openDataView) {
+            return `<td style="${base}">${_esc(text)}</td>`;
+        }
+        return `<td style="${base}"><a href="javascript:void(0)" style="color:var(--accent-blue);text-decoration:underline;" title="초중종물 관리 발행본 보기" onclick="event.preventDefault();ProdQualityModule.openDataView('${_js(p.issueId)}')">${_esc(text)}</a></td>`;
+    }
+
+    function openInjReceipt(invId) {
+        const id = String(invId || '').trim();
+        if (!id || !Storage.getById(DB.STORES.INJECTION_INVENTORY, id)
+            || typeof InjectionWarehouseModule === 'undefined' || !InjectionWarehouseModule.openIncomingTxView) {
+            UIUtils.toast('사출 창고 입고 기록을 찾을 수 없습니다.', 'warning');
+            return;
+        }
+        InjectionWarehouseModule.openIncomingTxView(id);
+    }
+
+    function openInjIncoming(inspId) {
+        const id = String(inspId || '').trim();
+        if (!id || !Storage.getById(DB.STORES.INJECTION_INSPECTIONS, id)) {
+            UIUtils.toast('사출 수입검사 기록을 찾을 수 없습니다.', 'warning');
+            return;
+        }
+        Router.openInNewWindow('injection-incoming', { open: 'injIncoming', id });
+    }
+
     function _buildPoints(historyRows, itemKey) {
         return historyRows
             .filter(({ item }) => _itemMatchesKey(item, itemKey) && _hasNumericVals(item))
@@ -37605,6 +37832,10 @@ var ProdSpcModule = (function() {
                     carModel: record.carModel || '',
                     partName: record.partName || '',
                     color: record.color || '',
+                    // 측정일 = 도장 작업일 → 도장 LOT(YYMMDD). 사출 LOT은 수입검사와 연결해 표시
+                    paintLot: _paintLotOf(_recordDate(record)),
+                    issueId: record.issueId || '',
+                    injLinks: _injLinksOf(record),
                     lot: record.lotNo || '',
                     line: record.line || '',
                     itemLabel: item.label || '',
@@ -37677,32 +37908,6 @@ var ProdSpcModule = (function() {
                         </span>
                     </button>`;
                 }).join('')}
-                <button type="button" onclick="Router.navigate('prod-quality');setTimeout(function(){ProdQualityModule.openMeasureHistory('colorGloss')},120)"
-                    style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
-                           border:1.5px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);
-                           cursor:pointer;min-width:130px;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.06);">
-                    <span style="display:inline-flex;align-items:center;justify-content:center;
-                                 width:42px;height:42px;border-radius:10px;flex-shrink:0;background:var(--bg-secondary);">
-                        <span class="material-symbols-outlined" style="font-size:24px;color:var(--text-muted);">monitoring</span>
-                    </span>
-                    <span style="display:flex;flex-direction:column;gap:2px;">
-                        <span style="font-size:0.92rem;font-weight:700;">색차/광택 이력</span>
-                        <span style="font-size:0.73rem;color:var(--text-muted);">DATA 원본 조회</span>
-                    </span>
-                </button>
-                <button type="button" onclick="Router.navigate('prod-quality');setTimeout(function(){ProdQualityModule.openMeasureHistory('film')},120)"
-                    style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
-                           border:1.5px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);
-                           cursor:pointer;min-width:130px;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.06);">
-                    <span style="display:inline-flex;align-items:center;justify-content:center;
-                                 width:42px;height:42px;border-radius:10px;flex-shrink:0;background:var(--bg-secondary);">
-                        <span class="material-symbols-outlined" style="font-size:24px;color:var(--text-muted);">layers</span>
-                    </span>
-                    <span style="display:flex;flex-direction:column;gap:2px;">
-                        <span style="font-size:0.92rem;font-weight:700;">도막 이력</span>
-                        <span style="font-size:0.73rem;color:var(--text-muted);">DATA 원본 조회</span>
-                    </span>
-                </button>
                 <button type="button" onclick="Router.navigate('prod-quality')"
                     style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
                            border:1.5px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);
@@ -37820,7 +38025,8 @@ var ProdSpcModule = (function() {
         sessionStorage.removeItem('spc_preset_car');
         const isColorPage = categoryKey === 'color';
         const isFilmPage = categoryKey === 'film';
-        const isManagedPage = isColorPage || isFilmPage;
+        const isGlossPage = categoryKey === 'gloss';
+        const isManagedPage = isColorPage || isFilmPage || isGlossPage;
         const managedCfg = MANAGED_SPC_CFG[categoryKey];
         const managedCatalog = isManagedPage ? _managedCatalog(categoryKey) : [];
 
@@ -37845,11 +38051,11 @@ var ProdSpcModule = (function() {
                 </div>
                 <div class="form-group">
                     <label class="form-label">차종 <span style="color:var(--accent-red)">*</span></label>
-                    <select class="form-select" id="spcCar" onchange="ProdSpcModule._onCarChange()">${isColorPage ? _colorManagedCarOptions(presetCar, true) : (isFilmPage ? _filmManagedCarOptions(presetCar, true) : _carOptions(presetCar, false))}</select>
+                    <select class="form-select" id="spcCar" onchange="ProdSpcModule._onCarChange()">${isColorPage ? _colorManagedCarOptions(presetCar, true) : (isFilmPage ? _filmManagedCarOptions(presetCar, true) : (isGlossPage ? _glossManagedCarOptions(presetCar, true) : _carOptions(presetCar, false)))}</select>
                 </div>
                 <div class="form-group">
                     <label class="form-label">품명</label>
-                    <select class="form-select" id="spcPart" onchange="ProdSpcModule._loadXbarTargets()">${isColorPage ? _colorPartOptions(presetCar, '') : (isFilmPage ? _filmPartOptions(presetCar, '') : _partOptions(presetCar, ''))}</select>
+                    <select class="form-select" id="spcPart" onchange="ProdSpcModule._loadXbarTargets()">${isColorPage ? _colorPartOptions(presetCar, '') : (isFilmPage ? _filmPartOptions(presetCar, '') : (isGlossPage ? _managedPartOptions('gloss', presetCar, '') : _partOptions(presetCar, '')))}</select>
                 </div>
                 <div class="form-group">
                     <label class="form-label">관리항목</label>
@@ -37857,24 +38063,6 @@ var ProdSpcModule = (function() {
                         ? `<div class="form-input" style="background:#f8fafc;color:var(--text-muted);font-size:0.84rem;padding:8px 12px;">하도 · 상도 동시 표시</div>`
                         : `<select class="form-select" id="spcItem" onchange="ProdSpcModule._loadXbarTargets()">${_itemOptions(cat.defaultItem, cat.itemKeys)}</select>`}
                 </div>
-                ${isFilmPage ? `
-                <div class="form-group" style="min-width:260px;">
-                    <label class="form-label">기준 X̄(평균) · 하도 / 상도</label>
-                    <div style="display:flex;gap:6px;align-items:center;">
-                        <input type="number" step="0.001" class="form-input" id="spcXbarTarget_under" placeholder="하도 자동 평균" title="비워두면 하도 조회값 평균을 사용합니다.">
-                        <input type="number" step="0.001" class="form-input" id="spcXbarTarget_top" placeholder="상도 자동 평균" title="비워두면 상도 조회값 평균을 사용합니다.">
-                        <button class="btn btn-outline" type="button" style="white-space:nowrap;" onclick="ProdSpcModule.saveXbarTargets()">저장</button>
-                    </div>
-                    <small style="display:block;color:var(--text-muted);margin-top:3px;">비워두면 각 층의 조회값 평균 사용</small>
-                </div>` : `
-                <div class="form-group" style="min-width:190px;">
-                    <label class="form-label">기준 X̄(평균)</label>
-                    <div style="display:flex;gap:6px;align-items:center;">
-                        <input type="number" step="0.001" class="form-input" id="spcXbarTarget" placeholder="자동 평균" title="비워두면 조회 데이터의 평균을 사용합니다.">
-                        <button class="btn btn-outline" type="button" style="white-space:nowrap;" onclick="ProdSpcModule.saveXbarTargets()">저장</button>
-                    </div>
-                    <small style="display:block;color:var(--text-muted);margin-top:3px;">비워두면 조회값 평균 사용</small>
-                </div>`}
                 <div class="form-group" style="align-self:flex-end;">
                     <button class="btn btn-primary" onclick="ProdSpcModule.search()">
                         <span class="material-symbols-outlined">search</span> 조회
@@ -37922,7 +38110,7 @@ var ProdSpcModule = (function() {
                         <table class="data-table">
                             <thead>
                                 <tr>
-                                    <th>No</th><th>날짜</th><th>차종</th><th>품명</th><th>LOT</th><th>라인</th>
+                                    <th>No</th><th>날짜</th><th>차종</th><th>품명</th><th style="white-space:nowrap;" title="측정일(도장 작업일) 기준 YYMMDD">도장 LOT</th><th style="white-space:nowrap;" title="클릭하면 사출 수입검사를 엽니다">사출 LOT</th><th>라인</th>
                                     <th style="text-align:right;min-width:64px;">초물</th>
                                     <th style="text-align:right;min-width:64px;">중물</th>
                                     <th style="text-align:right;min-width:64px;">종물</th>
@@ -37930,7 +38118,7 @@ var ProdSpcModule = (function() {
                                     <th style="text-align:right;min-width:72px;">R(범위)</th>
                                     <th style="text-align:center;min-width:130px;">관리범위</th>
                                     <th style="text-align:center;min-width:130px;">상하한 기준</th>
-                                    <th style="text-align:center;min-width:64px;cursor:help;" title="관리범위 이탈: 같은 품목에서 평소 유지되던 범위를 벗어난 상태입니다. 제품 규격 이탈: 입력한 제품 허용 범위를 벗어난 상태입니다.">판정</th>
+                                    <th style="text-align:center;min-width:64px;cursor:help;" title="관리범위 확인: 같은 품목에서 평소 유지되던 범위를 벗어나 확인이 필요한 상태입니다. 제품 규격 이탈: 입력한 제품 허용 범위를 벗어난 상태입니다.">판정</th>
                                     ${_filmDeleteHeader()}
                                 </tr>
                             </thead>
@@ -37975,6 +38163,7 @@ var ProdSpcModule = (function() {
         const pageId = _activeCategory?.pageId;
         if (pageId === 'spc-color') return 'color';
         if (pageId === 'spc-film') return 'film';
+        if (pageId === 'spc-gloss') return 'gloss';
         return '';
     }
 
@@ -37985,6 +38174,7 @@ var ProdSpcModule = (function() {
         if (sel) {
             sel.innerHTML = catKey === 'color' ? _colorPartOptions(car, '')
                 : catKey === 'film' ? _filmPartOptions(car, '')
+                : catKey === 'gloss' ? _managedPartOptions('gloss', car, '')
                 : _partOptions(car, '');
         }
         if (catKey) _renderManagedCarSections(catKey, car);
@@ -38018,7 +38208,7 @@ var ProdSpcModule = (function() {
     }
 
     function _spcTableColCount() {
-        return 14 + (_canDeleteFilmMeasure() ? 1 : 0);
+        return 15 + (_canDeleteFilmMeasure() ? 1 : 0);
     }
 
     function _filmLayerSuffix(itemKey) {
@@ -38059,7 +38249,7 @@ var ProdSpcModule = (function() {
                             <table class="data-table">
                                 <thead>
                                     <tr>
-                                        <th>No</th><th>날짜</th><th>차종</th><th>품명</th><th>LOT</th><th>라인</th>
+                                        <th>No</th><th>날짜</th><th>차종</th><th>품명</th><th style="white-space:nowrap;" title="측정일(도장 작업일) 기준 YYMMDD">도장 LOT</th><th style="white-space:nowrap;" title="클릭하면 사출 수입검사를 엽니다">사출 LOT</th><th>라인</th>
                                         <th style="text-align:right;min-width:64px;">초물</th>
                                         <th style="text-align:right;min-width:64px;">중물</th>
                                         <th style="text-align:right;min-width:64px;">종물</th>
@@ -38067,7 +38257,7 @@ var ProdSpcModule = (function() {
                                         <th style="text-align:right;min-width:72px;">R(범위)</th>
                                         <th style="text-align:center;min-width:130px;">관리범위</th>
                                         <th style="text-align:center;min-width:130px;">상하한 기준</th>
-                                        <th style="text-align:center;min-width:64px;cursor:help;" title="관리범위 이탈: 같은 품목에서 평소 유지되던 범위를 벗어난 상태입니다. 제품 규격 이탈: 입력한 제품 허용 범위를 벗어난 상태입니다.">판정</th>
+                                        <th style="text-align:center;min-width:64px;cursor:help;" title="관리범위 확인: 같은 품목에서 평소 유지되던 범위를 벗어나 확인이 필요한 상태입니다. 제품 규격 이탈: 입력한 제품 허용 범위를 벗어난 상태입니다.">판정</th>
                                         ${_filmDeleteHeader()}
                                     </tr>
                                 </thead>
@@ -38135,17 +38325,14 @@ var ProdSpcModule = (function() {
         if (isFilmPage) {
             _searchFilmLayers({
                 historyRows,
-                xbarTargets: {
-                    film_under: _readXbarTarget('film_under'),
-                    film_top: _readXbarTarget('film_top')
-                }
+                xbarTargets: { film_under: null, film_top: null }
             });
             return;
         }
 
         const meta = SPC_ITEMS.find(i => i.key === itemKey) || SPC_ITEMS[0];
         const points = _buildPoints(historyRows, itemKey);
-        const xbarTarget = _readXbarTarget(itemKey);
+        const xbarTarget = null;
         _renderStats(points, meta, 'spcStats', xbarTarget);
         _renderCharts(points, meta, '', xbarTarget);
         _renderTable(points, meta, 'spcTableBody', xbarTarget);
@@ -38164,12 +38351,12 @@ var ProdSpcModule = (function() {
         const rs    = points.map(p=>p.rv);
         const xGrand = xbars.reduce((s,v)=>s+v,0)/xbars.length;
         const rBar   = rs.reduce((s,v)=>s+v,0)/rs.length;
-        const center = Number.isFinite(Number(xbarTarget)) ? Number(xbarTarget) : xGrand;
+        const center = xGrand;
         return {
             n, cn,
-            UCL_x: center + cn.A2 * rBar,
+            UCL_x: center + cn.A2 * rBar * XBAR_LIMIT_RELAX_FACTOR,
             CL_x:  center,
-            LCL_x: center - cn.A2 * rBar,
+            LCL_x: center - cn.A2 * rBar * XBAR_LIMIT_RELAX_FACTOR,
             UCL_r: cn.D4 * rBar,
             CL_r:  rBar,
             LCL_r: cn.D3 * rBar,
@@ -38360,32 +38547,53 @@ var ProdSpcModule = (function() {
                 : '품목별 적용')
             : '미등록';
 
+        _statsContexts[statsId] = { points, meta, overallL, groupLimits, sigma, oot, specOut, spec, specLabel };
+        const statCard = (kind, body, extraClass = '') => `
+            <div class="stat-card ${extraClass}" role="button" tabindex="0" title="클릭하면 설명을 확인할 수 있습니다."
+                onclick="ProdSpcModule.showStatExplanation('${kind}','${_js(statsId)}')"
+                onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">${body}</div>`;
+
         el.innerHTML = `
-            <div class="stat-card"><div class="stat-icon"><span class="material-symbols-outlined">data_usage</span></div>
-                <div class="stat-info"><div class="stat-value">${points.length}</div><div class="stat-label">측정 포인트</div></div></div>
-            <div class="stat-card"><div class="stat-icon"><span class="material-symbols-outlined">straighten</span></div>
-                <div class="stat-info"><div class="stat-value">${overallL.xGrand.toFixed(2)}</div><div class="stat-label">전체 평균 X̄̄ (${meta.unit})</div></div></div>
-            <div class="stat-card"><div class="stat-icon"><span class="material-symbols-outlined">swap_vert</span></div>
-                <div class="stat-info"><div class="stat-value">${overallL.rBar.toFixed(2)}</div><div class="stat-label">평균 범위 R̄ (${meta.unit})</div></div></div>
-            ${sigma!==null?`<div class="stat-card"><div class="stat-icon"><span class="material-symbols-outlined">sigma</span></div>
-                <div class="stat-info"><div class="stat-value">${sigma.toFixed(3)}</div><div class="stat-label">추정 표준편차 σ̂</div></div></div>`:''}
-            <div class="stat-card ${oot>0?'stat-card-danger':'stat-card-success'}">
-                <div class="stat-icon"><span class="material-symbols-outlined">${oot>0?'warning':'check_circle'}</span></div>
-                <div class="stat-info"><div class="stat-value">${oot}</div><div class="stat-label">관리 이탈 포인트</div></div></div>
-            <div class="stat-card ${specOut>0?'stat-card-danger':''}">
-                <div class="stat-icon"><span class="material-symbols-outlined">rule</span></div>
+            ${statCard('count', `<div class="stat-icon"><span class="material-symbols-outlined">data_usage</span></div>
+                <div class="stat-info"><div class="stat-value">${points.length}</div><div class="stat-label">측정 포인트</div></div>`)}
+            ${statCard('mean', `<div class="stat-icon"><span class="material-symbols-outlined">straighten</span></div>
+                <div class="stat-info"><div class="stat-value">${overallL.xGrand.toFixed(2)}</div><div class="stat-label">전체 평균 X̄̄ (${meta.unit})</div></div>`)}
+            ${statCard('range', `<div class="stat-icon"><span class="material-symbols-outlined">swap_vert</span></div>
+                <div class="stat-info"><div class="stat-value">${overallL.rBar.toFixed(2)}</div><div class="stat-label">평균 범위 R̄ (${meta.unit})</div></div>`)}
+            ${sigma!==null?statCard('sigma', `<div class="stat-icon"><span class="material-symbols-outlined">sigma</span></div>
+                <div class="stat-info"><div class="stat-value">${sigma.toFixed(3)}</div><div class="stat-label">추정 표준편차 σ̂</div></div>`,''):''}
+            ${statCard('management', `<div class="stat-icon"><span class="material-symbols-outlined">${oot>0?'warning':'check_circle'}</span></div>
+                <div class="stat-info"><div class="stat-value">${oot}</div><div class="stat-label">관리범위 확인 포인트</div></div>`, oot>0?'stat-card-danger':'stat-card-success')}
+            ${statCard('spec', `<div class="stat-icon"><span class="material-symbols-outlined">rule</span></div>
                 <div class="stat-info">
                     <div class="stat-value" style="font-size:0.82rem;">${specLabel}</div>
                     <div class="stat-label">${_hasSpecLimits(spec) ? `제품 허용범위${spec.label ? ' · ' + spec.label : ''} / 규격범위 이탈 ${specOut}` : '제품 허용범위 (품목 기준 미등록)'}</div>
-                </div>
-            </div>
-            <div class="stat-card">
-                <div class="stat-icon"><span class="material-symbols-outlined">tune</span></div>
+                </div>`, specOut>0?'stat-card-danger':'')}
+            ${statCard('center', `<div class="stat-icon"><span class="material-symbols-outlined">tune</span></div>
                 <div class="stat-info">
                     <div class="stat-value" style="font-size:0.9rem;">기준 X̄: ${overallL.CL_x.toFixed(3)}</div>
-                    <div class="stat-label">${Number.isFinite(Number(xbarTarget)) ? '저장된 기준값 적용' : '조회값 평균 자동 적용'} · 품명·컬러·라인별 관리 한계</div>
-                </div>
-            </div>`;
+                    <div class="stat-label">조회값 평균 자동 적용 · 품명·컬러·라인별 관리 한계</div>
+                </div>`)}`;
+    }
+
+    function showStatExplanation(kind, statsId = 'spcStats') {
+        const ctx = _statsContexts[statsId];
+        if (!ctx) return;
+        const { points, meta, overallL, sigma, oot, specOut, spec, specLabel } = ctx;
+        const unit = _esc(meta.unit || '측정 단위');
+        const f = value => Number(value).toFixed(3);
+        const contents = {
+            count: ['측정 포인트', `<p>현재 조회 조건에서 분석에 사용한 측정 그룹의 개수입니다.</p><div class="spc-explain-value">${points.length}개</div><p class="spc-explain-note">각 그룹은 초물·중물·종물 측정값을 하나의 분석 단위로 묶습니다.</p>`],
+            mean: ['전체 평균 X̄̄', `<p>조회된 모든 그룹 평균의 평균입니다.</p><div class="spc-explain-formula">Σ(그룹별 X̄) ÷ 그룹 수</div><div class="spc-explain-value">${f(overallL.xGrand)} ${unit}</div>`],
+            range: ['평균 범위 R̄', `<p>각 측정 그룹 안에서 가장 큰 값과 가장 작은 값의 차이를 평균낸 값입니다. 측정값의 단기 변동을 나타냅니다.</p><div class="spc-explain-formula">R̄ = 평균(그룹별 최대값 − 최소값)</div><div class="spc-explain-value">${f(overallL.rBar)} ${unit}</div>`],
+            sigma: ['추정 표준편차 σ̂', `<p>평균 범위로부터 추정한 공정 변동 크기입니다.</p><div class="spc-explain-formula">σ̂ = R̄ ÷ d₂</div><div class="spc-explain-value">${f(sigma)} ${unit}</div><p class="spc-explain-note">d₂는 그룹 내 측정 개수에 따른 SPC 보정계수입니다.</p>`],
+            management: ['관리범위 확인 포인트', `<p>제품 규격과 별도로, 조회 데이터의 평균 및 범위로 계산한 내부 관리한계를 벗어난 그룹 수입니다.</p><div class="spc-explain-value">${oot}개</div><p class="spc-explain-note">이 표시는 즉시 불량을 뜻하지 않으며, 공정 변동을 확인할 대상입니다.</p>`],
+            spec: ['제품 허용범위', `<p>제품별 등록 규격(상한·하한)과 측정 평균을 비교한 결과입니다.</p><div class="spc-explain-value">${_esc(specLabel)} · 규격범위 이탈 ${specOut}개</div><p class="spc-explain-note">제품 규격 이탈은 내부 관리범위 확인과 별도로 판정합니다.</p>`],
+            center: ['기준 X̄', `<p>현재는 별도 기준값을 저장하지 않고, 조회된 데이터의 전체 평균을 자동으로 중심값으로 사용합니다.</p><div class="spc-explain-formula">중심값 CL = 조회값 전체 평균 X̄̄</div><div class="spc-explain-value">${f(overallL.CL_x)} ${unit}</div><p class="spc-explain-note">품명·컬러·라인별 조회 결과에 따라 중심값이 달라질 수 있습니다.</p>`]
+        };
+        const [title, body] = contents[kind] || contents.mean;
+        const actions = '<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>';
+        UIUtils.showModal(`${title} 설명`, `<div class="spc-stat-explanation">${body}</div>`, actions, 'sm');
     }
 
     function _renderCharts(points, meta, suffix = '', xbarTarget = null) {
@@ -38547,6 +38755,12 @@ var ProdSpcModule = (function() {
     // 정상 판정이면 빈 문자열.
     function _judgmentReason(p, L, spec, outX, outR, specOut) {
         const parts = [];
+        // 제품 규격을 벗어난 경우에는 관리범위 이탈보다 규격 이탈 근거를 먼저 보여준다.
+        if (specOut) {
+            if (spec.usl != null && p.xbar > spec.usl) parts.push(`평균값이 규격 상한을 초과함 (평균 ${p.xbar.toFixed(3)} > 규격상한 ${_fmtLimit(spec.usl)})`);
+            if (spec.lsl != null && p.xbar < spec.lsl) parts.push(`평균값이 규격 하한에 못 미침 (평균 ${p.xbar.toFixed(3)} < 규격하한 ${_fmtLimit(spec.lsl)})`);
+            if (parts.length) return parts.join(' · ');
+        }
         if (outX) {
             parts.push(p.xbar > L.UCL_x
                 ? `평균값이 평소 정상범위 상한보다 높음 (평균 ${p.xbar.toFixed(3)} > 상한 ${_fmtLimit(L.UCL_x)})`
@@ -38554,10 +38768,6 @@ var ProdSpcModule = (function() {
         }
         if (outR) {
             parts.push(`초물·중물·종물 간 값 차이(편차)가 평소보다 큼 (편차 ${p.rv.toFixed(3)} > 기준 ${L.UCL_r.toFixed(3)})`);
-        }
-        if (!parts.length && specOut) {
-            if (spec.usl != null && p.xbar > spec.usl) parts.push(`평균값이 규격 상한을 초과함 (평균 ${p.xbar.toFixed(3)} > 규격상한 ${_fmtLimit(spec.usl)})`);
-            if (spec.lsl != null && p.xbar < spec.lsl) parts.push(`평균값이 규격 하한에 못 미침 (평균 ${p.xbar.toFixed(3)} < 규격하한 ${_fmtLimit(spec.lsl)})`);
         }
         return parts.join(' · ');
     }
@@ -38578,35 +38788,41 @@ var ProdSpcModule = (function() {
             const text = (v !== null && v !== undefined) ? Number(v).toFixed(2) : '-';
             return `<td style="text-align:right;font-variant-numeric:tabular-nums;padding:8px 12px;${extra}">${text}</td>`;
         };
-        tbody.innerHTML = points.map((p, i) => {
+        // 표는 최신순(관리도는 시간순 유지). No는 관리도 X축 번호와 같게 둔다
+        tbody.innerHTML = points.map((p, i) => ({ p, i })).reverse().map(({ p, i }) => {
             const L = groupLimits.get(_pointGroupKey(p)) || overallL;
             const pointSpec = _specFromPoint(p, meta.key);
             const outX  = p.xbar > L.UCL_x || p.xbar < L.LCL_x;
             const outR  = p.rv   > L.UCL_r;
             const specOut = _isSpecOut(p.xbar, pointSpec);
             const out   = outX || outR;
-            const rowSt = out ? 'background:rgba(239,68,68,0.05);' : (specOut ? 'background:rgba(245,158,11,0.08);' : '');
+            const rowSt = specOut
+                ? 'background:rgba(245,158,11,0.08);'
+                : (out ? 'background:rgba(239,68,68,0.05);' : '');
             const byType = p.valsByType || {};
             const vCells = MEASURE_TYPES.map(t => numCell(byType[t])).join('');
-            const badge = out
-                ? '<span class="badge badge-danger">관리범위 이탈</span>'
-                : (specOut ? '<span class="badge" style="background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">제품 규격 이탈</span>'
-                           : '<span class="badge badge-success">정상</span>');
+            // 제품 규격 이탈은 공정 관리범위 이탈보다 우선해 표시한다.
+            const badge = specOut
+                ? '<span class="badge" style="background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">제품 규격 이탈</span>'
+                : (out
+                    ? '<span class="badge badge-danger">관리범위 확인</span>'
+                    : '<span class="badge badge-success">정상</span>');
             const reasonText = (out || specOut) ? _judgmentReason(p, L, pointSpec, outX, outR, specOut) : '';
             const reasonHtml = reasonText
-                ? `<div style="font-size:0.68rem;color:${out ? '#dc2626' : '#b45309'};margin-top:3px;white-space:nowrap;">${_esc(reasonText)}</div>`
+                ? `<div style="font-size:0.68rem;color:${specOut ? '#b45309' : (out ? '#dc2626' : '#b45309')};margin-top:3px;white-space:nowrap;">${_esc(reasonText)}</div>`
                 : '';
             return `<tr style="${rowSt}">
                 <td style="text-align:center;">${i + 1}</td>
                 <td>${_esc(p.date||'')}</td>
                 <td>${_esc(p.carModel||'')}</td>
                 <td>${_esc(p.partName||'')}</td>
-                <td style="font-family:monospace;font-size:0.8rem;">${_esc(p.lot||'-')}</td>
+                ${_paintLotCell(p)}
+                ${_injLotCell(p)}
                 <td>${_esc(p.line||'-')}</td>
                 ${vCells}
                 <td style="text-align:right;font-variant-numeric:tabular-nums;padding:8px 12px;${outX?'color:#ef4444;font-weight:600;':(specOut?'color:#d97706;font-weight:600;':'')}">${p.xbar.toFixed(3)}</td>
                 <td style="text-align:right;font-variant-numeric:tabular-nums;padding:8px 12px;${outR?'color:#ef4444;font-weight:600;':''}">${p.rv.toFixed(3)}</td>
-                <td style="text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:0.78rem;color:var(--text-muted);" title="조정한 기준 X̄에 따른 관리 상한·하한">
+                <td style="text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:0.78rem;color:var(--text-muted);" title="조회 데이터 평균과 완화 배율에 따른 관리 상한·하한">
                     ${_fmtLimit(L.LCL_x)} ~ ${_fmtLimit(L.UCL_x)}
                 </td>
                 <td style="text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:0.78rem;color:${pointSpec.usl != null || pointSpec.lsl != null ? 'var(--text-primary)' : 'var(--text-muted)'};">
@@ -38631,10 +38847,10 @@ var ProdSpcModule = (function() {
         const historyRows = _historyRows({ kind, start, end, car, part });
         const points = _buildPoints(historyRows, itemKey);
 
-        const headers = ['날짜','관리항목','단위','차종','품명','LOT','라인','초물','중물','종물','X̄(평균)','R(범위)'];
+        const headers = ['날짜','관리항목','단위','차종','품명','도장LOT','사출LOT','라인','초물','중물','종물','X̄(평균)','R(범위)'];
         const rows = points.map(p => {
             const byType = p.valsByType || {};
-            return [p.date, meta.label, meta.unit, p.carModel||'', p.partName||'', p.lot||'', p.line||'',
+            return [p.date, meta.label, meta.unit, p.carModel||'', p.partName||'', p.paintLot||'', _injLinksText(p), p.line||'',
                     byType['초물'] ?? '', byType['중물'] ?? '', byType['종물'] ?? '', p.xbar.toFixed(3), p.rv.toFixed(3)];
         });
         Storage.exportToCSV(headers, rows, `SPC_${meta.label}`);
@@ -38644,15 +38860,20 @@ var ProdSpcModule = (function() {
         render,
         renderHub,
         renderCategory,
+        openInjIncoming,
+        openInjReceipt,
+        showAllManagedCars,
         openCarCategory,
         selectColorCar,
         selectColorPart,
         selectFilmCar,
         selectFilmPart,
+        selectGlossCar,
+        selectGlossPart,
         search,
         _onCarChange,
         _loadXbarTargets,
-        saveXbarTargets,
+        showStatExplanation,
         _onDateChange,
         exportData
     };

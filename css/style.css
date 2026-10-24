@@ -985,6 +985,45 @@ body.sidebar-hidden .sidebar-show-btn {
     transition: var(--transition);
 }
 
+.stat-card[role="button"] {
+    cursor: pointer;
+}
+
+.stat-card[role="button"]:focus-visible {
+    outline: 3px solid rgba(59, 130, 246, 0.35);
+    outline-offset: 2px;
+}
+
+.spc-stat-explanation {
+    color: var(--text-primary);
+    line-height: 1.65;
+    font-size: 0.88rem;
+}
+
+.spc-stat-explanation p {
+    margin: 0 0 12px;
+}
+
+.spc-explain-formula,
+.spc-explain-value {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    font-weight: 700;
+}
+
+.spc-explain-value {
+    color: var(--accent-blue);
+    font-size: 1.05rem;
+}
+
+.spc-explain-note {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
 .stat-card::before {
     content: '';
     position: absolute;
@@ -1736,6 +1775,12 @@ input[type="time"] {
 .modal-container.modal-xl {
     max-width: 1488px !important;
     max-height: 92vh;
+}
+
+.modal-container.modal-xxxl {
+    width: 98vw !important;
+    max-width: 1800px !important;
+    max-height: 96vh;
 }
 
 /* 매칭 검토 등 초광폭 모달 (JS 드래그 핸들로 크기 조절) */
