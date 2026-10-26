@@ -62,15 +62,28 @@ const DashboardModule = (function() {
             if (storeName !== '*' && !watch.has(storeName)) return;
 
             // 과도한 리렌더 방지: 대기 중인 갱신이 있으면 합친다.
-            // 백그라운드 워밍은 스토어가 하나씩 도착하므로 간격을 넓혀, 태블릿에서
-            // 화면 전체 재생성(지그·FIFO 집계 포함)이 스토어마다 반복되지 않게 한다.
-            if (_cacheWarmRefreshTimer) return;
-            const delay = (meta && meta.phase === 'background') ? 1200 : 250;
-            _cacheWarmRefreshTimer = setTimeout(function() {
+            // 백그라운드 워밍은 스토어가 하나씩 도착하므로 4초에 한 번만 모아서 그린다.
+            // (1.2초 간격일 때 시작 직후 10초 넘게 화면 전체 재생성이 반복돼 태블릿이 버벅였다)
+            // 전체 완료('*')가 오면 대기 중인 갱신을 당겨 바로 한 번 반영한다.
+            if (storeName === '*') {
+                clearTimeout(_cacheWarmRefreshTimer);
                 _cacheWarmRefreshTimer = null;
-                try { DashboardModule.refresh(true); } catch (e) {}
-            }, delay);
+                _scheduleCacheWarmRefresh(250);
+                return;
+            }
+            _cacheWarmPending = true;
+            if (_cacheWarmRefreshTimer) return;
+            _scheduleCacheWarmRefresh((meta && meta.phase === 'background') ? 4000 : 250);
         });
+    }
+
+    let _cacheWarmPending = false;
+    function _scheduleCacheWarmRefresh(delay) {
+        _cacheWarmRefreshTimer = setTimeout(function() {
+            _cacheWarmRefreshTimer = null;
+            _cacheWarmPending = false;
+            try { DashboardModule.refresh(true); } catch (e) {}
+        }, delay);
     }
 
     const FPROOF_ITEMS = [

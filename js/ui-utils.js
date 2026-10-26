@@ -907,9 +907,24 @@ const UIUtils = (function () {
     _initModalDragObserver();
 
     // ── 컬러 별칭 정규화 (BK→black, 블랙→black 등) ───────────────────────
+    // 별칭 표·긴 키 우선 순서는 고정이라 한 번만 만들고, 결과는 입력별로 기억한다
+    // (사출 자재 창고 등에서 같은 컬러를 수천 번 정규화한다).
+    let _colorAliasMap = null;
+    let _colorAliasKeys = null;
+    const _colorAliasCache = new Map();
     function normalizeColorAlias(c) {
+        const raw = String(c || '');
+        const hit = _colorAliasCache.get(raw);
+        if (hit !== undefined) return hit;
+        const out = _normalizeColorAliasUncached(raw);
+        if (_colorAliasCache.size > 5000) _colorAliasCache.clear();
+        _colorAliasCache.set(raw, out);
+        return out;
+    }
+
+    function _normalizeColorAliasUncached(c) {
         const s = String(c || '').trim().toLowerCase().replace(/\s+/g, '');
-        const MAP = {
+        const MAP = _colorAliasMap || (_colorAliasMap = {
             '블랙': 'black', '검정': 'black', '검은색': 'black', '흑': 'black',
             '화이트': 'white', '흰색': 'white', '백색': 'white', '백': 'white',
             '그레이': 'gray', '회색': 'gray', '그레': 'gray',
@@ -935,9 +950,9 @@ const UIUtils = (function () {
             'or': 'orange', 'org': 'orange',
             'vi': 'purple', 'vio': 'purple',
             'br': 'brown', 'brn': 'brown'
-        };
+        });
         if (MAP[s] !== undefined) return MAP[s];
-        const sortedKeys = Object.keys(MAP).sort(function(a, b) { return b.length - a.length; });
+        const sortedKeys = _colorAliasKeys || (_colorAliasKeys = Object.keys(MAP).sort(function(a, b) { return b.length - a.length; }));
         for (let i = 0; i < sortedKeys.length; i++) {
             const k = sortedKeys[i];
             if (s.startsWith(k)) return MAP[k];

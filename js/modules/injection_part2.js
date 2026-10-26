@@ -1160,12 +1160,21 @@ var InjectionWarehouseModule = (function() {
     }
 
     // key/표시용 문자열 정규화 (콤마/공백/트림)
+    // 재고 기록 × 사출 자재 비교에서 같은 문자열을 수만 번 정규화하므로 결과를 기억해 둔다
+    // (태블릿에서 사출 자재 창고 화면이 수 초씩 멈추던 주원인).
+    const _normKeyCache = new Map();
     function _normKeyStr(v) {
-        return String(v || '')
+        const raw = String(v || '');
+        let out = _normKeyCache.get(raw);
+        if (out !== undefined) return out;
+        out = raw
             .replace(/[，]/g, ',')         // 전각 콤마 → 반각
             .replace(/\s*,\s*/g, ',')     // 콤마 전후 공백 정리
             .replace(/\s+/g, ' ')         // 연속 공백 정리
             .trim();
+        if (_normKeyCache.size > 20000) _normKeyCache.clear();
+        _normKeyCache.set(raw, out);
+        return out;
     }
 
     // 사출 창고 화면의 대표 표기. 기존 재고 데이터(GOLF-7)와

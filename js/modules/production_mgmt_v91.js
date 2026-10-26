@@ -2566,6 +2566,40 @@ var ProdStandardsModule = (function() {
         }
     }
 
+    function openCustomStandardByTitle(title) {
+        const wanted = String(title || '').replace(/\s+/g, '').toLowerCase();
+        const findDef = () => _customStdDefs.find(d => {
+            const current = String(d.title || '').replace(/\s+/g, '').toLowerCase();
+            return current === wanted || current.includes(wanted) || wanted.includes(current);
+        });
+        const def = findDef();
+        if (!def && !_processStandardMenuLayoutLoaded) {
+            _ensureProcessStandardMenuLayout();
+            let retry = 0;
+            const timer = setInterval(() => {
+                const loaded = findDef();
+                if (loaded || ++retry >= 20) {
+                    clearInterval(timer);
+                    if (loaded) {
+                        if (loaded.kind === 'web') _openCustomWebStdViewer(loaded.id, PAINT_COMMON_PROCESS);
+                        else if (loaded.kind === 'db') _openCustomDbStdViewer(loaded.id);
+                        else _openCustomUploadStdViewer(loaded.id);
+                    } else {
+                        UIUtils.toast(`'${title}' 기준서가 아직 등록되지 않았습니다. 기준서 관리에서 먼저 등록하세요.`, 'warning');
+                    }
+                }
+            }, 100);
+            return;
+        }
+        if (!def) {
+            UIUtils.toast(`'${title}' 기준서가 아직 등록되지 않았습니다. 기준서 관리에서 먼저 등록하세요.`, 'warning');
+            return;
+        }
+        if (def.kind === 'web') _openCustomWebStdViewer(def.id, PAINT_COMMON_PROCESS);
+        else if (def.kind === 'db') _openCustomDbStdViewer(def.id);
+        else _openCustomUploadStdViewer(def.id);
+    }
+
     async function _openCustomUploadStdEditor(id) {
         if (!_canManageCustomStd()) {
             UIUtils.toast('기준서 편집은 관리자 또는 생산·품질 관리 권한이 필요합니다.', 'warning');
@@ -14011,6 +14045,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _stationDragOver,
         _stationDrop,
         _openCustomUploadStdViewer,
+        openCustomStandardByTitle,
         _openCustomUploadStdEditor,
         _handleCustomStdEditFile,
         _printCustomUploadStd,
@@ -34741,6 +34776,18 @@ var ProdEquipmentModule = (function() {
                         ${year}년도 도장팀 급기 FILTER 교체계획/실적
                     </h4>
                     <p style="margin:6px 0 0;font-size:.78rem;color:var(--text-muted);">범례: 계획 ○, 실적 V, 날짜기록</p>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
+                        <button type="button" class="btn btn-sm btn-outline"
+                            onclick="ProdStandardsModule.openCustomStandardByTitle('도장라인 급기 필터 사양')"
+                            style="display:inline-flex;align-items:center;gap:4px;font-size:.72rem;padding:5px 8px;">
+                            <span class="material-symbols-outlined" style="font-size:15px;">description</span> 급기 필터 관리 사양
+                        </button>
+                        <button type="button" class="btn btn-sm btn-outline"
+                            onclick="ProdStandardsModule.openCustomStandardByTitle('도장 라인 공조 필터 발주 기준서')"
+                            style="display:inline-flex;align-items:center;gap:4px;font-size:.72rem;padding:5px 8px;">
+                            <span class="material-symbols-outlined" style="font-size:15px;">description</span> 공조 필터 발주 기준서
+                        </button>
+                    </div>
                 </div>
             </div>
             <div style="padding:12px 14px;">
@@ -34834,8 +34881,17 @@ var ProdEquipmentModule = (function() {
     }
 
     function _supplyFilterOperatorOptions(selected = '') {
-        const operators = Storage.getAll(DB.STORES.OPERATORS) || [];
-        const names = [...new Set(operators.map(o => String(o?.name || o?.id || '').trim()).filter(Boolean))]
+        const users = (typeof AuthModule !== 'undefined' && typeof AuthModule.getUsers === 'function')
+            ? (AuthModule.getUsers() || [])
+            : [];
+        const names = [...new Set(users
+            .filter(user => user && user.active !== false)
+            .filter(user => {
+                const roles = [user.role, ...(Array.isArray(user.roles) ? user.roles : [])].map(String);
+                return roles.includes('paint_line_op');
+            })
+            .map(user => String(user.displayName || user.name || user.username || user.id || '').trim())
+            .filter(Boolean))]
             .sort((a, b) => a.localeCompare(b, 'ko'));
         const selectedText = String(selected || '').trim();
         const oldOption = selectedText && !names.includes(selectedText)

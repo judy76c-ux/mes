@@ -117,7 +117,7 @@ const ProductionPlanModule = (function() {
         const photos = jig ? [
             ...(Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2).map((src, i) => ({ src, label: `지그 ${i + 1}` })) : []),
             ...(Array.isArray(jig.productFitPhotos) ? jig.productFitPhotos.slice(0, 2).map((src, i) => ({ src, label: `결합 ${i + 1}` })) : [])
-        ].filter(photo => photo.src) : [];
+        ].filter(photo => photo.src).slice(0, 2) : [];
         const photoHtml = photos.length ? `<div class="print-jig-photos">
             ${photos.map(photo => `<figure>
                 <img src="${_escapeHtml(_planJigPhotoSrc(photo.src))}" alt="${_escapeHtml(photo.label)}" onerror="this.parentElement.style.display='none'">
@@ -3966,7 +3966,7 @@ const ProductionPlanModule = (function() {
                         <td style="text-align:center;">${block.isFirst ? rowIdx++ : '-'}</td>
                         <td style="text-align:center;">${timeText}</td>
                         <td style="text-align:center;">${UIUtils.carModelLabel(item.carModel) || ''}</td>
-                        <td>${item.partName || ''}</td>
+                        <td style="text-align:center;">${item.partName || ''}</td>
                         <td style="text-align:center;">${item.color || ''}</td>
                         <td style="text-align:right;">${block.isFirst && q > 0 ? UIUtils.formatNumber(q) + ' EA' : ''}</td>
                         <td></td>
@@ -3988,19 +3988,21 @@ const ProductionPlanModule = (function() {
         const remainingMinutes = totalMinutes % 60;
         const timeStr = totalHours > 0 ? `${totalHours}시간 ${remainingMinutes}분` : `${remainingMinutes}분`;
 
-        const printWindow = window.open('', '_blank', 'width=1100,height=800,scrollbars=yes,resizable=yes');
+        const printWindow = window.open('', '_blank', 'width=850,height=1100,scrollbars=yes,resizable=yes');
         printWindow.document.write(`
             <html>
             <head>
                 <title>작업 지시서 - ${line} (${date})</title>
                 <style>
-                    body { font-family: 'Malgun Gothic', sans-serif; padding: 20px; color: #333; }
+                    html { width:210mm; min-height:297mm; background:#fff; }
+                    body { box-sizing:border-box; width:190mm; min-height:277mm; margin:0 auto; font-family:'Malgun Gothic', sans-serif; padding:0; color:#333; background:#fff; }
                     .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
                     .header h1 { margin: 0; font-size: 24px; }
                     .info { font-size: 14px; }
                     table { width: 100%; border-collapse: collapse; margin-top: 10px; table-layout: fixed; }
-                    th, td { border: 1px solid #333; padding: 4px 4px; font-size: 11px; word-break: break-all; }
-                    th { background-color: #f2f2f2; font-weight: bold; }
+                    th, td { border: 1px solid #333; padding: 4px 4px; font-size: 11px; word-break: keep-all; overflow-wrap:anywhere; vertical-align:middle; }
+                    th { background-color: #f2f2f2; font-weight: bold; text-align:center; white-space:normal; }
+                    tbody td { vertical-align:top; }
                     .overtime-row td { border-top: 3px solid #333 !important; }
                     .idle-row td { padding: 0; border-left: none; border-right: none; border-bottom: none; }
                     .total-label { text-align:right; font-weight:bold; background:#f9f9f9; }
@@ -4008,23 +4010,23 @@ const ProductionPlanModule = (function() {
                     .footer { margin-top: 30px; text-align: right; font-size: 12px; color: #666; }
                     .print-note-cell { padding:4px; vertical-align:middle; }
                     .print-note-content { display:flex; flex-direction:column; align-items:stretch; gap:4px; width:100%; }
-                    .print-jig-photos { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); justify-content:center; gap:3px; width:100%; }
+                    .print-jig-photos { display:grid; grid-template-columns:1fr; justify-content:center; gap:3px; width:100%; }
                     .print-jig-photos figure { margin:0; min-width:0; text-align:center; }
                     .print-jig-photos img { display:block; margin:0 auto; width:52px; height:36px; object-fit:contain; background:#fff; border:1px solid #555; filter:grayscale(100%) contrast(1.15); -webkit-filter:grayscale(100%) contrast(1.15); }
                     .print-jig-photos figcaption { margin-top:1px; font-size:7px; line-height:1.1; color:#222; white-space:nowrap; }
                     .print-work-note { font-size:9px; line-height:1.3; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
                     .print-work-note.has-photos { padding-top:3px; border-top:1px dashed #777; }
                     /* A4 한 장에 맞추기 위한 단계별 압축 (인쇄 스크립트가 넘칠 때만 적용) */
-                    body.compact .print-jig-photos { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:2px; }
-                    body.compact .print-jig-photos img { width:100%; height:26px; }
+                    body.compact .print-jig-photos { grid-template-columns:1fr; gap:2px; }
+                    body.compact .print-jig-photos img { width:52px; height:26px; }
                     body.compact .print-work-note { font-size:8px; line-height:1.2; }
                     body.tiny th, body.tiny td { font-size:9px; padding:2px 3px; }
-                    body.tiny .print-jig-photos { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:2px; }
-                    body.tiny .print-jig-photos img { width:100%; height:20px; }
+                    body.tiny .print-jig-photos { grid-template-columns:1fr; gap:2px; }
+                    body.tiny .print-jig-photos img { width:52px; height:20px; }
                     body.tiny .print-jig-photos figcaption { display:none; }
                     body.tiny .print-work-note { font-size:7px; line-height:1.15; }
                     body.tiny .header { margin-bottom:8px; padding-bottom:6px; }
-                    @page { size: A4 landscape; margin: 10mm 12mm; }
+                    @page { size: 210mm 297mm; margin: 10mm; }
                     @media print {
                         html, body { margin: 0; }
                         .header { margin-bottom: 8px; }
@@ -4035,23 +4037,34 @@ const ProductionPlanModule = (function() {
                     }
                 </style>
             </head>
-            <body>
+            <body data-mes-print-design="manual">
                 <div class="header">
                     <h1>생산 작업 지시서 (${line})</h1>
                     <div class="info">계획 일자: <strong>${date}</strong></div>
                 </div>
                 <table>
+                    <colgroup>
+                        <col style="width:28px;">
+                        <col style="width:82px;">
+                        <col style="width:52px;">
+                        <col style="width:150px;">
+                        <col style="width:48px;">
+                        <col style="width:58px;">
+                        <col style="width:58px;">
+                        <col style="width:90px;">
+                        <col style="width:120px;">
+                    </colgroup>
                     <thead>
                         <tr>
-                            <th style="width:25px;">NO</th>
-                            <th style="width:100px;">시간 (시작~종료)</th>
-                            <th style="width:70px;">차종</th>
+                            <th style="width:28px;">NO</th>
+                            <th style="width:82px;">시간 (시작~종료)</th>
+                            <th style="width:52px;">차종</th>
                             <th>제품명 (품명)</th>
-                            <th style="width:60px;">컬러</th>
-                            <th style="width:60px;">계획 수량</th>
-                            <th style="width:60px;">실 작업수량</th>
-                            <th style="width:150px;">사출 LOT (수기)</th>
-                            <th style="width:160px;">전달 사항</th>
+                            <th style="width:48px;">컬러</th>
+                            <th style="width:58px;">계획 수량</th>
+                            <th style="width:58px;">실 작업수량</th>
+                            <th style="width:90px;">사출 LOT (수기)</th>
+                            <th style="width:120px;">전달 사항</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -4061,10 +4074,10 @@ const ProductionPlanModule = (function() {
                         <tr>
                             <td colspan="2" class="total-label">총 작업 시간</td>
                             <td class="total-value" style="text-align:center;">${totalMinutes > 0 ? timeStr : '-'}</td>
-                            <td class="total-label" style="text-align:center;">정규 잔여<br><span style="font-size:9px;font-weight:400;">(~17:30)</span></td>
-                            <td class="total-value" style="text-align:center;color:${(480 - totalMinutes) > 60 ? '#c00' : '#090'};">${(function(){ const r=Math.max(0,480-totalMinutes); const rh=Math.floor(r/60); const rm=r%60; return r>0?(rh>0?rh+'시간 '+rm+'분':rm+'분'):'없음'; })()}</td>
-                            <td class="total-value">${UIUtils.formatNumber(totalQty)}</td>
-                            <td colspan="3" style="background:#f9f9f9;text-align:left;font-size:10px;padding-left:10px;">설비효율: ${Math.round(totalMinutes/480*100)}% (정규 8h 기준) | 잔업 2h 가능 (~20:00)</td>
+                            <td colspan="2" class="total-label" style="text-align:center;white-space:nowrap;word-break:keep-all;font-size:9px;">정규 잔여 <span style="font-size:8px;font-weight:400;">(~17:30)</span></td>
+                            <td class="total-value" style="text-align:center;white-space:nowrap;word-break:keep-all;color:${(480 - totalMinutes) > 60 ? '#c00' : '#090'};">${(function(){ const r=Math.max(0,480-totalMinutes); const rh=Math.floor(r/60); const rm=r%60; return r>0?(rh>0?rh+'시간 '+rm+'분':rm+'분'):'없음'; })()}</td>
+                            <td class="total-value" style="white-space:nowrap;">${UIUtils.formatNumber(totalQty)}</td>
+                            <td colspan="2" style="background:#f9f9f9;text-align:left;font-size:9px;padding-left:8px;white-space:nowrap;word-break:keep-all;">설비효율: ${Math.round(totalMinutes/480*100)}% (정규 8h 기준) | 잔업 2h 가능 (~20:00)</td>
                         </tr>
                     </tfoot>
                 </table>
@@ -4076,7 +4089,7 @@ const ProductionPlanModule = (function() {
                     <button onclick="window.close()" style="padding:10px 20px; margin-left:10px; cursor:pointer;">닫기</button>
                 </div>
                 <script>
-                    // A4 가로 한 장(여백 제외 190mm)에 표가 들어가도록 행 높이를 시간 비율대로 자동 조정한다.
+                    // A4 세로 한 장(여백 제외 190mm)에 표가 들어가도록 행 높이를 시간 비율대로 자동 조정한다.
                     // 작업 행은 내용(지그 사진·전달사항)이 들어갈 최소 높이를 지키고, 남는 공간을 시간 비율로 나눈다.
                     // 내용만으로도 넘치면 사진·글자를 단계적으로 줄인다.
                     (function () {
@@ -4092,17 +4105,17 @@ const ProductionPlanModule = (function() {
                             if (noPrint) noPrint.style.display = 'none';
                             body.style.padding = '0';
                             body.style.margin = '0';
-                            // 화면(팝업) 폭이 아니라 A4 가로 인쇄 폭(297mm - 좌우 여백 24mm)과 인쇄용 간격 기준으로 잰다.
+                            // 화면(팝업) 폭이 아니라 A4 세로 인쇄 폭(210mm - 좌우 여백 20mm)과 인쇄용 간격 기준으로 잰다.
                             var prevWidth = body.style.width;
                             var headerEl = document.querySelector('.header');
                             var footerEl = document.querySelector('.footer');
                             var prevHeaderMb = headerEl.style.marginBottom;
                             var prevFooterMt = footerEl.style.marginTop;
-                            body.style.width = '273mm';
+                            body.style.width = '190mm';
                             headerEl.style.marginBottom = '8px';
                             footerEl.style.marginTop = '8px';
                             var probe = document.createElement('div');
-                            probe.style.cssText = 'position:absolute;visibility:hidden;height:190mm;width:1px;';
+                            probe.style.cssText = 'position:absolute;visibility:hidden;height:277mm;width:1px;';
                             body.appendChild(probe);
                             var pageH = probe.offsetHeight;
                             body.removeChild(probe);

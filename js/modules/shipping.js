@@ -5468,66 +5468,73 @@ const ProductWarehouseModule = (function() {
         _scheduleFitPwStockPartNames();
     }
 
-    function _fitFontToWidth(el, avail, basePx) {
-        const base = basePx || parseFloat(window.getComputedStyle(el).fontSize) || 13;
-        el.style.fontSize = base + 'px';
-        if (el.scrollWidth <= avail + 0.5) return;
-        let lo = 8;
-        let hi = base;
-        let best = 8;
-        for (let i = 0; i < 12; i++) {
-            const mid = (lo + hi) / 2;
-            el.style.fontSize = mid + 'px';
-            if (el.scrollWidth <= avail + 0.5) {
-                best = mid;
-                lo = mid;
-            } else {
-                hi = mid;
-            }
+    // 넘치는 항목들의 글자 크기를 줄인다. 예전에는 카드마다 따로 12번씩 크기를 바꾸고 폭을 읽어
+    // 카드 수 × 12번 레이아웃이 다시 계산됐다(태블릿에서 수 초 멈춤).
+    // 여백이 em 단위라 폭은 글자 크기에 거의 비례한다 → 폭 비율로 크기를 바로 계산하고,
+    // 모든 항목을 한 번에 쓰고 한 번에 읽어 확인한다(보통 레이아웃 2번, 최대 5번).
+    // items: [{ el: 글자 크기를 바꿀 요소, measure: 폭을 잴 요소, avail, base }]
+    function _fitFontBatch(items) {
+        let over = items.filter(function (it) {
+            it.w = it.measure.scrollWidth;
+            return it.w > it.avail + 0.5;
+        });
+        over.forEach(function (it) { it.cur = it.base; });
+        for (let i = 0; i < 4 && over.length; i++) {
+            over.forEach(function (it) {
+                it.cur = Math.max(8, Math.floor(it.cur * (it.avail / it.w) * 0.998 * 100) / 100);
+                it.el.style.fontSize = it.cur + 'px';
+            });
+            over = over.filter(function (it) {
+                it.w = it.measure.scrollWidth;
+                return it.w > it.avail + 0.5 && it.cur > 8;
+            });
         }
-        el.style.fontSize = best + 'px';
+        over.forEach(function (it) { it.el.style.fontSize = '8px'; });
     }
 
-    function _fitOnePwStockCard(card) {
-        const table = card.querySelector('.pw-stock-table');
-        if (!table) return;
-        const oldGroup = table.querySelector('colgroup');
-        if (oldGroup) oldGroup.remove();
-        card.style.fontSize = '';
-        table.style.tableLayout = 'auto';
-        table.style.width = 'max-content';
-
-        const avail = card.clientWidth;
-        const base = parseFloat(window.getComputedStyle(card).fontSize) || 13;
-        if (table.scrollWidth > avail + 0.5) {
-            let lo = 8;
-            let hi = base;
-            let best = 8;
-            for (let i = 0; i < 12; i++) {
-                const mid = (lo + hi) / 2;
-                card.style.fontSize = mid + 'px';
-                if (table.scrollWidth <= avail + 0.5) {
-                    best = mid;
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            card.style.fontSize = best + 'px';
-        }
-        table.style.width = '100%';
-        const head = card.querySelector('.pw-stock-head');
-        if (head) _fitFontToWidth(head, avail);
+    // 글자 크기를 기본값으로 돌려 놓고 폭을 잰 뒤 넘치는 것만 줄인다 (읽기·쓰기를 나눠 일괄 처리)
+    function _fitFontToWidthBatch(entries) {
+        const items = entries.map(function (e) {
+            return { el: e.el, measure: e.el, avail: e.avail,
+                base: parseFloat(window.getComputedStyle(e.el).fontSize) || 13 };
+        });
+        items.forEach(function (it) { it.el.style.fontSize = it.base + 'px'; });
+        _fitFontBatch(items);
     }
 
     function _fitPwStockPartNames() {
         const root = document.getElementById('pwBlocks');
         if (!root) return;
-        root.querySelectorAll('.pw-stock-card').forEach(_fitOnePwStockCard);
-        root.querySelectorAll('.pw-section-head').forEach(function (el) {
-            const parent = el.parentElement || root;
-            _fitFontToWidth(el, parent.clientWidth);
+        const cards = [];
+        root.querySelectorAll('.pw-stock-card').forEach(function (card) {
+            const table = card.querySelector('.pw-stock-table');
+            if (table) cards.push({ card: card, table: table });
         });
+        // 1) 쓰기: 표를 내용 폭으로 펼친다
+        cards.forEach(function (c) {
+            const oldGroup = c.table.querySelector('colgroup');
+            if (oldGroup) oldGroup.remove();
+            c.card.style.fontSize = '';
+            c.table.style.tableLayout = 'auto';
+            c.table.style.width = 'max-content';
+        });
+        // 2) 읽기 → 넘치는 카드만 일괄로 줄인다
+        const cardItems = cards.map(function (c) {
+            return { el: c.card, measure: c.table, avail: c.card.clientWidth,
+                base: parseFloat(window.getComputedStyle(c.card).fontSize) || 13 };
+        });
+        _fitFontBatch(cardItems);
+        cards.forEach(function (c) { c.table.style.width = '100%'; });
+        // 3) 카드 제목·구역 제목 (카드 글자 크기가 정해진 뒤에 잰다)
+        const heads = [];
+        cards.forEach(function (c, i) {
+            const head = c.card.querySelector('.pw-stock-head');
+            if (head) heads.push({ el: head, avail: cardItems[i].avail });
+        });
+        root.querySelectorAll('.pw-section-head').forEach(function (el) {
+            heads.push({ el: el, avail: (el.parentElement || root).clientWidth });
+        });
+        _fitFontToWidthBatch(heads);
     }
 
     function _scheduleFitPwStockPartNames() {
