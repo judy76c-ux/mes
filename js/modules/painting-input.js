@@ -3910,6 +3910,9 @@ var PaintingInputModule = (function () {
                 const r = rows[i];
                 if (!r || !r.color) continue;
                 if (isInbound && String(r.type || '') === '출고') continue;
+                // 반납 입고 자신은 근거가 못 된다 — 도장 컬러로 잘못 확정된 반납이 있으면
+                // 그 컬러를 다시 물려받아 같은 오류가 되풀이된다.
+                if (r.isSiteReturn || r.refReturnId || /반납/.test(String(r.source || ''))) continue;
                 if (car && r.carModel && !UIUtils.sameCarModel(r.carModel, car)) continue;
                 if (part && !_partNamesMatch(r.partName, part, car)) continue;
                 const list = (r.lots && r.lots.length)
@@ -3945,6 +3948,46 @@ var PaintingInputModule = (function () {
         return '';
     }
 
+    function _normColorKey(c) {
+        return String(c || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    }
+
+    /** 이 차종·사출명에 사출 컬러 기록(마스터 또는 반납 외 사출창고 기록)이 하나라도 있는가 */
+    function _hasAnyInjColor(carModel, partName) {
+        return _isKnownInjColor(carModel, partName, null);
+    }
+
+    /** 이 차종·사출명의 사출 컬러로 쓰인 적 있는 값인가 (사출자재 마스터 + 반납 외 사출창고 기록).
+     *  color가 null이면 컬러와 상관없이 사출 컬러 기록이 있는지만 본다. */
+    function _isKnownInjColor(carModel, partName, color) {
+        const any = color === null;
+        const want = _normColorKey(color);
+        if (!want && !any) return false;
+        const car = String(carModel || '').trim();
+        const part = String(partName || '').trim();
+        const sameItem = function (r, name) {
+            if (car && r.carModel && !UIUtils.sameCarModel(r.carModel, car)) return false;
+            return _partNamesMatch(name, part, car);
+        };
+        const mats = (typeof DB !== 'undefined' && DB.STORES && DB.STORES.INJECTION_MATERIALS)
+            ? (Storage.getAll(DB.STORES.INJECTION_MATERIALS) || []) : [];
+        const inMaster = mats.some(function (m) {
+            if (!m || !m.injColor || !sameItem(m, m.injPartName)) return false;
+            return String(m.injColor).split(/[,，、\/]/).some(function (c) {
+                const k = _normColorKey(c);
+                return any ? !!k : k === want;
+            });
+        });
+        if (inMaster) return true;
+        const inv = (typeof DB !== 'undefined' && DB.STORES && DB.STORES.INJECTION_INVENTORY)
+            ? (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || []) : [];
+        return inv.some(function (r) {
+            if (!r || r.isSiteReturn || r.refReturnId || /반납/.test(String(r.source || ''))) return false;
+            const k = _normColorKey(r.color);
+            return (any ? !!k : k === want) && sameItem(r, r.partName);
+        });
+    }
+
     /** 계획 미달 등으로 남은 도장현장 자재를 사출창고로 반납 처리 (반납 대기 상태로 기록) */
     async function createSiteReturn(opts) {
         opts = opts || {};
@@ -3968,8 +4011,24 @@ var PaintingInputModule = (function () {
         });
         if (!carModel || !partName) throw new Error('차종/사출명이 없습니다.');
         if (!mergedLots.length) throw new Error('반납할 LOT·수량이 없습니다.');
-        // 호출부가 컬러를 못 넘겼으면 반납 LOT의 원래 입고 이력에서 되찾는다.
-        if (!color) color = _resolveReturnColor(carModel, partName, mergedLots);
+        // 반납은 사출 자재의 반납이라 컬러는 항상 사출 컬러를 따른다.
+        // 도장 실적의 LOT에 사출 컬러가 없으면 호출부는 도장 컬러(예: G.B)를 넘긴다 —
+        // 그대로 두면 사출 창고에 `RIVN||TBU RR-FR BACK||G.B` 같은 별개 품목이 생겨
+        // 원래 품목(CROM) 재고가 늘지 않는다. 사출 컬러가 아니면 LOT 이력 컬러로 바꾸고,
+        // 그것도 못 찾으면 비워 둔다 — 창고 「입고 처리」에서 사출 컬러를 고르게 된다.
+        // (이 품목의 사출 컬러 기록이 하나도 없으면 판단 근거가 없으므로 넘어온 값을 둔다.)
+        let paintColor = '';
+        if (!color || !_isKnownInjColor(carModel, partName, color)) {
+            const lotColor = _resolveReturnColor(carModel, partName, mergedLots);
+            const hasInjColors = _hasAnyInjColor(carModel, partName);
+            if (lotColor && (!hasInjColors || _isKnownInjColor(carModel, partName, lotColor))) {
+                if (color && _normColorKey(lotColor) !== _normColorKey(color)) paintColor = color;
+                color = lotColor;
+            } else if (color && hasInjColors) {
+                paintColor = color;
+                color = '';
+            }
+        }
         const totalQty = mergedLots.reduce(function (s, l) { return s + l.qty; }, 0);
         const now = UIUtils.now ? UIUtils.now() : new Date().toISOString().slice(0, 16).replace('T', ' ');
         const destInfo = resolveReturnDestination(Object.assign({}, opts, {
@@ -3985,6 +4044,7 @@ var PaintingInputModule = (function () {
             carModel: carModel,
             partName: partName,
             color: color,
+            paintColor: paintColor || undefined,
             lots: mergedLots,
             lotNo: mergedLots[0].lotNo,
             quantity: totalQty,

@@ -2335,10 +2335,38 @@ var InjectionWarehouseModule = (function() {
     }
 
     async function _addInventoryRecord(record) {
+        _assertSiteReturnInjColor(record);
         _ensureUniqueLotOnInbound(record);
         _stampInspPassQty(record);
         _enrichStockSnapshot(record);
         return Storage.add(STORE, record);
+    }
+
+    /** 반납은 사출 자재의 반납 — 사출자재 마스터에 이 품목이 있으면 마스터 컬러로만 입고한다.
+     *  어느 경로로 들어오든 여기서 마지막으로 막는다(도장 컬러 G.B 반납이 CROM 재고에 안 잡힌 사례). */
+    function _assertSiteReturnInjColor(record) {
+        if (!_isSiteReturnInbound(record)) return;
+        const mats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
+        const hasMaster = mats.some(function (m) {
+            return _normKeyStr(m.carModel) === _normKeyStr(record.carModel) &&
+                _normKeyStr(m.injPartName || m.partName) === _normKeyStr(record.partName);
+        });
+        if (!hasMaster || _recordMatchesMaster(record, mats)) return;
+        throw new Error('반납 컬러 「' + (record.color || '없음') + '」는 사출자재 마스터의 컬러('
+            + _knownColorsFor(record.carModel, record.partName).join(', ') + ')가 아닙니다. 반납은 사출 컬러로만 입고할 수 있습니다.');
+    }
+
+    /** 사출 창고에 들어간 반납 입고 중 사출자재 마스터 컬러가 아닌 건 — 별개 품목으로 쌓여 재고에 안 잡힌다 */
+    function _siteReturnColorMismatchRecords(materials, data) {
+        const mats = materials || Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
+        return (data || Storage.getAll(STORE) || []).filter(function (d) {
+            if (!_isSiteReturnInbound(d)) return false;
+            const hasMaster = mats.some(function (m) {
+                return _normKeyStr(m.carModel) === _normKeyStr(d.carModel) &&
+                    _normKeyStr(m.injPartName || m.partName) === _normKeyStr(d.partName);
+            });
+            return hasMaster && !_recordMatchesMaster(d, mats);
+        });
     }
 
     /** 수입검사 연동 입고에 합격수량을 스냅샷으로 남긴다. 검사 기록이 나중에 지워져도 대조할 수 있다. */
@@ -3370,6 +3398,19 @@ var InjectionWarehouseModule = (function() {
                 title="마이너스 재고 품목을 보정 입고로 0 EA로 맞춥니다">
                 <span class="material-symbols-outlined" style="font-size:15px;">warning</span>
                 재고 오류 초기화 (${negatives.length})
+            </button>`);
+        }
+        // 반납 컬러 오류는 따로 크게 센다 — 일반 컬러 정리 건수에 섞이면 묻혀서, 반납 수량이
+        // 재고에 안 잡힌 것을 아무도 모른 채 지나간다(G.B 반납 570 EA 사례).
+        const returnColorBad = _siteReturnColorMismatchRecords(materials, invData);
+        if (returnColorBad.length) {
+            const badQty = returnColorBad.reduce(function (s, d) { return s + InvCalc.qtyOf(d); }, 0);
+            parts.push(`
+            <button class="btn btn-sm" style="background:#b45309;color:#fff;border-color:#b45309;"
+                onclick="InjectionWarehouseModule.openColorCleanupModal()"
+                title="사출 컬러가 아닌 컬러로 입고된 도장현장 반납 — 원래 품목 재고에 잡히지 않습니다. '반납 대기로 되돌리기' 후 사출 컬러로 다시 입고하세요.">
+                <span class="material-symbols-outlined" style="font-size:15px;">assignment_return</span>
+                반납 컬러 오류 ${returnColorBad.length}건 · ${UIUtils.formatNumber(badQty)} EA
             </button>`);
         }
         if (aliasCount || invalidCount) {
@@ -5828,15 +5869,27 @@ var InjectionWarehouseModule = (function() {
 
     // 이 차종+품명으로 창고에 이미 등록된 컬러 목록 — 반납 건에 컬러가 비어 있을 때(도장 쪽에서
     // 컬러를 안 넘긴 과거 건 포함) 물류담당자가 실물을 보고 바로 골라 넣을 수 있게 후보로 제공.
+    // 반납 입고 기록의 컬러는 빼고 센다 — 도장 컬러로 잘못 확정된 반납(예: G.B)이 후보에
+    // 섞이면 다음 반납도 그 컬러로 확정돼 같은 별개 품목이 계속 불어난다.
     function _knownColorsFor(carModel, partName) {
         const seen = {};
         (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || []).forEach(function (r) {
             if (String(r.carModel || '') !== String(carModel || '')) return;
             if (String(r.partName || '') !== String(partName || '')) return;
+            if (_isSiteReturnInbound(r)) return;
             const c = String(r.color || '').trim();
             if (c) seen[c] = true;
         });
+        (Storage.getAll(DB.STORES.INJECTION_MATERIALS) || []).forEach(function (m) {
+            if (_normKeyStr(m.carModel) !== _normKeyStr(carModel)) return;
+            if (_normKeyStr(m.injPartName || m.partName) !== _normKeyStr(partName)) return;
+            _splitMasterColors(m).forEach(function (c) { if (c) seen[c] = true; });
+        });
         return Object.keys(seen).sort();
+    }
+
+    function _isKnownColorOf(knownColors, color) {
+        return (knownColors || []).some(function (c) { return _colorsMatch(c, color); });
     }
 
     async function openConfirmSiteReturnModal(id) {
@@ -5864,6 +5917,21 @@ var InjectionWarehouseModule = (function() {
             try { prefillColor = PaintingInputModule.resolveReturnColor(r.carModel, r.partName, r.lots || []) || ''; }
             catch (e) { console.warn('[InjectionWarehouseModule] 반납 컬러 역추적 실패:', e); }
         }
+        // 반납은 사출 자재의 반납 — 컬러는 사출 컬러만 허용한다. 도장 컬러(예: G.B)로 등록된
+        // 반납은 LOT 이력의 사출 컬러로, 그것도 없으면 이 품목의 유일한 사출 컬러로 바꿔 채운다.
+        let paintColorNote = '';
+        if (prefillColor && knownColors.length && !_isKnownColorOf(knownColors, prefillColor)) {
+            let lotColor = '';
+            if (typeof PaintingInputModule.resolveReturnColor === 'function') {
+                try { lotColor = PaintingInputModule.resolveReturnColor(r.carModel, r.partName, r.lots || []) || ''; }
+                catch (e) { console.warn('[InjectionWarehouseModule] 반납 컬러 역추적 실패:', e); }
+            }
+            if (!lotColor || !_isKnownColorOf(knownColors, lotColor)) {
+                lotColor = knownColors.length === 1 ? knownColors[0] : '';
+            }
+            paintColorNote = prefillColor;
+            prefillColor = lotColor;
+        }
         const colorMissing = !prefillColor;
         const destInfo = _resolveSiteReturnDest(r);
         const isRework = destInfo.dest === 'rework';
@@ -5887,7 +5955,9 @@ var InjectionWarehouseModule = (function() {
                 <datalist id="injSiteReturnColorList">
                     ${knownColors.map(function (c) { return `<option value="${_escapeHtml(c)}">`; }).join('')}
                 </datalist>
-                ${colorMissing ? '<div style="font-size:0.74rem;color:var(--accent-red);margin-top:3px;">이 반납 건에는 컬러 정보가 없습니다. 실물을 보고 정확한 컬러를 입력해야 같은 품목으로 입고됩니다.</div>' : ''}
+                ${(colorMissing && !paintColorNote) ? '<div style="font-size:0.74rem;color:var(--accent-red);margin-top:3px;">이 반납 건에는 컬러 정보가 없습니다. 실물을 보고 정확한 컬러를 입력해야 같은 품목으로 입고됩니다.</div>' : ''}
+                ${paintColorNote ? `<div style="font-size:0.74rem;color:#b45309;margin-top:3px;">반납 건에 사출 컬러가 아닌 「${_escapeHtml(paintColorNote)}」가 적혀 있었습니다. 반납은 사출 컬러를 따르므로 ${prefillColor ? '「' + _escapeHtml(prefillColor) + '」로 바꿨습니다.' : '아래 사출 컬러 중에서 골라 주세요.'}</div>` : ''}
+                ${knownColors.length ? `<div style="font-size:0.74rem;color:var(--text-secondary);margin-top:3px;">이 품목의 사출 컬러: ${knownColors.map(_escapeHtml).join(', ')} — 이 중 하나로만 입고할 수 있습니다.</div>` : ''}
             </div>
             <div class="form-group" style="margin-bottom:12px;">
                 <label class="form-label">입고처 ${destInfo.evidence ? '' : '<span style="color:var(--accent-red);">* 확인 필요</span>'}</label>
@@ -5952,6 +6022,16 @@ var InjectionWarehouseModule = (function() {
             // 별개 품목으로 쌓인다(재고 미증가). 여기서 반드시 막는다.
             if (!confirmedColor) {
                 UIUtils.toast('컬러를 입력해야 입고 처리할 수 있습니다. 실물 컬러를 확인해 주세요.', 'warning');
+                if (colorInput) colorInput.focus();
+                return;
+            }
+            // 반납은 사출 자재의 반납이라 사출 컬러로만 입고한다. 다른 컬러로 확정하면 별개 품목으로
+            // 쌓인다(도장 컬러 G.B로 반납 570 EA가 CROM 재고에 안 잡힌 사례). 이 품목의 사출 컬러
+            // 기록이 하나도 없을 때만(신규 품목) 입력값을 그대로 받는다.
+            const knownColors = _knownColorsFor(r.carModel, r.partName);
+            if (knownColors.length && !_isKnownColorOf(knownColors, confirmedColor)) {
+                UIUtils.toast('「' + confirmedColor + '」는 이 품목의 사출 컬러가 아닙니다. 반납은 사출 컬러('
+                    + knownColors.join(', ') + ')로만 입고할 수 있습니다.', 'warning');
                 if (colorInput) colorInput.focus();
                 return;
             }

@@ -7315,11 +7315,10 @@ const PaintingWorkModule = (function() {
                     carModel: ctx.data.carModel,
                     partName: (ctx.remainLots[0] && ctx.remainLots[0].partName)
                         || ctx.data.injPartName || ctx.data.partName,
-                    // injColor는 사출자재 마스터 필드지 도장 실적 필드가 아니라 항상 undefined이고,
-                    // 폴백인 data.color는 도장 컬러다. 사출 LOT 자신이 들고 있는 컬러를 먼저 쓴다 —
-                    // 컬러가 비면 사출창고에서 '컬러 없음'이라는 별개 품목으로 입고돼 재고가 안 는다.
-                    color: (ctx.remainLots.find(function (l) { return l && l.color; }) || {}).color
-                        || ctx.data.injColor || ctx.data.color,
+                    // 반납은 사출 자재의 반납이라 사출 컬러만 넘긴다. data.color는 도장 컬러라
+                    // 폴백으로도 쓰지 않는다(G.B로 넘어가 CROM 재고에 안 잡힌 사례) — 사출 LOT에
+                    // 컬러가 없으면 비워 두고, createSiteReturn이 LOT 입고 이력에서 사출 컬러를 찾는다.
+                    color: (ctx.remainLots.find(function (l) { return l && l.color; }) || {}).color || '',
                     lots: ctx.remainLots.map(function (l) { return { lotNo: l.lotNo, qty: l.balance }; }),
                     reason: reason,
                     returnedBy: (user && (user.displayName || user.username)) || '',
@@ -9432,10 +9431,9 @@ const PaintingWorkModule = (function() {
                 line: d.line,
                 carModel: d.carModel,
                 partName: _resolveInjPartNameForWork(d.carModel, d.partName, d.color) || d.injPartName || d.partName,
-                // 실적에 적힌 사출 LOT의 컬러가 1순위 — d.injColor는 존재하지 않는 필드고
-                // d.color는 도장 컬러라, 그대로 쓰면 컬러 없는 별개 품목으로 반납 입고된다.
-                color: ((d.lots || []).find(function (l) { return l && l.color; }) || {}).color
-                    || d.injColor || d.color,
+                // 반납은 사출 컬러만 — d.color는 도장 컬러라 폴백으로도 쓰지 않는다.
+                // 사출 LOT에 컬러가 없으면 비워 두고 createSiteReturn이 LOT 입고 이력에서 찾는다.
+                color: ((d.lots || []).find(function (l) { return l && l.color; }) || {}).color || '',
                 lots: lots,
                 reason: reason,
                 returnedBy: (user && (user.displayName || user.username)) || '',
@@ -11770,7 +11768,12 @@ const PaintingWorkModule = (function() {
                         lotNo: d.lotNo,
                         partName: d.partName || work.partName,
                         carModel: d.carModel || work.carModel,
-                        color: (d.color !== undefined ? d.color : (work.color || '')),
+                        // work.color는 도장 컬러라 사출 창고 컬러로 쓰면 안 된다 — 출고 기록에
+                        // 컬러가 없던 구버전 건은 LOT 입고 이력에서 사출 컬러를 되찾는다.
+                        color: (d.color !== undefined ? d.color
+                            : ((typeof PaintingInputModule !== 'undefined' && PaintingInputModule.resolveReturnColor)
+                                ? PaintingInputModule.resolveReturnColor(d.carModel || work.carModel, d.partName || work.partName, [{ lotNo: d.lotNo }])
+                                : '')),
                         quantity: d.quantity,
                         lots: [{ lotNo: d.lotNo, qty: d.quantity }],
                         type: '입고',

@@ -2002,7 +2002,7 @@ var ProdStandardsModule = (function() {
                         style="display:flex;align-items:center;gap:8px;padding:10px 16px;border:2px dashed #2563eb;border-radius:8px;
                                background:#eff6ff;color:#1d4ed8;font-size:.84rem;font-weight:800;cursor:pointer;">
                         <span class="material-symbols-outlined" style="font-size:18px;">upload_file</span>
-                        IMG 이미지 업로드형
+                        IMG·PDF 업로드형
                     </button>
                     <button type="button"
                         onclick="UIUtils.closeModal();ProdStandardsModule._openNewCustomStdForm('${_jsArg(process)}','${_jsArg(station)}','web')"
@@ -2142,7 +2142,7 @@ var ProdStandardsModule = (function() {
                     <input id="editCustomStdIcon" class="form-input" value="${_esc(icon)}" placeholder="예: description"></div>
                 <div><label class="form-label">색상</label>
                     <input id="editCustomStdAccent" class="form-input" value="${_esc(accent)}" placeholder="#2563eb"></div>
-                <div style="font-size:.72rem;color:var(--text-muted);">${def.kind === 'upload' ? 'IMG 이미지는 유지되며 기본 정보만 수정됩니다.' : def.kind === 'web' ? '저장 후 보기 화면에서 내용 편집도 가능합니다.' : '저장 후 DB 조회 조건도 별도로 편집할 수 있습니다.'}</div>
+                <div style="font-size:.72rem;color:var(--text-muted);">${def.kind === 'upload' ? '등록된 이미지·PDF는 유지되며 기본 정보만 수정됩니다.' : def.kind === 'web' ? '저장 후 보기 화면에서 내용 편집도 가능합니다.' : '저장 후 DB 조회 조건도 별도로 편집할 수 있습니다.'}</div>
             </div>`;
         UIUtils.showModal(
             `${_esc(def.title)} — 기본정보 편집`,
@@ -2351,19 +2351,89 @@ var ProdStandardsModule = (function() {
         });
     }
 
+    // ── 업로드형 기준서 PDF 지원 ──
+    // PDF는 이미지와 같은 행(custom_std_img_<id>)에 data:application/pdf 로 저장하고,
+    // 보기·인쇄 때 PDF.js로 페이지를 그려 쓴다. 벡터 원본이라 A3 인쇄에서도 선명하다.
+    const CUSTOM_STD_PDF_MAX_BYTES = 15 * 1024 * 1024;
+    const CUSTOM_STD_PRINT_PX = 4800;   // A3 가로 약 290dpi
+    const CUSTOM_STD_VIEW_PX = 2000;
+
+    function _isPdfDataUrl(dataUrl) {
+        return /^data:application\/pdf[;,]/i.test(String(dataUrl || ''));
+    }
+
+    function _isCustomStdFile(file) {
+        return !!file && (String(file.type || '').startsWith('image/') || UIUtils.isPdfFile(file.type, file.name));
+    }
+
+    async function _customStdFileToDataUrl(file) {
+        if (!UIUtils.isPdfFile(file.type, file.name)) return _blobToDataUrl(file);
+        if (file.size > CUSTOM_STD_PDF_MAX_BYTES) throw new Error('PDF 파일은 15MB 이하만 등록할 수 있습니다.');
+        const dataUrl = await _blobToDataUrl(file);
+        // 확장자만 .pdf 이고 type 이 비어 있으면 data:application/octet-stream 으로 읽히므로 PDF로 고정한다.
+        return dataUrl.replace(/^data:[^;,]*/, 'data:application/pdf');
+    }
+
+    // PDF 각 페이지를 긴 변 longSidePx 픽셀의 PNG data URL 로 그린다.
+    async function _renderCustomStdPdfPages(dataUrl, longSidePx, maxPages) {
+        const lib = await UIUtils.loadPdfJs();
+        const bytes = new Uint8Array(await (await fetch(dataUrl)).arrayBuffer());
+        const pdf = await lib.getDocument({ data: bytes }).promise;
+        try {
+            const pages = [];
+            const count = Math.min(pdf.numPages, maxPages || pdf.numPages);
+            for (let n = 1; n <= count; n++) {
+                const page = await pdf.getPage(n);
+                const base = page.getViewport({ scale: 1 });
+                const viewport = page.getViewport({ scale: longSidePx / Math.max(base.width, base.height) });
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.floor(viewport.width);
+                canvas.height = Math.floor(viewport.height);
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                await page.render({ canvasContext: ctx, viewport }).promise;
+                pages.push(canvas.toDataURL('image/png'));
+                canvas.width = canvas.height = 0;
+            }
+            return { pages, numPages: pdf.numPages };
+        } finally {
+            try { pdf.destroy(); } catch (e) {}
+        }
+    }
+
+    // 등록·편집 미리보기 HTML. PDF는 첫 페이지만 그려 보여 준다.
+    async function _customStdPreviewHtml(dataUrl, idAttr, imgStyle) {
+        const idPart = idAttr ? ` id="${idAttr}"` : '';
+        if (!_isPdfDataUrl(dataUrl)) {
+            return `<img${idPart} src="${dataUrl}" alt="기준서 미리보기" style="${imgStyle}">`;
+        }
+        try {
+            const { pages, numPages } = await _renderCustomStdPdfPages(dataUrl, 1400, 1);
+            return `<div${idPart} style="text-align:center;">
+                <div style="font-size:.74rem;font-weight:700;color:#b91c1c;margin-bottom:6px;">PDF · ${numPages}쪽${numPages > 1 ? ' (첫 페이지 미리보기)' : ''}</div>
+                <img src="${pages[0]}" alt="기준서 PDF 미리보기" style="${imgStyle}">
+            </div>`;
+        } catch (e) {
+            console.warn('[ProdStandards] PDF preview failed:', e);
+            return `<div${idPart} style="padding:20px;color:#b91c1c;font-size:.8rem;">PDF가 등록되었지만 미리보기를 그리지 못했습니다.</div>`;
+        }
+    }
+
     function _setNewCustomStdImage(file) {
-        if (!file || !String(file.type || '').startsWith('image/')) {
-            UIUtils.toast('이미지 파일을 선택하거나 이미지를 복사한 상태에서 붙여넣어 주세요.', 'warning');
+        if (!_isCustomStdFile(file)) {
+            UIUtils.toast('이미지·PDF 파일을 선택하거나 이미지를 복사한 상태에서 붙여넣어 주세요.', 'warning');
             return;
         }
-        _blobToDataUrl(file).then(dataUrl => {
+        _customStdFileToDataUrl(file).then(async dataUrl => {
             _newCustomStdImageData = dataUrl;
             const preview = document.getElementById('newStdImagePreview');
             if (preview) {
-                preview.innerHTML = `<img src="${dataUrl}" alt="기준서 미리보기" style="max-width:100%;max-height:220px;display:block;margin:0 auto;border:1px solid #cbd5e1;border-radius:5px;">`;
+                preview.innerHTML = await _customStdPreviewHtml(dataUrl, '',
+                    'max-width:100%;max-height:220px;display:block;margin:0 auto;border:1px solid #cbd5e1;border-radius:5px;');
             }
-            UIUtils.toast('기준서 이미지가 등록되었습니다. 등록 버튼을 눌러 저장하세요.', 'success');
-        }).catch(() => UIUtils.toast('이미지를 읽을 수 없습니다.', 'error'));
+            UIUtils.toast(`기준서 ${_isPdfDataUrl(dataUrl) ? 'PDF' : '이미지'}가 등록되었습니다. 등록 버튼을 눌러 저장하세요.`, 'success');
+        }).catch(e => UIUtils.toast((e && e.message) || '파일을 읽을 수 없습니다.', 'error'));
     }
 
     function _handleNewCustomStdPaste(event) {
@@ -2449,12 +2519,16 @@ var ProdStandardsModule = (function() {
             style="display:inline-flex;align-items:center;gap:6px;">
             <span class="material-symbols-outlined" style="font-size:15px;">print</span> 인쇄
            </button>`;
+        const isPdf = _isPdfDataUrl(imgData);
+        const viewBoxId = 'customStdViewBox_' + id;
         const body = `
             <div>
                 ${imgData
-                    ? `<div style="height:calc(96vh - 130px);min-height:320px;display:flex;align-items:center;justify-content:center;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;box-sizing:border-box;">
-                           <img src="${imgData}" alt="${_esc(def.title)}"
-                               style="width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;border:1px solid #e2e8f0;border-radius:4px;">
+                    ? `<div id="${viewBoxId}" style="height:calc(96vh - 130px);min-height:320px;display:flex;align-items:center;justify-content:center;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;box-sizing:border-box;">
+                           ${isPdf
+                               ? `<div style="color:#64748b;font-size:.85rem;">PDF를 불러오는 중...</div>`
+                               : `<img src="${imgData}" alt="${_esc(def.title)}"
+                               style="width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;border:1px solid #e2e8f0;border-radius:4px;">`}
                        </div>`
                     : `<div style="min-height:260px;display:flex;align-items:center;justify-content:center;color:#94a3b8;
                                border:2px dashed #e2e8f0;border-radius:8px;">
@@ -2464,12 +2538,32 @@ var ProdStandardsModule = (function() {
                            </div>
                        </div>`}
             </div>`;
-        UIUtils.showModal(
-            def.title,
+        UIUtils.showModal({
+            title: def.title,
             body,
-            `${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
-            'xxxl'
-        );
+            footer: `${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
+            size: 'xxxl',
+            replace: true
+        });
+        if (!isPdf) return;
+        try {
+            const { pages } = await _renderCustomStdPdfPages(imgData, CUSTOM_STD_VIEW_PX);
+            const box = document.getElementById(viewBoxId);
+            if (!box) return;
+            const imgStyle = 'display:block;object-fit:contain;border:1px solid #e2e8f0;border-radius:4px;background:#fff;';
+            if (pages.length === 1) {
+                box.innerHTML = `<img src="${pages[0]}" alt="${_esc(def.title)}" style="${imgStyle}width:100%;height:100%;max-width:100%;max-height:100%;">`;
+            } else {
+                // 여러 페이지는 세로로 이어 보며 스크롤한다.
+                box.style.display = 'block';
+                box.innerHTML = pages.map((src, i) =>
+                    `<img src="${src}" alt="${_esc(def.title)} ${i + 1}쪽" style="${imgStyle}width:100%;height:auto;margin:0 auto 10px;">`).join('');
+            }
+        } catch (e) {
+            console.error('[ProdStandards] PDF view failed:', e);
+            const box = document.getElementById(viewBoxId);
+            if (box) box.innerHTML = `<div style="color:#b91c1c;font-size:.85rem;">PDF를 표시하지 못했습니다. (${_esc((e && e.message) || e)})</div>`;
+        }
     }
 
     async function _openCustomUploadStdEditor(id) {
@@ -2482,7 +2576,7 @@ var ProdStandardsModule = (function() {
         const imgData = await _loadCustomStdImage(id);
         const zoneId = 'customStdEditPasteZone_' + id;
         const preview = imgData
-            ? `<img id="customStdEditImagePreview" src="${imgData}" alt="${_esc(def.title)}" style="max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;">`
+            ? await _customStdPreviewHtml(imgData, 'customStdEditImagePreview', CUSTOM_STD_EDIT_PREVIEW_STYLE)
             : `<div id="customStdEditImagePreview" style="min-height:240px;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
                    <div style="text-align:center;"><span class="material-symbols-outlined" style="font-size:40px;display:block;margin-bottom:8px;">image</span>등록된 이미지가 없습니다.</div>
                </div>`;
@@ -2490,37 +2584,46 @@ var ProdStandardsModule = (function() {
             <div>
                 <div id="${zoneId}" tabindex="0" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;" aria-hidden="true"></div>
                 <div style="padding:8px 10px;margin-bottom:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;color:#1d4ed8;font-size:.78rem;line-height:1.5;">
-                    새 이미지 파일을 선택하거나 이미지를 복사한 뒤 <strong>클립보드 붙여넣기</strong>를 누르세요. 선택·붙여넣기 즉시 저장됩니다.
+                    새 이미지·PDF 파일을 선택하거나 이미지를 복사한 뒤 <strong>클립보드 붙여넣기</strong>를 누르세요. 선택·붙여넣기 즉시 저장됩니다.
+                    <br>A3 인쇄를 선명하게 하려면 엑셀에서 <strong>파일 → 내보내기 → PDF</strong>로 저장한 파일을 올리세요.
                 </div>
                 <div id="customStdEditImageCanvas" style="text-align:center;">${preview}</div>
             </div>`;
         const footer = `
             <label class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                <span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 이미지 선택
-                <input type="file" accept="image/*" style="display:none;" onchange="ProdStandardsModule._handleCustomStdEditFile('${_jsArg(id)}',this)">
+                <span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 이미지·PDF 선택
+                <input type="file" accept="image/*,application/pdf,.pdf" style="display:none;" onchange="ProdStandardsModule._handleCustomStdEditFile('${_jsArg(id)}',this)">
             </label>
             <button class="btn btn-outline btn-sm" onclick="ProdStandardsModule._armCustomStdPaste('${_jsArg(id)}','${_jsArg(zoneId)}')">
                 <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">content_paste</span> 클립보드 붙여넣기
             </button>
             <button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`;
-        UIUtils.showModal(`${def.title} — 이미지 편집`, body, footer, 'xl');
+        UIUtils.showModal(`${def.title} — 이미지·PDF 편집`, body, footer, 'xl');
     }
+
+    const CUSTOM_STD_EDIT_PREVIEW_STYLE = 'max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;';
 
     async function _handleCustomStdEditFile(id, input) {
         const file = input && input.files && input.files[0];
         if (input) input.value = '';
-        if (!file || !String(file.type || '').startsWith('image/')) {
-            UIUtils.toast('이미지 파일만 선택할 수 있습니다.', 'warning');
+        if (!_isCustomStdFile(file)) {
+            UIUtils.toast('이미지 또는 PDF 파일만 선택할 수 있습니다.', 'warning');
+            return;
+        }
+        let dataUrl;
+        try {
+            dataUrl = await _customStdFileToDataUrl(file);
+        } catch (e) {
+            UIUtils.toast((e && e.message) || '파일을 읽을 수 없습니다.', 'error');
             return;
         }
         try {
-            const dataUrl = await _blobToDataUrl(file);
             await _saveCustomStdImage(id, dataUrl);
             const preview = document.getElementById('customStdEditImagePreview');
-            if (preview) preview.outerHTML = `<img id="customStdEditImagePreview" src="${dataUrl}" alt="기준서 미리보기" style="max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;">`;
-            UIUtils.toast('기준서 이미지가 저장되었습니다.', 'success');
+            if (preview) preview.outerHTML = await _customStdPreviewHtml(dataUrl, 'customStdEditImagePreview', CUSTOM_STD_EDIT_PREVIEW_STYLE);
+            UIUtils.toast(`기준서 ${_isPdfDataUrl(dataUrl) ? 'PDF' : '이미지'}가 저장되었습니다.`, 'success');
         } catch (e) {
-            UIUtils.toast('이미지 저장 중 오류가 발생했습니다.', 'error');
+            UIUtils.toast('기준서 저장 중 오류가 발생했습니다.', 'error');
         }
     }
 
@@ -2536,28 +2639,92 @@ var ProdStandardsModule = (function() {
             UIUtils.toast('인쇄 창을 열 수 없습니다.', 'warning');
             return;
         }
+        let sources = [imgData];
+        if (_isPdfDataUrl(imgData)) {
+            win.document.open();
+            win.document.write('<!doctype html><meta charset="utf-8"><p style="font-family:sans-serif;color:#64748b;">PDF 인쇄 준비 중...</p>');
+            win.document.close();
+            try {
+                sources = (await _renderCustomStdPdfPages(imgData, CUSTOM_STD_PRINT_PX)).pages;
+            } catch (e) {
+                console.error('[ProdStandards] PDF print render failed:', e);
+                win.close();
+                UIUtils.toast('PDF를 인쇄용으로 변환하지 못했습니다.', 'error');
+                return;
+            }
+        }
+        const printSrcs = [];
+        for (const src of sources) printSrcs.push(await _trimImageWhitespace(src));
+        const multi = printSrcs.length > 1;
         win.document.open();
         win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(def.title)}</title>
             <style>
-                @page { size: A4 landscape; margin: 2mm; }
-                html,body { margin:0; padding:0; background:#fff; }
-                body { display:flex; align-items:flex-start; justify-content:center; }
-                .print-sheet { width:293mm; height:206mm; box-sizing:border-box; padding:5mm 5mm 16mm;
-                    display:flex; align-items:flex-start; justify-content:center; overflow:hidden; }
-                .print-sheet img { display:block; max-width:100%; max-height:100%; width:auto; height:auto;
-                    object-fit:contain; break-inside:avoid; }
+                /* 기본 용지는 A3 가로. 시트·여백은 용지 비율(vw/vh)로 맞춰 다른 용지에서도 깨지지 않게 한다. */
+                @page { size: A3 landscape; margin: 2mm; }
+                html,body { margin:0; padding:0; background:#fff; width:100%; ${multi ? '' : 'height:100%; overflow:hidden;'} }
+                .print-sheet { width:100vw; height:100vh; box-sizing:border-box; padding:1.6vh 1.3vw 6.8vh;
+                    display:flex; align-items:flex-start; justify-content:center; overflow:hidden;
+                    break-after:page; page-break-after:always; }
+                /* 인쇄 프레임 div가 body 끝에 붙으므로 :last-child 대신 클래스로 마지막 장을 표시한다. */
+                .print-sheet.is-last { break-after:auto; page-break-after:auto; }
+                /* 원본 이미지가 용지보다 작아도 용지에 맞게 확대되도록 영역 전체를 채우고 비율은 contain으로 유지한다. */
+                .print-sheet img { display:block; width:100%; height:100%;
+                    object-fit:contain; object-position:center center; break-inside:avoid; }
                 @media print {
                     body.mes-image-print #mesPrintDesignFrame .mes-print-logo {
                         left:35%; width:30%; bottom:1.2%; height:5.2%;
                     }
                 }
-            </style></head><body class="mes-image-print"><div class="print-sheet"><img src="${imgData}" alt="${_esc(def.title)}"></div></body></html>`);
+            </style></head><body class="mes-image-print">${printSrcs.map((src, i) =>
+                `<div class="print-sheet${i === printSrcs.length - 1 ? ' is-last' : ''}"><img src="${src}" alt="${_esc(def.title)}"></div>`).join('')}</body></html>`);
         win.document.close();
         win.focus();
-        const img = win.document.querySelector('img');
-        const print = () => PrintDesign.print(win);
-        if (img && !img.complete) img.onload = print;
-        else print();
+        const imgs = Array.from(win.document.querySelectorAll('img'));
+        await Promise.all(imgs.map(img => img.complete ? null
+            : new Promise(resolve => { img.onload = img.onerror = resolve; })));
+        PrintDesign.print(win);
+    }
+
+    // 캡처 이미지 가장자리의 흰 여백을 잘라 인쇄 시 내용이 용지를 최대한 채우게 한다.
+    function _trimImageWhitespace(dataUrl) {
+        return new Promise(resolve => {
+            const img = new Image();
+            img.onload = () => {
+                try {
+                    const w = img.naturalWidth, h = img.naturalHeight;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = w; canvas.height = h;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0);
+                    const px = ctx.getImageData(0, 0, w, h).data;
+                    const isBlank = i => px[i + 3] < 16 || (px[i] > 240 && px[i + 1] > 240 && px[i + 2] > 240);
+                    let top = h, left = w, right = -1, bottom = -1;
+                    for (let y = 0; y < h; y++) {
+                        for (let x = 0; x < w; x++) {
+                            if (isBlank((y * w + x) * 4)) continue;
+                            if (x < left) left = x;
+                            if (x > right) right = x;
+                            if (y < top) top = y;
+                            bottom = y;
+                        }
+                    }
+                    if (right < 0) { resolve(dataUrl); return; }
+                    const pad = 2;
+                    left = Math.max(0, left - pad); top = Math.max(0, top - pad);
+                    right = Math.min(w - 1, right + pad); bottom = Math.min(h - 1, bottom + pad);
+                    const cw = right - left + 1, ch = bottom - top + 1;
+                    if (cw >= w && ch >= h) { resolve(dataUrl); return; }
+                    const out = document.createElement('canvas');
+                    out.width = cw; out.height = ch;
+                    out.getContext('2d').drawImage(canvas, left, top, cw, ch, 0, 0, cw, ch);
+                    resolve(out.toDataURL('image/png'));
+                } catch (e) {
+                    resolve(dataUrl);
+                }
+            };
+            img.onerror = () => resolve(dataUrl);
+            img.src = dataUrl;
+        });
     }
 
     function _armCustomStdPaste(id, zoneId) {
@@ -3997,7 +4164,7 @@ var ProdStandardsModule = (function() {
         ];
         const COLOR_PRESETS = ['#2563eb', '#7c3aed', '#0d9488', '#b45309', '#dc2626', '#64748b', '#0e7490', '#16a34a'];
         const NEW_STD_KINDS = [
-            { kind: 'upload', label: 'IMG 이미지 업로드형', hint: '엑셀/캡처 이미지를 Ctrl+V로 붙여넣기', color: '#2563eb', sub: '#3b82f6', bg: '#eff6ff' },
+            { kind: 'upload', label: 'IMG·PDF 업로드형', hint: '이미지 Ctrl+V 또는 PDF 파일 선택', color: '#2563eb', sub: '#3b82f6', bg: '#eff6ff' },
             { kind: 'web', label: 'WEB 편집형', hint: '블록 에디터로 직접 작성', color: '#0d9488', sub: '#14b8a6', bg: '#f0fdfa' },
             { kind: 'db', label: 'DB 조회형', hint: 'MES 데이터로 표를 자동 생성', color: '#7c3aed', sub: '#8b5cf6', bg: '#f5f3ff' }
         ];
@@ -4028,13 +4195,13 @@ var ProdStandardsModule = (function() {
                     <div id="newStdDbPicker"></div>
                 </div>
                 <div id="newStdImageInputSection" style="${defaultKind === 'upload' ? '' : 'display:none;'}">
-                    <label class="form-label" style="font-weight:700;">기준서 이미지 <span style="color:#ef4444;">*</span></label>
+                    <label class="form-label" style="font-weight:700;">기준서 이미지·PDF <span style="color:#ef4444;">*</span></label>
                     <div id="newStdImagePreview" tabindex="0" onpaste="ProdStandardsModule._handleNewCustomStdPaste(event)"
                         style="min-height:92px;padding:12px;border:2px dashed #93c5fd;border-radius:8px;background:#eff6ff;text-align:center;cursor:pointer;outline:none;"
                         onclick="this.focus();UIUtils.toast('이미지를 복사한 뒤 Ctrl+V를 눌러주세요.', 'info');">
-                        <span style="font-size:.78rem;color:#2563eb;line-height:1.5;">이미지를 복사한 뒤 이 영역을 클릭하고 Ctrl+V<br>또는 파일 선택으로 등록하세요.</span>
+                        <span style="font-size:.78rem;color:#2563eb;line-height:1.5;">이미지를 복사한 뒤 이 영역을 클릭하고 Ctrl+V<br>또는 파일 선택으로 이미지·PDF를 등록하세요.<br><strong>A3 인쇄용은 엑셀에서 PDF로 저장해 올리면 선명합니다.</strong></span>
                     </div>
-                    <input type="file" id="newStdImageFile" accept="image/*" style="display:none;"
+                    <input type="file" id="newStdImageFile" accept="image/*,application/pdf,.pdf" style="display:none;"
                         onchange="ProdStandardsModule._handleNewCustomStdFile(this)">
                     <button type="button" class="btn btn-outline btn-sm" style="margin-top:7px;" onclick="document.getElementById('newStdImageFile').click()">
                         <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">upload_file</span> 파일 선택
@@ -4099,7 +4266,7 @@ var ProdStandardsModule = (function() {
         const kindRadio = document.querySelector('input[name="newStdKind"]:checked');
         const kind = (kindRadio && kindRadio.value) || 'upload';
         if (kind === 'upload' && !_newCustomStdImageData) {
-            UIUtils.toast('IMG 업로드형은 기준서 이미지를 먼저 등록해 주세요.', 'warning');
+            UIUtils.toast('IMG·PDF 업로드형은 기준서 이미지나 PDF를 먼저 등록해 주세요.', 'warning');
             return;
         }
         const dbQuery = kind === 'db' ? _readDbQueryPicker('newStdDbPicker') : null;
@@ -21065,7 +21232,7 @@ var ProdSubMaterialsModule = (function() {
                         </div>
                     </div>
                     <div class="data-table-wrapper">
-                        <table class="data-table" id="psmTypeTable">
+                        <table class="data-table" id="psmTypeTable" style="width:max-content;min-width:100%;table-layout:auto;border-collapse:collapse;">
                             <thead>
                                 <tr>
                                     <th style="width:56px;">No</th>
@@ -21078,8 +21245,8 @@ var ProdSubMaterialsModule = (function() {
                                     <th>규격/용도</th>
                                     <th style="width:80px;">단위</th>
                                     <th>비고</th>
-                                    <th style="min-width:180px;">사진</th>
-                                    <th style="width:120px;">작업</th>
+                                    <th style="min-width:140px;white-space:nowrap;">사진</th>
+                                    <th style="width:180px;white-space:nowrap;">작업</th>
                                 </tr>
                             </thead>
                             <tbody id="psmTypeTableBody"></tbody>
@@ -21171,19 +21338,21 @@ var ProdSubMaterialsModule = (function() {
                     <td>${_esc(d.spec || '-')}</td>
                     <td>${_esc(d.unit || '-')}</td>
                     <td style="max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${_esc(d.note || '-')}</td>
-                    <td>
+                    <td style="white-space:nowrap;">
                         ${(d.photos && d.photos.length)
-                            ? `<div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
+                            ? `<div style="display:flex;gap:4px;flex-wrap:nowrap;align-items:center;">
                                    ${d.photos.map(p => `
                                    <img src="${p}" onclick="ProdSubMaterialsModule.viewTypePhotos('${_js(d.id)}')"
-                                        style="height:64px;width:auto;max-width:96px;object-fit:cover;border-radius:6px;border:1px solid var(--border-color);cursor:pointer;">`).join('')}
+                                        style="height:40px;width:auto;max-width:64px;object-fit:cover;border-radius:5px;border:1px solid var(--border-color);cursor:pointer;">`).join('')}
                                </div>`
                             : `<span style="color:var(--text-muted);font-size:.78rem;">-</span>`}
                     </td>
-                    <td>
+                    <td style="white-space:nowrap;">
+                        <div style="display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;">
                         <button class="btn btn-sm btn-outline" onclick="ProdSubMaterialsModule.openHistory('${_js(d.materialName || '')}','${_js(d.category || '기타')}')">이력</button>
                         <button class="btn btn-sm btn-outline" onclick="ProdSubMaterialsModule.editType('${_js(d.id)}')">수정</button>
                         <button class="btn btn-sm btn-danger" onclick="ProdSubMaterialsModule.removeType('${_js(d.id)}')">삭제</button>
+                        </div>
                     </td>
                 </tr>
             `).join('')
@@ -31974,14 +32143,30 @@ var ProdEquipmentModule = (function() {
         ).join('');
     }
     function _profileEquipmentOptions(selectedId) {
-        const equips = (Storage.getAll(ST_EQUIP) || [])
-            .filter(e => !e.parentId)
-            .slice().sort((a,b) => (a.name||'').localeCompare(b.name||'', 'ko'));
+        const allEquips = Storage.getAll(ST_EQUIP) || [];
+        const byId = new Map(allEquips.map(e => [e.id, e]));
+        const hierarchyLabel = (equip) => {
+            const names = [equip.name || '이름 없는 설비'];
+            const seen = new Set([equip.id]);
+            let parent = equip.parentId ? byId.get(equip.parentId) : null;
+            while (parent && !seen.has(parent.id)) {
+                seen.add(parent.id);
+                names.unshift(parent.name || '이름 없는 설비');
+                parent = parent.parentId ? byId.get(parent.parentId) : null;
+            }
+            return names.join(' > ');
+        };
+        // 대표 설비의 하위 설비도 별도 등록된 설비이므로 선택 목록에서 제외하지 않는다.
+        // 부모가 삭제된 고아 설비도 숨기지 않아 등록 데이터가 목록에서 사라지지 않게 한다.
+        const equips = allEquips.slice().sort((a,b) => {
+            const byLabel = hierarchyLabel(a).localeCompare(hierarchyLabel(b), 'ko');
+            return byLabel || String(a.id || '').localeCompare(String(b.id || ''));
+        });
         const representativeIds = new Set((Storage.getAll(ST_PROFILE) || [])
             .map(profile => profile && profile.sourceEquipmentId)
             .filter(Boolean));
         return '<option value="">-- 기존 대표 설비에서 불러오기 --</option>' + equips.map(e =>
-            `<option value="${_esc(e.id)}" ${selectedId===e.id?'selected':''}>${_esc(e.name)}${representativeIds.has(e.id) ? ' (대표)' : ''}${e.line ? ' · ' + _esc(e.line) : ''}${e.model ? ' · ' + _esc(e.model) : ''}</option>`
+            `<option value="${_esc(e.id)}" ${selectedId===e.id?'selected':''}>${_esc(hierarchyLabel(e))}${representativeIds.has(e.id) ? ' (대표)' : ''}${e.line ? ' · ' + _esc(e.line) : ''}${e.model ? ' · ' + _esc(e.model) : ''}</option>`
         ).join('');
     }
     function _equipmentSpecSummary(specs) {
@@ -34591,13 +34776,20 @@ var ProdEquipmentModule = (function() {
         const seenSection = new Set();
         return `
         <div class="data-table-wrapper" style="overflow:auto;border:2px solid #1d4ed8;">
-            <table class="data-table" style="min-width:1320px;border-collapse:collapse;table-layout:fixed;font-size:.75rem;">
+            <table class="data-table data-table--compact" aria-label="급기 필터 교체 계획 및 실적" style="width:max-content;min-width:100%;border-collapse:collapse;table-layout:auto;font-size:.68rem;">
+                <colgroup>
+                    <col style="width:86px;">
+                    <col style="width:76px;">
+                    <col style="width:48px;">
+                    <col style="width:78px;">
+                    ${months.map(() => '<col style="width:62px;">').join('')}
+                </colgroup>
                 <thead>
                     <tr>
-                        <th style="width:86px;border:1px solid #111827;background:#d9d9d9;">급기</th>
-                        <th colspan="2" style="width:132px;border:1px solid #111827;background:#d9d9d9;">구 분</th>
-                        <th style="width:78px;border:1px solid #111827;background:#d9d9d9;">교체<br>주기</th>
-                        ${months.map(m=>`<th style="width:72px;border:1px solid #111827;background:#d9d9d9;">${m}월</th>`).join('')}
+                        <th style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 5px;">급기</th>
+                        <th colspan="2" style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 5px;">구 분</th>
+                        <th style="width:78px;border:1px solid #111827;background:#d9d9d9;padding:4px 5px;">교체<br>주기</th>
+                        ${months.map(m=>`<th style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 3px;">${m}월</th>`).join('')}
                     </tr>
                 </thead>
                 <tbody>
@@ -34609,17 +34801,17 @@ var ProdEquipmentModule = (function() {
                         seenSection.add(sectionKey);
                         return `
                         <tr>
-                            ${gradeFirst ? `<td rowspan="${gradeCounts[r.grade]}" style="border:1px solid #111827;text-align:center;font-weight:800;white-space:pre-line;">${_esc(r.grade)}</td>` : ''}
-                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;white-space:pre-line;font-weight:700;">${_esc(r.section)}</td>` : ''}
-                            <td style="border:1px solid #111827;text-align:center;">${_esc(r.position)}</td>
-                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;font-weight:800;">${_esc(r.cycle)}</td>` : ''}
+                            ${gradeFirst ? `<td rowspan="${gradeCounts[r.grade]}" style="border:1px solid #111827;text-align:center;font-weight:800;white-space:pre-line;padding:2px 4px;line-height:1.05;">${_esc(r.grade)}</td>` : ''}
+                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;white-space:pre-line;font-weight:700;padding:2px 4px;line-height:1.05;">${_esc(r.section)}</td>` : ''}
+                            <td style="border:1px solid #111827;text-align:center;white-space:nowrap;padding:2px 3px;line-height:1.05;">${_esc(r.position)}</td>
+                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;font-weight:800;padding:2px 4px;line-height:1.05;">${_esc(r.cycle)}</td>` : ''}
                             ${months.map(m => {
                                 const rec = byKey[`${r.key}_${m}`];
                                 const planned = r.planMonths.includes(m);
                                 return `<td onclick="ProdEquipmentModule.openSupplyFilterModal('${r.key}', ${m})"
-                                    style="border:1px solid #111827;text-align:center;cursor:pointer;background:${rec ? '#f0fdf4' : '#fff'};height:26px;">
-                                    <div style="font-size:1rem;line-height:1;color:${rec ? 'var(--accent-green)' : '#111827'};">${rec ? 'V' : planned ? '○' : ''}</div>
-                                    ${rec ? `<div style="font-size:.62rem;color:var(--text-muted);line-height:1.15;margin-top:2px;">${_esc((rec.date||'').slice(5))}</div>` : ''}
+                                    style="border:1px solid #111827;text-align:center;cursor:pointer;background:${rec ? '#f0fdf4' : '#fff'};height:22px;padding:1px 2px;line-height:1;">
+                                    <div style="font-size:.88rem;line-height:1;color:${rec ? 'var(--accent-green)' : '#111827'};">${rec ? 'V' : planned ? '○' : ''}</div>
+                                    ${rec ? `<div style="font-size:.55rem;color:var(--text-muted);line-height:1;margin-top:1px;">${_esc((rec.date||'').slice(5))}</div>` : ''}
                                 </td>`;
                             }).join('')}
                         </tr>`;
