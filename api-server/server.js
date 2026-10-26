@@ -6,6 +6,29 @@ const fs = require('fs/promises');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
+const zlib = require('zlib');
+
+// JSON 응답 gzip 압축 — 태블릿 새로고침 때 문서 목록 전체(약 14MB)를 압축 없이 받아
+// 화면이 늦게 열렸다. JSON은 압축하면 약 90% 줄어든다. 외부 패키지 없이 zlib만 쓴다.
+const GZIP_MIN_BYTES = 1024;
+function gzipJsonResponses(req, res, next) {
+  if (req.method === 'HEAD' || !/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) return next();
+  const sendJson = res.json.bind(res);
+  res.json = function (body) {
+    const text = JSON.stringify(body);
+    if (res.headersSent || text === undefined || Buffer.byteLength(text) < GZIP_MIN_BYTES) return sendJson(body);
+    zlib.gzip(text, { level: 6 }, (err, buf) => {
+      if (err) { sendJson(body); return; }
+      if (!res.get('Content-Type')) res.set('Content-Type', 'application/json; charset=utf-8');
+      res.set('Content-Encoding', 'gzip');
+      res.set('Content-Length', String(buf.length));
+      res.vary('Accept-Encoding');
+      res.end(buf);
+    });
+    return res;
+  };
+  next();
+}
 
 function loadEnvFile() {
   const envPath = path.join(__dirname, '.env');
@@ -131,6 +154,7 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE']
 }));
 app.use(express.json({ limit: '50mb' }));
+app.use(gzipJsonResponses);
 
 // ?ъ쭊 ???寃쎈줈 寃곗젙:
 //   1) NAS_UPLOAD_DIR 紐낆떆 ?ㅼ젙 ???대떦 寃쎈줈
