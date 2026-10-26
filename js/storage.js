@@ -813,30 +813,79 @@ const Storage = (function() {
     return initialized;
   }
 
-  // 설정 조회
+  // ── app_config 메모리 캐시 ──────────────────────────────────────
+  // app_config 는 이미지까지 든 큰 문서(수 MB)인데, 예전에는 설정값 하나를 읽을 때마다
+  // 통째로 다시 받아 시작 시 수십 번·페이지마다 몇 번씩 내려받았다(태블릿 로딩 지연의 주원인).
+  // 동시에 들어온 조회는 요청 하나로 합치고, 받은 값은 잠시 재사용하며, 저장하면 저장한 값으로 갱신한다.
+  // 다른 기기의 변경은 TTL 이 지나거나 refresh(CONFIG) 로 무효화되면 반영된다.
+  const CONFIG_CACHE_TTL_MS = 30000;
+  let _configCache = null;
+  let _configCacheAt = 0;
+  let _configInflight = null;
+  let _configGen = 0;   // 저장·무효화 때마다 증가 — 그 전에 시작한 조회 결과로 캐시를 덮지 않게 한다
+
+  function _cloneConfigValue(v) {
+    if (v === null || typeof v !== 'object') return v;
+    try { return structuredClone(v); } catch (e) { return JSON.parse(JSON.stringify(v)); }
+  }
+
+  function _invalidateConfigCache() {
+    _configCache = null;
+    _configCacheAt = 0;
+    _configGen += 1;
+  }
+
+  // 캐시된 원본(호출부에 그대로 넘기지 않는다). fresh=true 면 TTL 과 무관하게 서버에서 새로 받는다.
+  function _loadConfig(fresh) {
+    if (!fresh && _configCache && Date.now() - _configCacheAt < CONFIG_CACHE_TTL_MS) {
+      return Promise.resolve(_configCache);
+    }
+    if (_configInflight && _configInflight.gen === _configGen) return _configInflight.promise;
+    const gen = _configGen;
+    const promise = (async () => {
+      try {
+        const config = (await ApiClient.getConfig('app_config')) || {};
+        if (gen === _configGen) {
+          _configCache = config;
+          _configCacheAt = Date.now();
+        }
+        return config;
+      } finally {
+        if (_configInflight && _configInflight.promise === promise) _configInflight = null;
+      }
+    })();
+    _configInflight = { gen, promise };
+    return promise;
+  }
+
+  // 설정 조회 (호출부가 고쳐도 캐시가 바뀌지 않게 복사본)
   async function getConfig() {
-    return (await ApiClient.getConfig('app_config')) || {};
+    return _cloneConfigValue(await _loadConfig(false));
   }
 
   // 설정 저장
   async function saveConfig(config) {
     await ApiClient.setConfig('app_config', config);
+    _configGen += 1;
+    _configCache = _cloneConfigValue(config || {});
+    _configCacheAt = Date.now();
     _markMutation('');
   }
 
   // 특정 설정값 가져오기
   async function getConfigValue(key) {
-    const config = await getConfig();
-    return config[key];
+    const config = await _loadConfig(false);
+    return _cloneConfigValue(config[key]);
   }
 
   // 특정 설정값 저장
   // app_config 는 통째로 읽어 한 키만 바꿔 다시 쓰는 방식이라, 저장이 동시에 여러 번 일어나면
   // 나중 저장이 앞선 저장을 덮어써 변경(삭제 포함)이 사라진다. 한 번에 하나씩 순서대로 처리한다.
+  // 저장 직전에는 캐시가 아니라 서버의 최신본을 받아, 다른 기기가 바꾼 키를 덮어쓰지 않는다.
   let _configWriteQueue = Promise.resolve();
   function setConfigValue(key, value) {
     const run = async () => {
-      const config = await getConfig();
+      const config = { ...(await _loadConfig(true)) };
       config[key] = value;
       await saveConfig(config);
     };
@@ -1038,6 +1087,8 @@ const Storage = (function() {
 
   // 캐시 강제 새로고침 (실시간 동기화)
   async function refresh(storeName) {
+    // 설정을 새로 보려는 refresh 면 app_config 캐시도 버려 다음 조회 때 서버에서 받게 한다
+    if (!storeName || storeName === STORES.CONFIG) _invalidateConfigCache();
     try {
       if (storeName) {
         if (!Array.isArray(cache[storeName])) cache[storeName] = [];
