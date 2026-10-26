@@ -3123,6 +3123,23 @@ td.pq-overdue-date-cell {
     /* 사이드바: 아이콘 전용으로 자동 축소 */
     .sidebar {
         width: var(--sidebar-collapsed-width);
+        height: 100dvh;
+        max-height: 100dvh;
+        overflow: hidden;
+    }
+    /* 태블릿에서는 헤더·푸터를 제외한 메뉴 영역만 독립적으로 스크롤한다. */
+    .sidebar-nav {
+        flex: 1 1 0%;
+        height: 0;
+        min-height: 0;
+        overflow-y: scroll;
+        overflow-x: hidden;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior-y: contain;
+    }
+    .sidebar-footer {
+        flex: 0 0 auto;
     }
     .sidebar .nav-label,
     .sidebar .logo-text,

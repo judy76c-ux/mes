@@ -34742,13 +34742,6 @@ var ProdEquipmentModule = (function() {
                     </h4>
                     <p style="margin:6px 0 0;font-size:.78rem;color:var(--text-muted);">범례: 계획 ○, 실적 V, 날짜기록</p>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center;">
-                    <input type="number" class="form-input" id="supplyFilterYear" value="${year}" min="2020" max="2100"
-                        onchange="ProdEquipmentModule.renderSupplyFilter()" style="width:98px;">
-                    <button class="btn btn-outline" onclick="ProdEquipmentModule.exportSupplyFilter()">
-                        <span class="material-symbols-outlined">download</span>CSV
-                    </button>
-                </div>
             </div>
             <div style="padding:12px 14px;">
                 ${_supplyFilterTable(year)}
@@ -34786,10 +34779,14 @@ var ProdEquipmentModule = (function() {
                 </colgroup>
                 <thead>
                     <tr>
-                        <th style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 5px;">급기</th>
-                        <th colspan="2" style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 5px;">구 분</th>
-                        <th style="width:78px;border:1px solid #111827;background:#d9d9d9;padding:4px 5px;">교체<br>주기</th>
-                        ${months.map(m=>`<th style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 3px;">${m}월</th>`).join('')}
+                        <th rowspan="2" style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 5px;text-align:center;vertical-align:middle;">급기</th>
+                        <th colspan="2" style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 5px;text-align:center;vertical-align:middle;">구 분</th>
+                        <th rowspan="2" style="width:78px;border:1px solid #111827;background:#d9d9d9;padding:4px 5px;text-align:center;vertical-align:middle;">교체<br>주기</th>
+                        ${months.map(m=>`<th rowspan="2" style="border:1px solid #111827;background:#d9d9d9;white-space:nowrap;padding:4px 3px;text-align:center;vertical-align:middle;">${m}월</th>`).join('')}
+                    </tr>
+                    <tr>
+                        <th style="border:1px solid #111827;background:#e5e7eb;white-space:nowrap;padding:3px 4px;text-align:center;vertical-align:middle;">라인</th>
+                        <th style="border:1px solid #111827;background:#e5e7eb;white-space:nowrap;padding:3px 4px;text-align:center;vertical-align:middle;">부스번호</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -34801,15 +34798,15 @@ var ProdEquipmentModule = (function() {
                         seenSection.add(sectionKey);
                         return `
                         <tr>
-                            ${gradeFirst ? `<td rowspan="${gradeCounts[r.grade]}" style="border:1px solid #111827;text-align:center;font-weight:800;white-space:pre-line;padding:2px 4px;line-height:1.05;">${_esc(r.grade)}</td>` : ''}
-                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;white-space:pre-line;font-weight:700;padding:2px 4px;line-height:1.05;">${_esc(r.section)}</td>` : ''}
-                            <td style="border:1px solid #111827;text-align:center;white-space:nowrap;padding:2px 3px;line-height:1.05;">${_esc(r.position)}</td>
-                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;font-weight:800;padding:2px 4px;line-height:1.05;">${_esc(r.cycle)}</td>` : ''}
+                            ${gradeFirst ? `<td rowspan="${gradeCounts[r.grade]}" style="border:1px solid #111827;text-align:center;vertical-align:middle;font-weight:800;white-space:pre-line;padding:2px 4px;line-height:1.05;">${_esc(r.grade)}</td>` : ''}
+                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;vertical-align:middle;white-space:pre-line;font-weight:700;padding:2px 4px;line-height:1.05;">${_esc(r.section)}</td>` : ''}
+                            <td style="border:1px solid #111827;text-align:center;vertical-align:middle;white-space:nowrap;padding:2px 3px;line-height:1.05;">${_esc(r.position)}</td>
+                            ${sectionFirst ? `<td rowspan="${sectionCounts[sectionKey]}" style="border:1px solid #111827;text-align:center;vertical-align:middle;font-weight:800;padding:2px 4px;line-height:1.05;">${_esc(r.cycle)}</td>` : ''}
                             ${months.map(m => {
                                 const rec = byKey[`${r.key}_${m}`];
                                 const planned = r.planMonths.includes(m);
                                 return `<td onclick="ProdEquipmentModule.openSupplyFilterModal('${r.key}', ${m})"
-                                    style="border:1px solid #111827;text-align:center;cursor:pointer;background:${rec ? '#f0fdf4' : '#fff'};height:22px;padding:1px 2px;line-height:1;">
+                                    style="border:1px solid #111827;text-align:center;vertical-align:middle;cursor:pointer;background:${rec ? '#f0fdf4' : '#fff'};height:22px;padding:1px 2px;line-height:1;">
                                     <div style="font-size:.88rem;line-height:1;color:${rec ? 'var(--accent-green)' : '#111827'};">${rec ? 'V' : planned ? '○' : ''}</div>
                                     ${rec ? `<div style="font-size:.55rem;color:var(--text-muted);line-height:1;margin-top:1px;">${_esc((rec.date||'').slice(5))}</div>` : ''}
                                 </td>`;
@@ -34836,6 +34833,19 @@ var ProdEquipmentModule = (function() {
         `, 'md');
     }
 
+    function _supplyFilterOperatorOptions(selected = '') {
+        const operators = Storage.getAll(DB.STORES.OPERATORS) || [];
+        const names = [...new Set(operators.map(o => String(o?.name || o?.id || '').trim()).filter(Boolean))]
+            .sort((a, b) => a.localeCompare(b, 'ko'));
+        const selectedText = String(selected || '').trim();
+        const oldOption = selectedText && !names.includes(selectedText)
+            ? `<option value="${_esc(selectedText)}" selected>${_esc(selectedText)} (기존)</option>`
+            : '';
+        return `<option value="">작업자 선택</option>${oldOption}${names.map(name =>
+            `<option value="${_esc(name)}" ${name === selectedText ? 'selected' : ''}>${_esc(name)}</option>`
+        ).join('')}`;
+    }
+
     function _supplyFilterForm(r, item, year, month) {
         r = r || {};
         return `
@@ -34850,7 +34860,7 @@ var ProdEquipmentModule = (function() {
             <div class="form-group"><label class="form-label">실시일</label>
                 <input type="date" class="form-input" id="sfDate" value="${r.date || `${year}-${String(month).padStart(2,'0')}-01`}"></div>
             <div class="form-group"><label class="form-label">실시자</label>
-                <input class="form-input" id="sfWorker" value="${_esc(r.worker || '')}"></div>
+                <select class="form-select" id="sfWorker">${_supplyFilterOperatorOptions(r.worker || '')}</select></div>
         </div>
         <div class="form-row">
             <div class="form-group"><label class="form-label">결과</label>
