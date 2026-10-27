@@ -199,6 +199,7 @@ const Router = (function() {
         'spc-film': '도막두께 SPC',
         'spc-gloss': '광택 SPC',
         'certifications-mgmt': '자격인증 관리',
+        'work-training': '작업교육',
         'safety-hub': '안전관리',
         'safety-standard': '안전관리 표준서',
         'safety-msds': 'MSDS 등록대장',

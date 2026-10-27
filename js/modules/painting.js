@@ -2717,6 +2717,42 @@ const PaintingWorkModule = (function() {
                 '</tbody></table>')
             : '<p style="margin:0;font-size:0.82rem;color:var(--text-muted);">이 품목에 대해 현장 미확인 창고/잔여 재공품 출고가 없습니다.</p>';
 
+        // 기존 현장 입고 이력 대신, 현재 사출창고에서 출고 가능한 재고를 표시한다.
+        var warehouseStockHtml = '';
+        try {
+            var warehousePart = injPart || String(plan.partName || '').trim();
+            var warehouseResult = (typeof InjectionWarehouseModule !== 'undefined' && typeof InjectionWarehouseModule.getLotBalances === 'function')
+                ? InjectionWarehouseModule.getLotBalances(String(plan.carModel || '').trim(), warehousePart, String(plan.color || '').trim())
+                : null;
+            if ((!warehouseResult || !warehouseResult.lots || !warehouseResult.lots.length) && warehousePart !== String(plan.partName || '').trim()
+                && typeof InjectionWarehouseModule !== 'undefined' && typeof InjectionWarehouseModule.getLotBalances === 'function') {
+                warehouseResult = InjectionWarehouseModule.getLotBalances(String(plan.carModel || '').trim(), String(plan.partName || '').trim(), String(plan.color || '').trim());
+            }
+            var warehouseLots = warehouseResult && Array.isArray(warehouseResult.lots)
+                ? warehouseResult.lots.filter(function (l) { return (Number(l.qty) || 0) > 0; })
+                : [];
+            var warehouseTotal = warehouseLots.reduce(function (sum, l) { return sum + (Number(l.qty) || 0); }, 0);
+            warehouseStockHtml = warehouseLots.length
+                ? ('<table class="data-table compact" style="width:max-content;min-width:100%;table-layout:auto;border-collapse:collapse;font-size:0.82rem;">' +
+                    '<thead><tr><th style="white-space:nowrap;padding:6px 8px;">차종</th><th style="white-space:nowrap;padding:6px 8px;">사출명</th><th style="white-space:nowrap;padding:6px 8px;">컬러</th><th style="white-space:nowrap;padding:6px 8px;">LOT</th><th style="white-space:nowrap;padding:6px 8px;">입고일</th><th style="text-align:right;white-space:nowrap;padding:6px 8px;">현재 수량</th></tr></thead><tbody>' +
+                    warehouseLots.map(function (l) {
+                        return '<tr>' +
+                            '<td style="white-space:nowrap;padding:6px 8px;">' + _pwEsc(plan.carModel || '-') + '</td>' +
+                            '<td style="white-space:nowrap;padding:6px 8px;">' + _pwEsc(warehousePart || '-') + '</td>' +
+                            '<td style="white-space:nowrap;padding:6px 8px;">' + _pwEsc(plan.color || '-') + '</td>' +
+                            '<td style="white-space:nowrap;padding:6px 8px;font-family:monospace;">' + _pwEsc(l.lotNo || l.lot || '무표기') + '</td>' +
+                            '<td style="white-space:nowrap;padding:6px 8px;">' + _pwEsc(String(l.date || l.inDate || '-').slice(0, 10)) + '</td>' +
+                            '<td style="text-align:right;white-space:nowrap;padding:6px 8px;font-weight:800;color:#2563eb;">' + UIUtils.formatNumber(l.qty) + ' EA</td>' +
+                            '</tr>';
+                    }).join('') +
+                    '<tr><td colspan="5" style="text-align:right;padding:7px 8px;font-weight:700;">현재 창고 재고 합계</td><td style="text-align:right;padding:7px 8px;font-weight:900;color:#2563eb;">' + UIUtils.formatNumber(warehouseTotal) + ' EA</td></tr>' +
+                    '</tbody></table>')
+                : '<p style="margin:0;font-size:0.82rem;color:var(--text-muted);">현재 창고 재고가 없습니다.</p>';
+        } catch (e) {
+            console.warn('[PaintingWork] 소재입고 창고 재고 조회 실패:', e);
+            warehouseStockHtml = '<p style="margin:0;font-size:0.82rem;color:var(--text-muted);">현재 창고 재고를 조회할 수 없습니다.</p>';
+        }
+
         var existingHtml = existing.length
             ? ('<table class="data-table compact" style="width:max-content;min-width:100%;table-layout:auto;border-collapse:collapse;font-size:0.82rem;">' +
                 '<thead><tr>' +
@@ -2790,7 +2826,7 @@ const PaintingWorkModule = (function() {
         var manualHtml = isAdmin
             ? ('<div style="margin-top:14px;padding:12px;border-radius:8px;border:1px solid rgba(37,99,235,.25);background:rgba(37,99,235,.04);">' +
                 '<div style="font-size:0.82rem;font-weight:700;color:var(--accent-blue);margin-bottom:8px;">관리자 수기 입고 (지난 실적 보정)</div>' +
-                '<div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;line-height:1.45;">창고 출고가 없어도 계획일 기준으로 현장 입고를 등록할 수 있습니다. 이후 실적 입력 시 이 LOT이 사용됩니다. 사출LOT은 필수입니다(무표기 등록 불가). 위 「미입고 출고」나 「기존 현장 입고」에 실제 입고가 있으면 수기 입고 대신 그 건을 사용하세요.</div>' +
+                '<div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;line-height:1.45;">창고 출고가 없어도 계획일 기준으로 현장 입고를 등록할 수 있습니다. 이후 실적 입력 시 이 LOT이 사용됩니다. 사출LOT은 필수입니다(무표기 등록 불가). 위 「미입고 출고」에 실제 입고가 있으면 수기 입고 대신 그 건을 사용하세요.</div>' +
                 '<input type="hidden" id="pwPastInPlanId" value="' + _pwEsc(plan.id) + '">' +
                 '<input type="hidden" id="pwPastInLine" value="' + _pwEsc(line) + '">' +
                 '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
@@ -2832,8 +2868,8 @@ const PaintingWorkModule = (function() {
                 '</div>' +
                 '<div style="font-size:0.82rem;font-weight:700;margin-bottom:6px;">미입고 출고 (확인 후 사용일=' + _pwEsc(day) + ')</div>' +
                 '<div style="overflow-x:auto;margin-bottom:14px;">' + pendingHtml + '</div>' +
-                '<div style="font-size:0.82rem;font-weight:700;margin-bottom:6px;">기존 현장 입고</div>' +
-                '<div style="overflow-x:auto;">' + existingHtml + '</div>' +
+                '<div style="font-size:0.82rem;font-weight:700;margin-bottom:6px;">현재 창고 재고</div>' +
+                '<div style="overflow-x:auto;margin-bottom:14px;">' + warehouseStockHtml + '</div>' +
                 reworkUseHtml +
                 manualHtml +
             '</div>',

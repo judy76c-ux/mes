@@ -5058,13 +5058,17 @@ var InjectionWarehouseModule = (function() {
                 <table class="data-table" style="width:100%;font-size:0.82rem;">
                     <thead><tr><th>LOT번호</th><th>입고일</th><th style="text-align:right;">출고수량</th></tr></thead>
                     <tbody>${lotRowsHtml}</tbody>
+                    <tfoot><tr style="background:var(--bg-secondary);font-weight:800;">
+                        <td colspan="2">합계 (${availableLots.length}개 LOT)</td>
+                        <td style="text-align:right;color:var(--accent-blue);">${UIUtils.formatNumber(totalQty)} EA</td>
+                    </tr></tfoot>
                 </table>
             </div>
             `,
             `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
              <button class="btn btn-primary"
                 onclick="InjectionWarehouseModule.saveBulkOutgoingListup('${_cmJs}','${_pnJs}','${_clJs}')">
-                전체 출고 목록에 추가 (${availableLots.length}건)
+                전체 출고 목록에 추가 (${availableLots.length}건 · ${UIUtils.formatNumber(totalQty)} EA)
              </button>`
         );
 

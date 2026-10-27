@@ -433,6 +433,7 @@ const App = (function() {
         Router.registerModule('work-standard', WorkStandardModule);
         // ── 자격인증 관리 허브 + 서브 문서 ──────────────────────────────
         Router.registerModule('certifications-mgmt', CertHubModule);
+        Router.registerModule('work-training', WorkTrainingModule);
         // ── 안전 관리 허브 + 서브 문서 ──────────────────────────────────
         Router.registerModule('safety-hub', SafetyHubModule);
         Router.registerModule('safety-standard', SafetyStandardModule);

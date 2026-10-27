@@ -2340,6 +2340,15 @@ const DashboardModule = (function() {
             missing.push({ date: day, issue: issue, completion: completion });
         });
 
+        // 목록 화면 상단 '미입력' 구역과 같은 계산을 쓰도록 모듈 함수가 있으면 그 결과로 덮어쓴다.
+        if (window.ProdQualityModule && typeof window.ProdQualityModule.getDataMissingList === 'function') {
+            try {
+                const shared = window.ProdQualityModule.getDataMissingList(LOOKBACK_DAYS);
+                missing.length = 0;
+                shared.forEach(function(m) { missing.push(m); });
+            } catch (eShared) { console.warn('[Dashboard] getDataMissingList 실패:', eShared); }
+        }
+
         if (!missing.length) { el.innerHTML = ''; return; }
 
         const overdue = missing.filter(function(w) { return w.date && w.date < today; }).length;

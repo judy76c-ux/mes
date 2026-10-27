@@ -96,10 +96,9 @@ const ProductionPlanModule = (function() {
     function _planJigPhotoHtml(item, lineName) {
         const jig = _findPlanJig(item, lineName);
         if (!jig) return '';
-        const photos = [
-            ...(Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2).map((src, i) => ({ src, label: `지그 사진 ${i + 1}` })) : []),
-            ...(Array.isArray(jig.productFitPhotos) ? jig.productFitPhotos.slice(0, 2).map((src, i) => ({ src, label: `결합 사진 ${i + 1}` })) : [])
-        ].filter(photo => photo.src);
+        const photos = (Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2) : [])
+            .map((src, i) => ({ src, label: `지그 사진 ${i + 1}` }))
+            .filter(photo => photo.src);
         if (!photos.length) return '';
         return `<div class="plan-jig-photo-strip">
             ${photos.map(photo => {
@@ -114,10 +113,11 @@ const ProductionPlanModule = (function() {
 
     function _planJigPrintNoteHtml(item, lineName) {
         const jig = _findPlanJig(item, lineName);
-        const photos = jig ? [
-            ...(Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2).map((src, i) => ({ src, label: `지그 ${i + 1}` })) : []),
-            ...(Array.isArray(jig.productFitPhotos) ? jig.productFitPhotos.slice(0, 2).map((src, i) => ({ src, label: `결합 ${i + 1}` })) : [])
-        ].filter(photo => photo.src).slice(0, 2) : [];
+        const photos = jig
+            ? (Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2) : [])
+                .map((src, i) => ({ src, label: `지그 ${i + 1}` }))
+                .filter(photo => photo.src)
+            : [];
         const photoHtml = photos.length ? `<div class="print-jig-photos">
             ${photos.map(photo => `<figure>
                 <img src="${_escapeHtml(_planJigPhotoSrc(photo.src))}" alt="${_escapeHtml(photo.label)}" onerror="this.parentElement.style.display='none'">
@@ -2260,28 +2260,29 @@ const ProductionPlanModule = (function() {
             });
         }
 
-        // 현장 재고로 보여주고 가용에 반영하는 것은 잔여 재공품(도장 가능한 소재)뿐이다.
-        // 현장 입고 잔량(①)·미입고(②)는 소진·반납 기록 누락으로 부풀려질 수 있어 집계에서 제외한다.
+        // 현장 재고 = 현장 입고 잔량(①) + 잔여 재공품(③). 미입고(②)는 아직 현장에 없으므로 제외한다.
+        let received = 0;
         let rework = 0;
         const rows = Object.values(byPart).filter(function (row) {
-            return row.rework > 0;
+            return row.received > 0 || row.rework > 0;
         }).map(function (row) {
+            received += row.received;
             rework += row.rework;
             return {
                 partName: row.partName,
-                received: 0,
+                received: row.received,
                 pending: 0,
                 rework: row.rework,
-                total: row.rework
+                total: row.received + row.rework
             };
         });
 
         return {
             line: want,
-            received: 0,
+            received: received,
             pending: 0,
             rework: rework,
-            total: rework,
+            total: received + rework,
             rows: rows
         };
     }
@@ -3463,25 +3464,8 @@ const ProductionPlanModule = (function() {
                     if (qtyEl) { qtyEl.focus(); qtyEl.select(); }
                     return;
                 }
-            } else {
-                // 일반 도장 품목: 창고 + 현장 합산 가용 재고 검사
-                const stockCheck = _getInjectionAvailableForPlan(partName, carModel, color, productId, currentPlanId, line);
-                if (stockCheck.available < planQty) {
-                    UIUtils.toast(
-                        `사출 자재 가용 재고(창고+현장)보다 많은 계획은 등록할 수 없습니다.`
-                        + ` 창고 ${UIUtils.formatNumber(stockCheck.warehouse || 0)}`
-                        + ` + 현장 ${UIUtils.formatNumber(stockCheck.site || 0)}`
-                        + ` = 가용 ${UIUtils.formatNumber(stockCheck.available)} EA`
-                        + ` / 계획 ${UIUtils.formatNumber(planQty)} EA`
-                        + ` — 재고 없이 등록하려면 "임시 계획"을 체크하세요.`,
-                        'warning'
-                    );
-                    const qtyEl = document.getElementById('sQty');
-                    if (qtyEl) { qtyEl.focus(); qtyEl.select(); }
-                    updateInjStockPanel(partName, carModel);
-                    return;
-                }
             }
+            // 일반 도장 품목: 사출품은 이미 입고된 상태이므로 사출 재고(창고+현장)로 등록을 막지 않는다.
 
             // 도료 재고 검사 — 주제만 도료창고 재고와 배합실 잔량을 기준으로 등록 차단
             const paintShortages = _isAsPlanProduct(carModel, partName) ? [] : _getPaintShortagesForPlan(carModel, partName, color, line);

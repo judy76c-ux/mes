@@ -5125,6 +5125,23 @@ const ProductWarehouseModule = (function() {
             </div>`;
     }
 
+    // 컬러 표기 흔들림(BB / B.B, GB / G.B 등)을 제품 마스터 표기로 통일 — 같은 품목이 두 컬러로 쪼개져 중복 표시되는 것을 막는다.
+    function _pwColorCanonMap() {
+        const strip = c => String(c || '').toUpperCase().replace(/[\s.\-_]/g, '');
+        const map = {};
+        (Storage.getAll(DB.STORES.PRODUCTS) || []).forEach(p => {
+            const c = String(p.color || '').trim();
+            if (!c) return;
+            const k = String(p.carModel || '').trim() + '||' + strip(c);
+            if (!map[k]) map[k] = c;
+        });
+        return function (car, color) {
+            const c = String(color || '').trim();
+            if (!c) return '';
+            return map[String(car || '').trim() + '||' + strip(c)] || c;
+        };
+    }
+
     function loadData() {
         if (!_pwStockOrderRemoteLoaded) {
             _loadPwStockOrderRemote().then(function(changed) { if (changed) loadData(); });
@@ -5134,10 +5151,11 @@ const ProductWarehouseModule = (function() {
 
         // 차종+품명+컬러 기준 재고 집계
         const itemMap = {};  // key: carModel||partName||color
+        const _canonColor = _pwColorCanonMap();
         data.forEach(d => {
             const car   = d.carModel || '';
             const part  = d.partName || '미분류';
-            const color = d.color    || '';
+            const color = _canonColor(car, d.color);
             const key   = `${car}||${part}||${color}`;
             if (!itemMap[key]) {
                 itemMap[key] = { car, part, color, inQty: 0, outQty: 0, lastDate: '', traceable: false };
@@ -6918,11 +6936,12 @@ const ProductWarehouseModule = (function() {
         const [car, part, color] = key.split('||');
         _pwPaintInspCache = Object.create(null);
 
+        const _canonColor = _pwColorCanonMap();
         const records = (Storage.getAll(STORE) || [])
             .filter(d => {
                 const dCar   = d.carModel || '';
                 const dPart  = d.partName || '미분류';
-                const dColor = d.color    || '';
+                const dColor = _canonColor(dCar, d.color);
                 return dCar === car && dPart === part && dColor === color;
             });
 

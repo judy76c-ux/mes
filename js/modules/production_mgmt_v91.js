@@ -22316,6 +22316,8 @@ var ProdQualityModule = (function() {
 
                 <div class="stat-cards" id="pqStats"></div>
 
+                <div id="pqMissingSection"></div>
+
                 <div class="card">
                     <div class="card-header" style="flex-wrap:wrap;gap:8px;">
                         <h4 style="margin:0;"><span class="material-symbols-outlined">format_paint</span> 도장 작업일지 · 기준 양식 발행</h4>
@@ -25031,6 +25033,132 @@ var ProdQualityModule = (function() {
         return list;
     }
 
+    // 초중종물 DATA 미입력/부분입력 건 — 대시보드 타일과 목록 상단 '미입력 입력' 구역이 같은 기준을 쓰도록 한 곳에서 계산한다.
+    function getDataMissingList(lookbackDays) {
+        const days = lookbackDays == null ? 7 : Number(lookbackDays);
+        const fromDate = _shiftDateYmd(UIUtils.today(), -days);
+        const issues = _issues();
+        const recordByIssue = new Map();
+        _measureRecords().forEach(function(r) {
+            if (!r || !r.issueId) return;
+            const key = String(r.issueId);
+            const prev = recordByIssue.get(key);
+            if (!prev || String(r.updatedAt || r.createdAt || '') > String(prev.updatedAt || prev.createdAt || '')) {
+                recordByIssue.set(key, r);
+            }
+        });
+        const byWork = new Map();
+        const byPlan = new Map();
+        const byFp = new Map();
+        issues.forEach(function(i) {
+            if (i.workId) byWork.set(String(i.workId), i);
+            if (i.planId) byPlan.set(String(i.planId), i);
+            const fp = _qualityFingerprint(i);
+            if (fp && String(i.date || '').slice(0, 10)) byFp.set(fp, i);
+        });
+        function issueFor(src) {
+            return (src.id && byWork.get(String(src.id)))
+                || (src.planId && byPlan.get(String(src.planId)))
+                || byFp.get(_qualityFingerprint(src))
+                || null;
+        }
+        // DATA 입력 화면(_measureRecordForm)과 같은 항목·기록 기준(형제 발행본 포함)으로 센다.
+        const recordMap = _measureRecordMap();
+        function completion(issue) {
+            const items = _measureItemsForIssue(issue);
+            const record = _recordForIssue(issue, recordMap);
+            const labelOf = function(item) { return String(item.label || item.key || '').trim(); };
+            if (!record) return { entered: 0, total: items.length, missingLabels: items.map(labelOf) };
+            const saved = Array.isArray(record.items) ? record.items : [];
+            const byKey = new Map(saved.map(function(it) { return [String(it.key || ''), it]; }));
+            let entered = 0;
+            const missingLabels = [];
+            items.forEach(function(item) {
+                const row = byKey.get(String(item.key || ''));
+                const values = row && row.values ? row.values : {};
+                if (Object.values(values).some(function(v) { return v !== '' && v !== null && v !== undefined; })) entered++;
+                else missingLabels.push(labelOf(item));
+            });
+            return { entered: entered, total: items.length, missingLabels: missingLabels };
+        }
+
+        const seen = new Set();
+        const missing = [];
+        (Storage.getAll(PAINT_WORK_STORE) || []).forEach(function(w) {
+            if (!w || !w.id) return;
+            const day = String(w.date || '').slice(0, 10);
+            if (day && day < fromDate) return;
+            if (!_templateFor(w.carModel, w.color)) return;
+            const issue = issueFor(w);
+            if (!issue) return;
+            const c = completion(issue);
+            if (c.total <= 0 || c.entered >= c.total) return;
+            seen.add(String(issue.id));
+            if (issue.workId) seen.add(String(issue.workId));
+            if (issue.planId) seen.add('plan:' + issue.planId);
+            missing.push({ date: day, issue: issue, completion: c });
+        });
+        issues.forEach(function(issue) {
+            const day = String(issue.date || '').slice(0, 10);
+            if (day && day < fromDate) return;
+            const key = issue.workId || (issue.planId ? 'plan:' + issue.planId : issue.id);
+            if (seen.has(key) || (issue.workId && seen.has(String(issue.workId))) ||
+                (issue.planId && seen.has('plan:' + issue.planId))) return;
+            if (!_templateFor(issue.carModel, issue.color) && !(issue.items || []).length) return;
+            const c = completion(issue);
+            if (c.total <= 0 || c.entered >= c.total) return;
+            seen.add(key);
+            missing.push({ date: day, issue: issue, completion: c });
+        });
+        return missing.sort(function(a, b) { return String(b.date).localeCompare(String(a.date)); });
+    }
+
+    // 목록 상단: DATA 미입력 건을 별도 행으로 모아 바로 입력할 수 있게 한다.
+    function renderMissingSection() {
+        const el = document.getElementById('pqMissingSection');
+        if (!el) return;
+        const list = getDataMissingList(7);
+        if (!list.length) { el.innerHTML = ''; return; }
+        const today = UIUtils.today();
+        const rows = list.map(function(m) {
+            const i = m.issue;
+            const overdue = m.date && m.date < today;
+            return `<tr>
+                <td style="white-space:nowrap;padding:8px 10px;${overdue ? 'color:#dc2626;font-weight:700;' : ''}">${_esc(m.date || '-')}${i.startTime ? ' ' + _esc(String(i.startTime).slice(0, 5)) : ''}</td>
+                <td style="white-space:nowrap;padding:8px 10px;">${_esc(i.line || '-')}</td>
+                <td style="white-space:nowrap;padding:8px 10px;"><strong>${_esc(i.carModel || '-')}</strong></td>
+                <td style="white-space:nowrap;padding:8px 10px;">${_esc(i.partName || '-')}</td>
+                <td style="white-space:nowrap;padding:8px 10px;">${_esc(i.color || '-')}</td>
+                <td style="white-space:nowrap;padding:8px 10px;text-align:center;"><strong>${m.completion.entered}/${m.completion.total}</strong></td>
+                <td style="padding:8px 10px;color:#dc2626;font-weight:600;font-size:0.82rem;">${_esc((m.completion.missingLabels || []).join(', ') || '-')}</td>
+                <td style="white-space:nowrap;padding:8px 10px;"><button class="btn btn-sm btn-primary" onclick="ProdQualityModule.openDataModal('${_js(i.id)}')">DATA 입력</button></td>
+            </tr>`;
+        }).join('');
+        el.innerHTML = `
+            <div class="card" style="margin-bottom:12px;border:1px solid rgba(239,68,68,0.4);">
+                <div class="card-header" style="background:rgba(239,68,68,0.06);">
+                    <h4 style="margin:0;color:#dc2626;"><span class="material-symbols-outlined">warning</span> DATA 미입력 ${list.length}건 (최근 7일)</h4>
+                </div>
+                <div class="card-body" style="padding:0;">
+                    <div class="data-table-wrapper" style="overflow-x:auto;">
+                        <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
+                            <thead><tr>
+                                <th style="white-space:nowrap;padding:8px 10px;">작업일</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">라인</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">차종</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">품명</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">컬러</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">입력항목</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">누락 항목</th>
+                                <th style="white-space:nowrap;padding:8px 10px;">작업</th>
+                            </tr></thead>
+                            <tbody>${rows}</tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>`;
+    }
+
     function notifyOverdueQuality() {
         const list = _collectOverdueQuality();
         if (!list.length) return;
@@ -25274,6 +25402,7 @@ var ProdQualityModule = (function() {
             .sort((a, b) => issueSortKey(b).localeCompare(issueSortKey(a)));
 
         renderStats(works, data);
+        renderMissingSection();
         renderUnifiedTable(works, data);
     }
 
@@ -29666,6 +29795,7 @@ window.addEventListener('afterprint', () => {
         ,syncFromStartedPlans
         ,attachWorkToPlanIssue
         ,notifyOverdueQuality
+        ,getDataMissingList
         ,openView
         ,openItemListModal
         ,saveItemMaster
