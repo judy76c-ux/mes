@@ -2103,6 +2103,13 @@ var ProdStandardsModule = (function() {
         _processStandardMenuLayout = nextLayout;
         _saveProcessStandardMenuLayout(nextLayout);
         Storage.setConfigValue('custom_std_img_' + id, null).catch(() => {});
+        // 추가 파일 행도 비운다 (기본 행의 extraKeys 기준)
+        _loadCustomStdMainDoc(id).then(doc => {
+            const keys = Array.isArray(doc && doc.extraKeys) ? doc.extraKeys : [];
+            const removedAt = new Date().toISOString();
+            keys.forEach(k => Storage.setConfigDoc(_customStdExtraKey(id, k), { dataUrl: '', removedAt }).catch(() => {}));
+            if (doc) Storage.setConfigDoc(_customStdImgKey(id), { dataUrl: '', extraKeys: [], removedAt }).catch(() => {});
+        }).catch(() => {});
         Storage.setConfigValue('custom_std_content_' + id, null).catch(() => {});
         Storage.setConfigValue('custom_std_db_' + id, null).catch(() => {});
         UIUtils.closeModal();
@@ -2455,24 +2462,94 @@ var ProdStandardsModule = (function() {
         return 'custom_std_img_' + id;
     }
 
-    async function _loadCustomStdImage(id) {
-        const key = _customStdImgKey(id);
+    // 추가 파일(2번째 이후)은 파일마다 개별 행(custom_std_img_<id>_x_<key>)에 두고,
+    // 기본 행에는 { dataUrl: 첫 파일, extraKeys: [순서대로 key] } 만 남긴다 — 한 행이 커지지 않게.
+    function _customStdExtraKey(id, key) {
+        return _customStdImgKey(id) + '_x_' + key;
+    }
+
+    async function _loadCustomStdMainDoc(id) {
         try {
-            const doc = await Storage.getConfigDoc(key);
-            if (doc && doc.dataUrl) return doc.dataUrl;
+            const doc = await Storage.getConfigDoc(_customStdImgKey(id));
+            if (doc && typeof doc === 'object') return doc;
         } catch (e) {
             console.warn('[ProdStandards] custom standard image load failed:', e);
         }
-        return (await Storage.getConfigValue(key)) || '';
+        return null;
+    }
+
+    async function _loadCustomStdImage(id) {
+        const doc = await _loadCustomStdMainDoc(id);
+        if (doc && doc.dataUrl) return doc.dataUrl;
+        return (await Storage.getConfigValue(_customStdImgKey(id))) || '';
+    }
+
+    /** 기준서에 등록된 파일 전체 — [{ key: 'main' | 추가키, dataUrl }] (첫 항목이 기본 파일) */
+    async function _loadCustomStdFiles(id) {
+        const doc = await _loadCustomStdMainDoc(id);
+        const main = (doc && doc.dataUrl) || (await Storage.getConfigValue(_customStdImgKey(id))) || '';
+        const keys = Array.isArray(doc && doc.extraKeys) ? doc.extraKeys : [];
+        const extras = await Promise.all(keys.map(async key => {
+            try {
+                const d = await Storage.getConfigDoc(_customStdExtraKey(id, key));
+                return d && d.dataUrl ? { key, dataUrl: d.dataUrl } : null;
+            } catch (e) {
+                console.warn('[ProdStandards] custom standard extra file load failed:', key, e);
+                return null;
+            }
+        }));
+        return [main ? { key: 'main', dataUrl: main } : null].concat(extras).filter(Boolean);
     }
 
     async function _saveCustomStdImage(id, dataUrl) {
         const key = _customStdImgKey(id);
-        await Storage.setConfigDoc(key, { dataUrl, updatedAt: new Date().toISOString() });
+        // 기본 파일만 바꿀 때도 추가 파일 목록은 유지한다.
+        const prev = await _loadCustomStdMainDoc(id);
+        const extraKeys = Array.isArray(prev && prev.extraKeys) ? prev.extraKeys : [];
+        await Storage.setConfigDoc(key, { dataUrl, extraKeys, updatedAt: new Date().toISOString() });
         // 새 행에 저장된 뒤에만 app_config 안의 옛 사본을 지운다 (실패해도 새 행이 우선이라 무해).
         Storage.getConfigValue(key).then(legacy => {
             if (legacy !== undefined) return Storage.setConfigValue(key, undefined);
         }).catch(e => console.warn('[ProdStandards] legacy image cleanup failed:', e));
+    }
+
+    /**
+     * 파일 목록(순서 포함)을 통째로 저장한다. 추가 파일 행을 먼저 쓰고 기본 행을 마지막에 바꿔
+     * 기본 행이 아직 없는 추가 행을 가리키는 순간이 생기지 않게 한다. 빠진 추가 행은 비운다.
+     */
+    async function _writeCustomStdFiles(id, files) {
+        const now = new Date().toISOString();
+        const prev = await _loadCustomStdMainDoc(id);
+        const prevKeys = Array.isArray(prev && prev.extraKeys) ? prev.extraKeys : [];
+        const extraKeys = [];
+        for (let i = 1; i < files.length; i++) {
+            const f = files[i];
+            let key = f.key;
+            if (!key || key === 'main' || prevKeys.indexOf(key) < 0) {
+                key = Storage.generateId();
+                await Storage.setConfigDoc(_customStdExtraKey(id, key), { dataUrl: f.dataUrl, updatedAt: now });
+            }
+            extraKeys.push(key);
+        }
+        await Storage.setConfigDoc(_customStdImgKey(id), {
+            dataUrl: files.length ? files[0].dataUrl : '',
+            extraKeys,
+            updatedAt: now
+        });
+        prevKeys.filter(k => extraKeys.indexOf(k) < 0).forEach(k => {
+            Storage.setConfigDoc(_customStdExtraKey(id, k), { dataUrl: '', removedAt: now })
+                .catch(e => console.warn('[ProdStandards] extra file cleanup failed:', k, e));
+        });
+    }
+
+    /** 이미지는 그대로, PDF는 페이지별 PNG로 펼친 보기·인쇄용 이미지 목록 */
+    async function _customStdFilesToPages(files, longSidePx) {
+        const pages = [];
+        for (const f of files) {
+            if (_isPdfDataUrl(f.dataUrl)) pages.push(...(await _renderCustomStdPdfPages(f.dataUrl, longSidePx)).pages);
+            else pages.push(f.dataUrl);
+        }
+        return pages;
     }
 
     function _ensureCustomStdPasteListener() {
@@ -2495,10 +2572,7 @@ var ProdStandardsModule = (function() {
             }
             try {
                 const dataUrl = await _blobToDataUrl(blob);
-                await _saveCustomStdImage(id, dataUrl);
-                UIUtils.toast('기준서 이미지가 저장되었습니다.', 'success');
-                UIUtils.closeModal();
-                _openCustomUploadStdViewer(id);
+                await _appendCustomStdFiles(id, [dataUrl]);
             } catch(e) {
                 UIUtils.toast('기준서 저장 중 오류가 발생했습니다.', 'error');
             }
@@ -2514,19 +2588,21 @@ var ProdStandardsModule = (function() {
     async function _openCustomUploadStdViewer(id) {
         const def = _customStdDefs.find(d => d.id === id);
         if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
-        const imgData = await _loadCustomStdImage(id);
+        const files = await _loadCustomStdFiles(id);
+        const imgData = files.length ? files[0].dataUrl : '';
         const printBtn = `<button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._printCustomUploadStd('${_jsArg(id)}')"
             style="display:inline-flex;align-items:center;gap:6px;">
             <span class="material-symbols-outlined" style="font-size:15px;">print</span> 인쇄
            </button>`;
-        const isPdf = _isPdfDataUrl(imgData);
+        // 이미지 1장이면 바로 그리고, PDF나 파일이 여러 개면 페이지로 펼친 뒤 그린다.
+        const needsRender = files.length > 1 || _isPdfDataUrl(imgData);
         const viewBoxId = 'customStdViewBox_' + id;
         const body = `
             <div>
                 ${imgData
                     ? `<div id="${viewBoxId}" style="height:calc(96vh - 130px);min-height:320px;display:flex;align-items:center;justify-content:center;overflow:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:8px;box-sizing:border-box;">
-                           ${isPdf
-                               ? `<div style="color:#64748b;font-size:.85rem;">PDF를 불러오는 중...</div>`
+                           ${needsRender
+                               ? `<div style="color:#64748b;font-size:.85rem;">기준서를 불러오는 중...</div>`
                                : `<img src="${imgData}" alt="${_esc(def.title)}"
                                style="width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;display:block;border:1px solid #e2e8f0;border-radius:4px;">`}
                        </div>`
@@ -2545,9 +2621,9 @@ var ProdStandardsModule = (function() {
             size: 'xxxl',
             replace: true
         });
-        if (!isPdf) return;
+        if (!needsRender) return;
         try {
-            const { pages } = await _renderCustomStdPdfPages(imgData, CUSTOM_STD_VIEW_PX);
+            const pages = await _customStdFilesToPages(files, CUSTOM_STD_VIEW_PX);
             const box = document.getElementById(viewBoxId);
             if (!box) return;
             const imgStyle = 'display:block;object-fit:contain;border:1px solid #e2e8f0;border-radius:4px;background:#fff;';
@@ -2607,64 +2683,164 @@ var ProdStandardsModule = (function() {
         }
         const def = _customStdDefs.find(d => d.id === id);
         if (!def) { UIUtils.toast('기준서를 찾을 수 없습니다.', 'error'); return; }
-        const imgData = await _loadCustomStdImage(id);
         const zoneId = 'customStdEditPasteZone_' + id;
-        const preview = imgData
-            ? await _customStdPreviewHtml(imgData, 'customStdEditImagePreview', CUSTOM_STD_EDIT_PREVIEW_STYLE)
-            : `<div id="customStdEditImagePreview" style="min-height:240px;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
-                   <div style="text-align:center;"><span class="material-symbols-outlined" style="font-size:40px;display:block;margin-bottom:8px;">image</span>등록된 이미지가 없습니다.</div>
-               </div>`;
         const body = `
             <div>
                 <div id="${zoneId}" tabindex="0" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;opacity:0;" aria-hidden="true"></div>
                 <div style="padding:8px 10px;margin-bottom:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:7px;color:#1d4ed8;font-size:.78rem;line-height:1.5;">
-                    새 이미지·PDF 파일을 선택하거나 이미지를 복사한 뒤 <strong>클립보드 붙여넣기</strong>를 누르세요. 선택·붙여넣기 즉시 저장됩니다.
-                    <br>A3 인쇄를 선명하게 하려면 엑셀에서 <strong>파일 → 내보내기 → PDF</strong>로 저장한 파일을 올리세요.
+                    <strong>파일 추가</strong>로 이미지·PDF를 여러 개 넣거나, 이미지를 복사한 뒤 <strong>클립보드로 추가</strong>를 누르세요. 추가·교체·순서 변경·삭제는 즉시 저장됩니다.
+                    <br>보기·인쇄는 아래 순서대로 이어집니다. A3 인쇄를 선명하게 하려면 엑셀에서 <strong>파일 → 내보내기 → PDF</strong>로 저장한 파일을 올리세요.
                 </div>
-                <div id="customStdEditImageCanvas" style="text-align:center;">${preview}</div>
+                <div id="customStdEditImageCanvas" style="text-align:center;color:#64748b;font-size:.85rem;padding:20px;">불러오는 중...</div>
             </div>`;
         const footer = `
             <label class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                <span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 이미지·PDF 선택
-                <input type="file" accept="image/*,application/pdf,.pdf" style="display:none;" onchange="ProdStandardsModule._handleCustomStdEditFile('${_jsArg(id)}',this)">
+                <span class="material-symbols-outlined" style="font-size:15px;">note_add</span> 파일 추가
+                <input type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none;" onchange="ProdStandardsModule._handleCustomStdEditFile('${_jsArg(id)}',this)">
             </label>
             <button class="btn btn-outline btn-sm" onclick="ProdStandardsModule._armCustomStdPaste('${_jsArg(id)}','${_jsArg(zoneId)}')">
-                <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">content_paste</span> 클립보드 붙여넣기
+                <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">content_paste</span> 클립보드로 추가
             </button>
             <button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`;
         UIUtils.showModal(`${def.title} — 이미지·PDF 편집`, body, footer, 'xl');
+        await _renderCustomStdEditList(id);
     }
 
     const CUSTOM_STD_EDIT_PREVIEW_STYLE = 'max-width:100%;height:auto;display:inline-block;border:1px solid #e2e8f0;border-radius:4px;';
 
+    // 편집 화면이 보고 있는 파일 목록 — 순서 변경·삭제·교체는 이 목록을 고쳐 통째로 저장한다.
+    let _customStdEditFiles = [];
+    let _customStdEditId = '';
+
+    async function _renderCustomStdEditList(id) {
+        const canvas = document.getElementById('customStdEditImageCanvas');
+        if (!canvas) return;
+        const files = await _loadCustomStdFiles(id);
+        _customStdEditFiles = files;
+        _customStdEditId = id;
+        if (!files.length) {
+            canvas.innerHTML = `<div id="customStdEditImagePreview" style="min-height:240px;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
+                   <div style="text-align:center;"><span class="material-symbols-outlined" style="font-size:40px;display:block;margin-bottom:8px;">image</span>등록된 파일이 없습니다. <strong>파일 추가</strong>로 등록하세요.</div>
+               </div>`;
+            return;
+        }
+        const jsId = _jsArg(id);
+        const btnStyle = 'padding:2px 8px;display:inline-flex;align-items:center;gap:3px;font-size:.74rem;';
+        const iconBtn = (icon, label, onclick, disabled, color) =>
+            `<button type="button" class="btn btn-outline btn-sm" ${disabled ? 'disabled' : ''}
+                style="${btnStyle}${color ? `color:${color};border-color:${color};` : ''}"
+                onclick="${onclick}"><span class="material-symbols-outlined" style="font-size:15px;">${icon}</span>${label}</button>`;
+        const cards = [];
+        for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            const preview = await _customStdPreviewHtml(f.dataUrl, '', CUSTOM_STD_EDIT_PREVIEW_STYLE);
+            cards.push(`
+                <div style="border:1px solid #e2e8f0;border-radius:8px;margin-bottom:12px;overflow:hidden;background:#fff;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+                        <strong style="font-size:.82rem;white-space:nowrap;">${i + 1}. ${_isPdfDataUrl(f.dataUrl) ? 'PDF' : '이미지'}${i === 0 ? ' <span style="font-size:.7rem;color:#2563eb;">(기본)</span>' : ''}</strong>
+                        <span style="flex:1;"></span>
+                        ${iconBtn('arrow_upward', '위로', `ProdStandardsModule._moveCustomStdFile('${jsId}',${i},-1)`, i === 0)}
+                        ${iconBtn('arrow_downward', '아래로', `ProdStandardsModule._moveCustomStdFile('${jsId}',${i},1)`, i === files.length - 1)}
+                        <label class="btn btn-outline btn-sm" style="${btnStyle}cursor:pointer;">
+                            <span class="material-symbols-outlined" style="font-size:15px;">swap_horiz</span>교체
+                            <input type="file" accept="image/*,application/pdf,.pdf" style="display:none;" onchange="ProdStandardsModule._replaceCustomStdFile('${jsId}',${i},this)">
+                        </label>
+                        ${iconBtn('delete', '삭제', `ProdStandardsModule._removeCustomStdFile('${jsId}',${i})`, false, '#dc2626')}
+                    </div>
+                    <div style="padding:8px;text-align:center;">${preview}</div>
+                </div>`);
+        }
+        canvas.style.textAlign = 'left';
+        canvas.style.padding = '0';
+        canvas.innerHTML = `<div style="font-size:.78rem;color:#64748b;margin-bottom:8px;">등록 파일 ${files.length}개</div>` + cards.join('');
+    }
+
+    /** 파일을 목록 끝에 추가 — 기준서에 파일이 없으면 첫 파일이 기본 파일이 된다. */
+    async function _appendCustomStdFiles(id, dataUrls) {
+        if (!dataUrls.length) return;
+        const files = await _loadCustomStdFiles(id);
+        await _writeCustomStdFiles(id, files.concat(dataUrls.map(dataUrl => ({ key: '', dataUrl }))));
+        UIUtils.toast(dataUrls.length > 1 ? `파일 ${dataUrls.length}개를 추가했습니다.` : '파일을 추가했습니다.', 'success');
+        await _renderCustomStdEditList(id);
+    }
+
+    async function _readCustomStdFiles(fileList) {
+        const out = [];
+        for (const file of Array.from(fileList || [])) {
+            if (!_isCustomStdFile(file)) {
+                UIUtils.toast(`'${file.name}'은(는) 이미지·PDF가 아니어서 건너뜁니다.`, 'warning');
+                continue;
+            }
+            try {
+                out.push(await _customStdFileToDataUrl(file));
+            } catch (e) {
+                UIUtils.toast(`'${file.name}': ${(e && e.message) || '파일을 읽을 수 없습니다.'}`, 'error');
+            }
+        }
+        return out;
+    }
+
     async function _handleCustomStdEditFile(id, input) {
-        const file = input && input.files && input.files[0];
+        const list = input && input.files ? Array.from(input.files) : [];
         if (input) input.value = '';
-        if (!_isCustomStdFile(file)) {
-            UIUtils.toast('이미지 또는 PDF 파일만 선택할 수 있습니다.', 'warning');
-            return;
-        }
-        let dataUrl;
+        if (!list.length) return;
+        const dataUrls = await _readCustomStdFiles(list);
         try {
-            dataUrl = await _customStdFileToDataUrl(file);
+            await _appendCustomStdFiles(id, dataUrls);
         } catch (e) {
-            UIUtils.toast((e && e.message) || '파일을 읽을 수 없습니다.', 'error');
-            return;
-        }
-        try {
-            await _saveCustomStdImage(id, dataUrl);
-            const preview = document.getElementById('customStdEditImagePreview');
-            if (preview) preview.outerHTML = await _customStdPreviewHtml(dataUrl, 'customStdEditImagePreview', CUSTOM_STD_EDIT_PREVIEW_STYLE);
-            UIUtils.toast(`기준서 ${_isPdfDataUrl(dataUrl) ? 'PDF' : '이미지'}가 저장되었습니다.`, 'success');
-        } catch (e) {
+            console.error('[ProdStandards] custom standard file add failed:', e);
             UIUtils.toast('기준서 저장 중 오류가 발생했습니다.', 'error');
         }
     }
 
+    function _editFilesFor(id) {
+        return _customStdEditId === id ? _customStdEditFiles.slice() : null;
+    }
+
+    async function _saveEditedCustomStdFiles(id, files, msg) {
+        try {
+            await _writeCustomStdFiles(id, files);
+            UIUtils.toast(msg, 'success');
+        } catch (e) {
+            console.error('[ProdStandards] custom standard files save failed:', e);
+            UIUtils.toast('기준서 저장 중 오류가 발생했습니다.', 'error');
+        }
+        await _renderCustomStdEditList(id);
+    }
+
+    async function _moveCustomStdFile(id, index, dir) {
+        const files = _editFilesFor(id);
+        const to = index + dir;
+        if (!files || to < 0 || to >= files.length) return;
+        const [item] = files.splice(index, 1);
+        files.splice(to, 0, item);
+        await _saveEditedCustomStdFiles(id, files, '순서를 변경했습니다.');
+    }
+
+    async function _replaceCustomStdFile(id, index, input) {
+        const file = input && input.files && input.files[0];
+        if (input) input.value = '';
+        const files = _editFilesFor(id);
+        if (!files || !files[index] || !file) return;
+        const [dataUrl] = await _readCustomStdFiles([file]);
+        if (!dataUrl) return;
+        files[index] = { key: '', dataUrl };   // 새 키로 저장 — 기존 추가 행은 정리된다
+        await _saveEditedCustomStdFiles(id, files, `${index + 1}번 파일을 교체했습니다.`);
+    }
+
+    async function _removeCustomStdFile(id, index) {
+        const files = _editFilesFor(id);
+        if (!files || !files[index]) return;
+        const lastNote = files.length === 1 ? '\n기준서에 남는 파일이 없습니다.' : '';
+        if (!window.confirm(`${index + 1}번 파일을 삭제하시겠습니까?${lastNote}`)) return;
+        files.splice(index, 1);
+        await _saveEditedCustomStdFiles(id, files, '파일을 삭제했습니다.');
+    }
+
     async function _printCustomUploadStd(id) {
         const def = _customStdDefs.find(d => d.id === id);
-        const imgData = await _loadCustomStdImage(id);
-        if (!def || !imgData) {
+        const files = await _loadCustomStdFiles(id);
+        if (!def || !files.length) {
             UIUtils.toast('인쇄할 기준서 이미지가 없습니다.', 'warning');
             return;
         }
@@ -2673,13 +2849,13 @@ var ProdStandardsModule = (function() {
             UIUtils.toast('인쇄 창을 열 수 없습니다.', 'warning');
             return;
         }
-        let sources = [imgData];
-        if (_isPdfDataUrl(imgData)) {
+        let sources = files.map(f => f.dataUrl);
+        if (files.some(f => _isPdfDataUrl(f.dataUrl))) {
             win.document.open();
             win.document.write('<!doctype html><meta charset="utf-8"><p style="font-family:sans-serif;color:#64748b;">PDF 인쇄 준비 중...</p>');
             win.document.close();
             try {
-                sources = (await _renderCustomStdPdfPages(imgData, CUSTOM_STD_PRINT_PX)).pages;
+                sources = await _customStdFilesToPages(files, CUSTOM_STD_PRINT_PX);
             } catch (e) {
                 console.error('[ProdStandards] PDF print render failed:', e);
                 win.close();
@@ -14048,6 +14224,9 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         openCustomStandardByTitle,
         _openCustomUploadStdEditor,
         _handleCustomStdEditFile,
+        _moveCustomStdFile,
+        _replaceCustomStdFile,
+        _removeCustomStdFile,
         _printCustomUploadStd,
         _armCustomStdPaste,
         _handleNewCustomStdPaste,
@@ -30149,7 +30328,7 @@ var ProdEquipmentModule = (function() {
     let _mode   = 'dashboard'; // 'dashboard' | 'general' | 'temperature' | 'illumination' | 'conveyor' | 'maintenance' | 'fproof' | 'airfilter' | 'supplyfilter' | 'dryerclean'
     let _sqTab  = 'oven';   // SQ 카테고리
     let _maintLine = '도장A라인';
-    let _convLine = '도장A라인';
+    let _convLine = 'A·B 통합';   // 기본 화면: A·B 통합 시트 (CONVEYOR_COMBINED)
 
     const ILLUMINATION_POINTS = [
         { pointNo:1, posNo:1, location:'배합실',       category:'식별',     count:1, standard:500,  measurePlace:'배합작업대 캔 높이', purpose:'도료 color 확인 및 품질 확인', x:42,  y:170 },
@@ -30174,6 +30353,7 @@ var ProdEquipmentModule = (function() {
         '도장B라인': { rpm: 320, jigInterval: 900 }
     };
     const CONVEYOR_LINES = Object.keys(CONVEYOR_LINE_DEFAULTS);
+    const CONVEYOR_COMBINED = 'A·B 통합';
 
     function _normalizeConveyorLine(line) {
         return CONVEYOR_LINES.includes(line) ? line : CONVEYOR_LINES[0];
@@ -34132,6 +34312,7 @@ var ProdEquipmentModule = (function() {
     function _renderConveyor() {
         const el = document.getElementById('equipMainContent');
         if (!el) return;
+        if (_convLine === CONVEYOR_COMBINED) { _renderConveyorCombined(el); return; }
         _convLine = _normalizeConveyorLine(_convLine);
         const setting = _conveyorSetting(_convLine);
         const hasSections = _conveyorSections(_convLine).length > 0;
@@ -34148,13 +34329,7 @@ var ProdEquipmentModule = (function() {
                         RPM과 JIG 간격을 기준으로 PITCH C/T(sec), 이동속도, 구간별 소요시간을 계산합니다.
                     </p>
                 </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-                    ${CONVEYOR_LINES.map(line => `
-                        <button class="btn ${line === _convLine ? 'btn-primary' : 'btn-outline'}"
-                            onclick="ProdEquipmentModule.switchConveyorLine('${line}')">
-                            <span class="material-symbols-outlined">precision_manufacturing</span>${line.replace('도장','도장 ')}
-                        </button>`).join('')}
-                </div>
+                ${_conveyorLineTabsHtml()}
             </div>
 
             <div style="padding:16px;">
@@ -34292,8 +34467,288 @@ var ProdEquipmentModule = (function() {
     }
 
     function switchConveyorLine(line) {
-        _convLine = _normalizeConveyorLine(line);
+        _convLine = line === CONVEYOR_COMBINED ? CONVEYOR_COMBINED : _normalizeConveyorLine(line);
         _renderConveyor();
+    }
+
+    function _conveyorLineTabsHtml() {
+        const tab = (key, icon, label) => `
+            <button class="btn ${key === _convLine ? 'btn-primary' : 'btn-outline'}"
+                onclick="ProdEquipmentModule.switchConveyorLine('${key}')">
+                <span class="material-symbols-outlined">${icon}</span>${label}
+            </button>`;
+        return `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            ${tab(CONVEYOR_COMBINED, 'compare', 'A·B 통합')}
+            ${CONVEYOR_LINES.map(line => tab(line, 'precision_manufacturing', line.replace('도장', '도장 '))).join('')}
+        </div>`;
+    }
+
+    // ── A·B 라인 통합 시트 ──────────────────────────────────────
+    // 도장부(Setting IR #3 진입 전)는 라인마다 부스 구성이 달라 순서대로 나란히 두고,
+    // Setting IR #3 이후(UV·Main 건조로·배출)는 같은 구간끼리 한 행에 맞춰 비교한다.
+    const CONVEYOR_COMMON_GROUPS = ['Setting IR #3', 'UV', 'Main 건조로 IR', '배출'];
+
+    function _conveyorCombinedSettings() {
+        return CONVEYOR_LINES.map((line, i) => {
+            const rpmEl = document.getElementById('convRpm_' + i);
+            const jigEl = document.getElementById('convJig_' + i);
+            const base = _conveyorSetting(line);
+            return {
+                ...base,
+                _docKind: 'standard',
+                line,
+                title: CONVEYOR_DEFAULTS.title,
+                rpm: rpmEl ? (Number(rpmEl.value) || 0) : Number(base.rpm) || 0,
+                jigInterval: jigEl ? (Number(jigEl.value) || 0) : Number(base.jigInterval) || 0
+            };
+        });
+    }
+
+    function _conveyorCombinedData(settings) {
+        const calcs = settings.map(s => _conveyorCalc(s, s.line));
+        const split = calc => {
+            const idx = calc.rows.findIndex(r => CONVEYOR_COMMON_GROUPS.includes(r.group));
+            return idx < 0 ? { pre: calc.rows, tail: [] } : { pre: calc.rows.slice(0, idx), tail: calc.rows.slice(idx) };
+        };
+        const [a, b] = calcs.map(split);
+        const pairs = [];
+        for (let i = 0; i < Math.max(a.pre.length, b.pre.length); i++) pairs.push({ seg: 'pre', a: a.pre[i], b: b.pre[i] });
+        const usedB = new Set();
+        a.tail.forEach(ra => {
+            const j = b.tail.findIndex((rb, k) => !usedB.has(k) && rb.group === ra.group && rb.name === ra.name);
+            if (j >= 0) usedB.add(j);
+            pairs.push({ seg: 'tail', a: ra, b: j >= 0 ? b.tail[j] : null });
+        });
+        b.tail.forEach((rb, k) => { if (!usedB.has(k)) pairs.push({ seg: 'tail', a: null, b: rb }); });
+        const sum = rows => ({
+            distance: rows.reduce((s, r) => s + Number(r.distance || 0), 0),
+            sec: rows.reduce((s, r) => s + r.sec, 0)
+        });
+        return { calcs, pairs, preSum: [sum(a.pre), sum(b.pre)], tailSum: [sum(a.tail), sum(b.tail)] };
+    }
+
+    function _conveyorCombinedSummaryHtml(settings, data) {
+        const [ca, cb] = data.calcs;
+        const jigHr = c => c.pitchCtSec > 0 ? 3600 / c.pitchCtSec : 0;
+        const rows = [
+            ['RPM', settings[0].rpm, settings[1].rpm, 2, ''],
+            ['JIG 간격', settings[0].jigInterval, settings[1].jigInterval, 0, 'mm'],
+            ['속도', ca.mmSec, cb.mmSec, 2, 'mm/sec'],
+            ['속도', ca.mMin, cb.mMin, 2, 'M/min'],
+            ['PITCH C/T', ca.pitchCtSec, cb.pitchCtSec, 2, 'sec'],
+            ['JIG 횟수', jigHr(ca), jigHr(cb), 1, 'ea/hr'],
+            ['총 거리', ca.totalDistance / 1000, cb.totalDistance / 1000, 2, 'M'],
+            ['총 소요시간', ca.totalMin, cb.totalMin, 2, 'min']
+        ];
+        const diff = (x, y, d) => {
+            const v = Number(y) - Number(x);
+            if (!Number.isFinite(v) || Math.abs(v) < Math.pow(10, -d) / 2) return '<span style="color:var(--text-muted);">-</span>';
+            return `<span style="color:${v > 0 ? '#c2410c' : '#2563eb'};">${v > 0 ? '+' : ''}${_fmtNum(v, d)}</span>`;
+        };
+        return `
+        <table class="data-table conv-cmp-summary" style="font-size:.8rem;">
+            <thead><tr>
+                <th style="white-space:nowrap;">항목</th>
+                <th style="text-align:right;white-space:nowrap;color:#1d4ed8;">도장 A라인</th>
+                <th style="text-align:right;white-space:nowrap;color:#c2410c;">도장 B라인</th>
+                <th style="text-align:right;white-space:nowrap;">차이 (B−A)</th>
+                <th style="white-space:nowrap;">단위</th>
+            </tr></thead>
+            <tbody>${rows.map(([label, x, y, d, unit]) => `
+                <tr>
+                    <td style="font-weight:700;white-space:nowrap;">${label}</td>
+                    <td style="text-align:right;font-weight:800;">${_fmtNum(x, d)}</td>
+                    <td style="text-align:right;font-weight:800;">${_fmtNum(y, d)}</td>
+                    <td style="text-align:right;">${diff(x, y, d)}</td>
+                    <td style="color:var(--text-muted);white-space:nowrap;">${unit}</td>
+                </tr>`).join('')}
+            </tbody>
+        </table>`;
+    }
+
+    function _conveyorCombinedRowsHtml(data) {
+        const cells = (r, color) => r ? `
+            <td class="conv-a-start" style="font-weight:700;white-space:nowrap;color:${color};">${_esc(r.group)}</td>
+            <td style="white-space:nowrap;">${_esc(r.name)}</td>
+            <td style="text-align:right;">${_fmtNum(r.distance, 0)}</td>
+            <td style="text-align:right;">${_fmtNum(r.sec, 1)}</td>
+            <td style="text-align:right;font-weight:700;">${_fmtNum(r.min, 2)}</td>
+            <td style="text-align:right;">${_fmtNum(r.accMin, 2)}</td>`
+            : `<td class="conv-a-start" colspan="6" style="text-align:center;color:var(--text-muted);">-</td>`;
+        const sumCells = s => `
+            <td class="conv-a-start" colspan="2"></td>
+            <td style="text-align:right;">${_fmtNum(s.distance, 0)}</td>
+            <td style="text-align:right;">${_fmtNum(s.sec, 1)}</td>
+            <td style="text-align:right;">${_fmtNum(s.sec / 60, 2)}</td>
+            <td></td>`;
+        const subtotal = (label, sums) => `
+            <tr class="conv-subtotal" style="background:#f1f5f9;font-weight:800;">
+                <td style="white-space:nowrap;">${label}</td>${sumCells(sums[0])}${sumCells(sums[1])}
+            </tr>`;
+        const out = [];
+        let no = 0;
+        data.pairs.forEach((p, i) => {
+            if (p.seg === 'tail' && i > 0 && data.pairs[i - 1].seg === 'pre') out.push(subtotal('도장부 소계', data.preSum));
+            out.push(`<tr><td style="text-align:center;color:var(--text-muted);">${++no}</td>${cells(p.a, '#1d4ed8')}${cells(p.b, '#c2410c')}</tr>`);
+        });
+        if (data.pairs.some(p => p.seg === 'tail')) out.push(subtotal('건조·배출 소계', data.tailSum));
+        const total = data.calcs.map(c => ({ distance: c.totalDistance, sec: c.totalSec }));
+        out.push(subtotal('합계', total).replace('background:#f1f5f9', 'background:#e0e7ff'));
+        return out.join('');
+    }
+
+    function _conveyorCombinedTableHtml(settings, data) {
+        const lineHead = (s, color, bg) => `
+            <th class="conv-a-start" colspan="6" style="text-align:center;background:${bg};color:${color};font-weight:800;">
+                ${_esc(s.line.replace('도장', '도장 '))}
+                <span style="font-weight:600;font-size:.72rem;margin-left:6px;">RPM ${_fmtNum(s.rpm, 2)} · JIG ${_fmtNum(s.jigInterval, 0)} mm</span>
+            </th>`;
+        const colHead = `
+            <th class="conv-a-start" style="white-space:nowrap;">공정 구분</th>
+            <th style="white-space:nowrap;">구간</th>
+            <th style="text-align:right;white-space:nowrap;">거리(mm)</th>
+            <th style="text-align:right;white-space:nowrap;">시간(sec)</th>
+            <th style="text-align:right;white-space:nowrap;">시간(min)</th>
+            <th style="text-align:right;white-space:nowrap;">누적(min)</th>`;
+        return `
+        <table class="data-table conv-cmp-table" style="font-size:.76rem;">
+            <thead>
+                <tr><th rowspan="2" style="width:1%;white-space:nowrap;">No</th>
+                    ${lineHead(settings[0], '#1d4ed8', '#dbeafe')}${lineHead(settings[1], '#c2410c', '#ffedd5')}</tr>
+                <tr>${colHead}${colHead}</tr>
+            </thead>
+            <tbody id="convCmpBody">${_conveyorCombinedRowsHtml(data)}</tbody>
+        </table>`;
+    }
+
+    function _renderConveyorCombined(el) {
+        const settings = CONVEYOR_LINES.map(line => _conveyorSetting(line));
+        const data = _conveyorCombinedData(settings);
+        const inputs = settings.map((s, i) => `
+            <div style="padding:10px 12px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);">
+                <div style="font-size:.82rem;font-weight:800;margin-bottom:6px;color:${i === 0 ? '#1d4ed8' : '#c2410c'};">${_esc(s.line.replace('도장', '도장 '))}</div>
+                <div style="display:flex;gap:8px;">
+                    <div class="form-group" style="margin:0;flex:1;">
+                        <label class="form-label" style="white-space:nowrap;">RPM</label>
+                        <input type="number" step="0.01" min="0" class="form-input" id="convRpm_${i}" value="${s.rpm}"
+                               oninput="ProdEquipmentModule.recalcConveyorCombined()">
+                    </div>
+                    <div class="form-group" style="margin:0;flex:1;">
+                        <label class="form-label" style="white-space:nowrap;">JIG 간격 (mm)</label>
+                        <input type="number" step="0.01" min="0" class="form-input" id="convJig_${i}" value="${s.jigInterval}"
+                               oninput="ProdEquipmentModule.recalcConveyorCombined()">
+                    </div>
+                </div>
+            </div>`).join('');
+        el.innerHTML = `
+        <style>
+            .conv-cmp-table th, .conv-cmp-table td { padding:5px 7px; }
+            .conv-cmp-table .conv-a-start { border-left:2px solid #94a3b8; }
+        </style>
+        <div class="card" style="overflow:hidden;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
+                        padding:16px;border-bottom:1px solid var(--border-color);background:var(--bg-secondary);">
+                <div>
+                    <h4 style="margin:0;font-size:1.02rem;display:flex;align-items:center;gap:7px;">
+                        <span class="material-symbols-outlined" style="font-size:20px;color:var(--accent-blue);">speed</span>
+                        컨베이어 규정 속도 — 도장 A·B라인 통합
+                    </h4>
+                    <p style="margin:5px 0 0;color:var(--text-muted);font-size:.78rem;">
+                        두 라인의 속도·PITCH C/T·구간별 소요시간을 한 장에서 비교합니다. Setting IR #3 이후 공통 구간은 같은 행에 맞춰 표시합니다.
+                    </p>
+                </div>
+                ${_conveyorLineTabsHtml()}
+            </div>
+            <div style="padding:16px;">
+                <div style="display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:14px;align-items:start;margin-bottom:14px;">
+                    <div style="display:flex;flex-direction:column;gap:10px;">${inputs}</div>
+                    <div id="convCmpSummary" class="data-table-wrapper" style="overflow:auto;">${_conveyorCombinedSummaryHtml(settings, data)}</div>
+                </div>
+                <div id="convCmpTableWrap" class="data-table-wrapper" style="overflow:auto;max-height:620px;">${_conveyorCombinedTableHtml(settings, data)}</div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap;">
+                    <button class="btn btn-outline" onclick="ProdEquipmentModule.printConveyorCombined()">
+                        <span class="material-symbols-outlined">print</span>인쇄 (A3 1장)
+                    </button>
+                    <button class="btn btn-outline" onclick="ProdEquipmentModule.exportConveyorCombined()">
+                        <span class="material-symbols-outlined">download</span>CSV
+                    </button>
+                    <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorCombined()">
+                        <span class="material-symbols-outlined">save</span>A·B 표준 저장
+                    </button>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function recalcConveyorCombined() {
+        const settings = _conveyorCombinedSettings();
+        const data = _conveyorCombinedData(settings);
+        const summary = document.getElementById('convCmpSummary');
+        const wrap = document.getElementById('convCmpTableWrap');
+        if (summary) summary.innerHTML = _conveyorCombinedSummaryHtml(settings, data);
+        if (wrap) wrap.innerHTML = _conveyorCombinedTableHtml(settings, data);
+    }
+
+    async function saveConveyorCombined() {
+        const settings = _conveyorCombinedSettings();
+        if (settings.some(s => !s.rpm || !s.jigInterval)) {
+            UIUtils.toast('두 라인의 RPM과 JIG 간격을 모두 입력하세요.', 'warning');
+            return;
+        }
+        const now = new Date().toISOString();
+        for (const s of settings) {
+            const data = { _docKind: 'standard', line: s.line, title: CONVEYOR_DEFAULTS.title,
+                rpm: s.rpm, jigInterval: s.jigInterval, updatedAt: now };
+            const existing = (Storage.getAll(ST_CONVEYOR) || []).find(r => r._docKind === 'standard' && r.line === s.line);
+            if (existing) await Storage.update(ST_CONVEYOR, existing.id, data);
+            else await Storage.add(ST_CONVEYOR, data);
+        }
+        UIUtils.toast('도장 A·B라인 컨베이어 규정 속도 기준이 저장되었습니다.', 'success');
+        _renderConveyor();
+    }
+
+    function exportConveyorCombined() {
+        const settings = _conveyorCombinedSettings();
+        const data = _conveyorCombinedData(settings);
+        const side = r => r ? [r.group, r.name, r.distance, r.sec.toFixed(2), r.min.toFixed(2), r.accMin.toFixed(2)] : ['', '', '', '', '', ''];
+        const rows = data.pairs.map((p, i) => [i + 1].concat(side(p.a), side(p.b)));
+        const head = ['공정구분', '구간', '거리(mm)', '소요시간(sec)', '소요시간(min)', '누적시간(min)'];
+        Storage.exportToCSV(['No'].concat(head.map(h => 'A ' + h), head.map(h => 'B ' + h)), rows,
+            `컨베이어_규정속도_AB통합_A${settings[0].rpm}rpm_B${settings[1].rpm}rpm`);
+    }
+
+    function printConveyorCombined() {
+        const settings = _conveyorCombinedSettings();
+        const data = _conveyorCombinedData(settings);
+        const win = window.open('', 'conveyor_ab_print', 'width=1400,height=900');
+        if (!win) { UIUtils.toast('인쇄 창을 열 수 없습니다.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>컨베이어 규정 속도 — 도장 A·B라인</title>
+            <style>
+                /* A3 가로 1장 — 크기는 용지 비율(vw)로 잡아 다른 용지에서도 한 장에 들어가게 한다. */
+                @page { size: A3 landscape; margin: 6mm; }
+                * { box-sizing:border-box; }
+                body { margin:0; font-family:'Malgun Gothic','Inter',sans-serif; color:#111827; font-size:0.78vw; }
+                h1 { font-size:1.6vw; margin:0 0 0.4vw; }
+                .sub { color:#475569; margin-bottom:0.8vw; }
+                .top { display:flex; gap:1.2vw; align-items:flex-start; margin-bottom:0.8vw; }
+                table { border-collapse:collapse; width:100%; }
+                th, td { border:1px solid #94a3b8; padding:0.18vw 0.35vw; }
+                th { background:#f1f5f9; }
+                .conv-cmp-summary { width:auto; min-width:40vw; }
+                .conv-a-start { border-left:2px solid #334155 !important; }
+                tr { break-inside:avoid; }
+                span { color:inherit; }
+            </style></head><body>
+            <h1>컨베이어 규정 속도 — 도장 A·B라인 통합</h1>
+            <div class="sub">출력일 ${UIUtils.today()} · 구간별 소요시간 = 거리 ÷ 속도(mm/sec) · Setting IR #3 이후 공통 구간은 같은 행에 표시</div>
+            <div class="top">${_conveyorCombinedSummaryHtml(settings, data)}</div>
+            ${_conveyorCombinedTableHtml(settings, data)}
+            </body></html>`);
+        win.document.close();
+        win.focus();
+        if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win);
+        else win.print();
     }
 
     function recalcConveyor() {
@@ -36399,6 +36854,10 @@ var ProdEquipmentModule = (function() {
         exportIllumination,
         switchConveyorLine,
         recalcConveyor,
+        recalcConveyorCombined,
+        saveConveyorCombined,
+        exportConveyorCombined,
+        printConveyorCombined,
         saveConveyorStandard,
         exportConveyor,
         switchMaintenanceLine,

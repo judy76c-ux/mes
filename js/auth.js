@@ -69,6 +69,7 @@ const AuthModule = (function () {
     /* ── 전체 페이지 목록 ────────────────────────────────────── */
     const ALL_PAGES = [
         { id:'dashboard',                label:'대시보드',          group:'공용' },
+        { id:'status-monitor',           label:'현황 모니터',        group:'공용' },
         { id:'board',                    label:'게시판',            group:'공용' },
         { id:'incoming-overview',         label:'수입검사 현황',      group:'수입검사' },
         { id:'injection-incoming',        label:'사출 입고',          group:'수입검사' },
