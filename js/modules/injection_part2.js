@@ -2048,6 +2048,8 @@ var InjectionWarehouseModule = (function() {
         let detailBadge = '';
         if (d.outgoingType === '반출') {
             detailBadge = `<span style="margin-left:4px;font-size:0.72rem;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;padding:1px 7px;border-radius:10px;font-weight:700;">반출</span>`;
+        } else if (d.outgoingType === '외주처') {
+            detailBadge = `<span style="margin-left:4px;font-size:0.72rem;background:#ccfbf1;color:#0f766e;border:1px solid #5eead4;padding:1px 7px;border-radius:10px;font-weight:700;">외주 · ${_escapeHtml(d.outsourcingName || '-')}</span>`;
         } else if (d.outgoingType === '생산출고' || src === '도장 작업 출고' || src === '사출 창고 생산출고') {
             detailBadge = `<span style="margin-left:4px;font-size:0.72rem;background:#ede9fe;color:#7c3aed;border:1px solid #c4b5fd;padding:1px 7px;border-radius:10px;font-weight:700;">생산출고</span>`;
         } else if (src === '도장 입고') {
@@ -3637,6 +3639,9 @@ var InjectionWarehouseModule = (function() {
                     detail: src || oType || '생산출고 → 도장 투입'
                 };
             }
+            if (oType === '외주처') {
+                return { label: '외주 출고', color: '#0f766e', detail: d.outsourcingName || '외주처' };
+            }
             const isProd = src === '도장 작업 출고' || src === '도장 입고' || src === '사출 창고 생산출고' || oType === '생산출고';
             return isProd
                 ? { label: '생산 차감', color: '#7c3aed', detail: src || oType || '도장 투입' }
@@ -4928,8 +4933,14 @@ var InjectionWarehouseModule = (function() {
                             onchange="InjectionWarehouseModule._onOutItemTypeChange()">
                         <span style="font-weight:600;color:var(--accent-orange,#f59e0b);">반출</span>
                     </label>
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.9rem;">
+                        <input type="radio" name="injOutItemType" id="injOutItemTypeOutsourcing" value="외주처"
+                            onchange="InjectionWarehouseModule._onOutItemTypeChange()">
+                        <span style="font-weight:600;color:#0d9488;">외주처 출고</span>
+                    </label>
                 </div>
             </div>
+            ${_outsourcingPartnerGroupHtml('injOutItem')}
             <div id="injOutItemPaintLineGroup" class="form-group">
                 <label class="form-label">도착 라인 (도장 투입 자재) <span style="color:var(--accent-red)">*</span></label>
                 <div style="display:flex;gap:28px;align-items:center;padding:8px 0;flex-wrap:wrap;">
@@ -5026,8 +5037,14 @@ var InjectionWarehouseModule = (function() {
                             onchange="InjectionWarehouseModule._onBulkOutTypeChange()">
                         <span style="font-weight:600;color:var(--accent-orange,#f59e0b);">반출</span>
                     </label>
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.9rem;">
+                        <input type="radio" name="injBulkOutType" id="injBulkOutTypeOutsourcing" value="외주처"
+                            onchange="InjectionWarehouseModule._onBulkOutTypeChange()">
+                        <span style="font-weight:600;color:#0d9488;">외주처 출고</span>
+                    </label>
                 </div>
             </div>
+            ${_outsourcingPartnerGroupHtml('injBulkOut')}
             <div id="injBulkOutPaintLineGroup" class="form-group">
                 <label class="form-label">도착 라인 (도장 투입 자재) <span style="color:var(--accent-red)">*</span></label>
                 <div style="display:flex;gap:28px;align-items:center;padding:8px 0;flex-wrap:wrap;">
@@ -5078,22 +5095,60 @@ var InjectionWarehouseModule = (function() {
         }, 100);
     }
 
+    // ── 외주처 출고 — 외주처 마스터(영업관리 › 외주처 관리)에서 선택 ──────────
+    function _outsourcingPartnerGroupHtml(prefix) {
+        const opts = (typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.partnerOptionsHtml)
+            ? SalesOutsourcingModule.partnerOptionsHtml('')
+            : '<option value="">-- 외주처 선택 --</option>';
+        return `
+            <div id="${prefix}OutsourcingGroup" class="form-group" style="display:none;">
+                <label class="form-label">외주처 <span style="color:var(--accent-red)">*</span></label>
+                <select class="form-select" id="${prefix}OutsourcingName">${opts}</select>
+                <div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">외주처 출고는 사출 창고 재고에서 차감되고, 외주처 입출고 이력(영업관리 › 외주처 관리)에 별도로 기록됩니다.</div>
+            </div>`;
+    }
+
+    /** 외주처 목록이 아직 로드 전이면(외주처 관리 화면을 안 연 경우) 비동기로 채운다 */
+    function _refreshOutsourcingPartnerSelect(selectId) {
+        if (typeof SalesOutsourcingModule === 'undefined' || !SalesOutsourcingModule.ensurePartnersLoaded) return;
+        SalesOutsourcingModule.ensurePartnersLoaded().then(function() {
+            const sel = document.getElementById(selectId);
+            if (!sel) return;
+            const cur = sel.value;
+            sel.innerHTML = SalesOutsourcingModule.partnerOptionsHtml(cur);
+        });
+    }
+
+    function _applyOutTypeVisibility(prefix, outgoingType) {
+        const grp = document.getElementById(prefix + 'ReturnReasonGroup');
+        if (grp) grp.style.display = outgoingType === '반출' ? '' : 'none';
+        const lineGrp = document.getElementById(prefix + 'PaintLineGroup');
+        if (lineGrp) lineGrp.style.display = outgoingType === '생산출고' ? '' : 'none';
+        const osGrp = document.getElementById(prefix + 'OutsourcingGroup');
+        if (osGrp) osGrp.style.display = outgoingType === '외주처' ? '' : 'none';
+        if (outgoingType === '외주처') _refreshOutsourcingPartnerSelect(prefix + 'OutsourcingName');
+    }
+
+    function _checkedOutType(radioName) {
+        const el = document.querySelector('input[name="' + radioName + '"]:checked');
+        const v = el ? String(el.value || '') : '';
+        return (v === '반출' || v === '외주처') ? v : '생산출고';
+    }
+
     function _onBulkOutTypeChange() {
-        const isReturn = !!(document.getElementById('injBulkOutTypeReturn') || {}).checked;
-        const grp = document.getElementById('injBulkOutReturnReasonGroup');
-        if (grp) grp.style.display = isReturn ? '' : 'none';
-        const lineGrp = document.getElementById('injBulkOutPaintLineGroup');
-        if (lineGrp) lineGrp.style.display = isReturn ? 'none' : '';
+        _applyOutTypeVisibility('injBulkOut', _checkedOutType('injBulkOutType'));
     }
 
     function saveBulkOutgoingListup(carModel, partName, color) {
         const date = (document.getElementById('injBulkOutDate') || {}).value || '';
-        const isReturn = !!(document.getElementById('injBulkOutTypeReturn') || {}).checked;
-        const outgoingType = isReturn ? '반출' : '생산출고';
+        const outgoingType = _checkedOutType('injBulkOutType');
+        const isReturn = outgoingType === '반출';
+        const isOutsourcing = outgoingType === '외주처';
         const returnReason = isReturn ? ((document.getElementById('injBulkOutReturnReason') || {}).value || '').trim() : '';
+        const outsourcingName = isOutsourcing ? ((document.getElementById('injBulkOutOutsourcingName') || {}).value || '').trim() : '';
         const memo = ((document.getElementById('injBulkOutMemo') || {}).value || '').trim();
         let paintLine = '';
-        if (!isReturn) {
+        if (outgoingType === '생산출고') {
             const lineEl = document.querySelector('input[name="injBulkOutPaintLine"]:checked');
             paintLine = lineEl ? String(lineEl.value || '').trim() : '';
             if (paintLine !== '도장-A' && paintLine !== '도장-B' && paintLine !== '레이져') {
@@ -5106,7 +5161,12 @@ var InjectionWarehouseModule = (function() {
             document.getElementById('injBulkOutReturnReason')?.focus();
             return;
         }
-        if (!isReturn && !paintLine) {
+        if (isOutsourcing && !outsourcingName) {
+            UIUtils.toast('외주처를 선택하세요.', 'warning');
+            document.getElementById('injBulkOutOutsourcingName')?.focus();
+            return;
+        }
+        if (outgoingType === '생산출고' && !paintLine) {
             UIUtils.toast('도착 라인(도장-A/B/레이져)을 선택하세요.', 'warning');
             return;
         }
@@ -5125,6 +5185,7 @@ var InjectionWarehouseModule = (function() {
                 carModel, partName, color: color || '', lotNo: l.lotNo,
                 qty: l.avail, maxQty: l.avail,
                 outgoingType, returnReason, memo,
+                outsourcingName: outsourcingName || undefined,
                 paintLine: paintLine || undefined,
                 fifoReason: undefined,
                 date,
@@ -5140,22 +5201,20 @@ var InjectionWarehouseModule = (function() {
     }
 
     function _onOutItemTypeChange() {
-        const isReturn = !!(document.getElementById('injOutItemTypeReturn') || {}).checked;
-        const grp = document.getElementById('injOutItemReturnReasonGroup');
-        if (grp) grp.style.display = isReturn ? '' : 'none';
-        const lineGrp = document.getElementById('injOutItemPaintLineGroup');
-        if (lineGrp) lineGrp.style.display = isReturn ? 'none' : '';
+        _applyOutTypeVisibility('injOutItem', _checkedOutType('injOutItemType'));
     }
 
     function saveOutgoingListupItem(carModel, partName, color, lotNo, maxQty) {
         const date = (document.getElementById('injOutItemDate') || {}).value || '';
         const qty = Number((document.getElementById('injOutItemQty') || {}).value) || 0;
-        const isReturn = !!(document.getElementById('injOutItemTypeReturn') || {}).checked;
-        const outgoingType = isReturn ? '반출' : '생산출고';
+        const outgoingType = _checkedOutType('injOutItemType');
+        const isReturn = outgoingType === '반출';
+        const isOutsourcing = outgoingType === '외주처';
         const returnReason = isReturn ? ((document.getElementById('injOutItemReturnReason') || {}).value || '').trim() : '';
+        const outsourcingName = isOutsourcing ? ((document.getElementById('injOutItemOutsourcingName') || {}).value || '').trim() : '';
         const memo = ((document.getElementById('injOutItemMemo') || {}).value || '').trim();
         let paintLine = '';
-        if (!isReturn) {
+        if (outgoingType === '생산출고') {
             const lineEl = document.querySelector('input[name="injOutItemPaintLine"]:checked');
             paintLine = lineEl ? String(lineEl.value || '').trim() : '';
             if (paintLine !== '도장-A' && paintLine !== '도장-B' && paintLine !== '레이져') {
@@ -5171,7 +5230,12 @@ var InjectionWarehouseModule = (function() {
             document.getElementById('injOutItemReturnReason')?.focus();
             return;
         }
-        if (!isReturn && !paintLine) {
+        if (isOutsourcing && !outsourcingName) {
+            UIUtils.toast('외주처를 선택하세요.', 'warning');
+            document.getElementById('injOutItemOutsourcingName')?.focus();
+            return;
+        }
+        if (outgoingType === '생산출고' && !paintLine) {
             UIUtils.toast('도착 라인(도장-A/B/레이져)을 선택하세요.', 'warning');
             return;
         }
@@ -5213,6 +5277,7 @@ var InjectionWarehouseModule = (function() {
             carModel, partName, color: color || '', lotNo,
             qty, maxQty: Number(maxQty) || qty,
             outgoingType, returnReason, memo,
+            outsourcingName: outsourcingName || undefined,
             paintLine: paintLine || undefined,
             fifoReason: fifoReason || undefined,
             date,
@@ -5300,7 +5365,11 @@ var InjectionWarehouseModule = (function() {
         const rowsHtml = rows.map(function(r) {
             const typeBadge = r.outgoingType === '반출'
                 ? '<span style="font-size:0.68rem;background:#fef3c7;color:#b45309;border-radius:4px;padding:1px 6px;white-space:nowrap;">반출</span>'
-                : (r.paintLine === '도장-B'
+                : r.outgoingType === '외주처'
+                ? '<span style="font-size:0.68rem;background:#ccfbf1;color:#0f766e;border-radius:4px;padding:1px 6px;white-space:nowrap;font-weight:700;">외주 · ' + _escapeHtml(r.outsourcingName || '-') + '</span>'
+                : (r.paintLine === '레이져'
+                    ? '<span style="font-size:0.68rem;background:#f3e8ff;color:#7c3aed;border-radius:4px;padding:1px 6px;white-space:nowrap;font-weight:700;">레이져</span>'
+                : r.paintLine === '도장-B'
                     ? '<span style="font-size:0.68rem;background:#ffedd5;color:#c2410c;border-radius:4px;padding:1px 6px;white-space:nowrap;font-weight:700;">도장-B</span>'
                     : '<span style="font-size:0.68rem;background:#ede9fe;color:#6d28d9;border-radius:4px;padding:1px 6px;white-space:nowrap;font-weight:700;">도장-A</span>');
             const fifoBadge = r.fifoReason
@@ -5503,11 +5572,13 @@ var InjectionWarehouseModule = (function() {
                     || (nowStamp ? nowStamp.slice(0, 10) : '');
                 const dateStamp = day ? (day + ' ' + nowTime) : nowStamp;
 
-                await _addInventoryRecord({
+                const isOutsourcing = item.outgoingType === '외주처';
+                const saved = await _addInventoryRecord({
                     date: dateStamp,
                     type: '출고',
                     outgoingType: item.outgoingType,
                     returnReason: item.returnReason || undefined,
+                    outsourcingName: isOutsourcing ? (item.outsourcingName || '') : undefined,
                     carModel: item.carModel,
                     partName: item.partName,
                     color: item.color || '',
@@ -5521,9 +5592,20 @@ var InjectionWarehouseModule = (function() {
                     planId: planId || undefined,
                     paintLine: paintLine,
                     line: paintLine,
-                    source: item.outgoingType === '생산출고' ? '사출 창고 생산출고' : undefined
+                    source: item.outgoingType === '생산출고' ? '사출 창고 생산출고'
+                        : (isOutsourcing ? '사출 창고 외주출고' : undefined)
                 });
                 savedCount++;
+                if (isOutsourcing && typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.addLedger) {
+                    await SalesOutsourcingModule.addLedger({
+                        date: dateStamp, type: '출고', category: '사출자재',
+                        partner: item.outsourcingName,
+                        carModel: item.carModel, partName: item.partName, color: item.color || '',
+                        lotNo: item.lotNo, qty: item.qty, unit: 'EA', note: item.memo || '',
+                        refStore: STORE, refId: (saved && saved.id) || '',
+                        processedBy: _outgoingActorLabel({ outgoingBy: issuer }) || issuer
+                    });
+                }
                 // 도장 투입 재고는 라인 운영자가 작업현황에서 「입고 처리」할 때 반영
             }
         } catch (e) {
@@ -12519,8 +12601,21 @@ var InjectionWarehouseModule = (function() {
                 if (!proceed) return;
             }
         }
-        await _addInventoryRecord(data);
+        const savedRec = await _addInventoryRecord(data);
         _lockedInspInbound = null;
+
+        if (data.type === '출고' && data.outgoingType === '외주처'
+            && typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.addLedger) {
+            await SalesOutsourcingModule.addLedger({
+                date: data.date, type: '출고', category: '사출자재',
+                partner: data.outsourcingName,
+                carModel: data.carModel, partName: data.partName, color: data.color || '',
+                lotNo: (data.lots || []).map(function (l) { return l.lotNo; }).filter(Boolean).join(', ') || data.lotNo || '',
+                qty: data.quantity, unit: data.unit || 'EA', note: data.note || '',
+                refStore: STORE, refId: (savedRec && savedRec.id) || '',
+                processedBy: _outgoingActorLabel(data) || ''
+            });
+        }
 
         if (data.type === '출고' && data.outgoingType === '생산출고'
             && typeof PaintingInputModule !== 'undefined'

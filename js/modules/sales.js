@@ -5910,19 +5910,31 @@ var SalesTodayShipmentModule = (function () {
 
     return { init, render, renderList, openForm, openFormForPlan, onCarChange, onPartChange, onLotChange, saveForm, remove };
 })();
-
 /**
- * 6) 외주처 관리 — 외주처 마스터(등록·수정·삭제) + 자재창고에서 "외주처"로 출고된 목록 조회
- *    (자재창고 출고 등록에서 출고구분=외주처로 저장된 INJECTION_INVENTORY 출고 기록을 그대로 조회한다)
+ * 6) 외주처 관리 — 외주처 마스터(등록·수정·삭제) + 외주처 입출고 이력(전용 원장)
+ *
+ *  - 외주처 마스터: CONFIG 'outsourcing_partners_v1' (구분: 도장 / 사출 / 공통)
+ *  - 외주 입출고 원장: SALES_OUTSOURCING 스토어. 창고 재고 기록과 별도로 남긴다.
+ *      · 사출 창고 → 외주처 출고   (category '사출자재', refStore INJECTION_INVENTORY)
+ *      · 도료 창고 → 외주처 출고   (category '도료',     refStore PAINT_INVENTORY)
+ *      · 도장 외주처 → 완제품 입고 (category '완제품',   refStore PRODUCT_INVENTORY) — 수입검사 생략
+ *  - 원장이 생기기 전 자재창고에서 외주처로 출고된 INJECTION_INVENTORY 기록도 이력에 함께 보여 준다.
  */
 var SalesOutsourcingModule = (function() {
     const CONFIG_KEY = 'outsourcing_partners_v1';
+    const LEDGER_STORE = DB.STORES.SALES_OUTSOURCING;
+    const PARTNER_KINDS = ['도장', '사출', '공통'];
+    const PAINT_IN_SOURCE = '도장 외주 입고';
     let _partners = [];
     let _partnersLoaded = false;
 
     function _esc(s) {
         return String(s == null ? '' : s)
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function _jsArg(s) {
+        return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, ' ');
     }
 
     async function _ensurePartnersLoaded(force) {
@@ -5937,9 +5949,83 @@ var SalesOutsourcingModule = (function() {
         await Storage.setConfigValue(CONFIG_KEY, _partners);
     }
 
+    function _partnerKind(p) {
+        return PARTNER_KINDS.indexOf(p && p.kind) >= 0 ? p.kind : '공통';
+    }
+
+    /**
+     * 용도별 외주처 목록 — 'paint-in'(도장 외주 입고)은 도장·공통 외주처만, 그 외는 전체.
+     */
+    function getPartners(purpose) {
+        return _partners
+            .filter(function(p) { return p && p.name; })
+            .filter(function(p) { return purpose !== 'paint-in' || _partnerKind(p) !== '사출'; })
+            .slice()
+            .sort(function(a, b) { return String(a.name).localeCompare(String(b.name), 'ko'); });
+    }
+
     // 자재창고 출고 모달의 "외주처" datalist 등에서 참조 — 동기 조회
-    function getPartnerNames() {
-        return _partners.map(function(p) { return p.name; }).filter(Boolean);
+    function getPartnerNames(purpose) {
+        return getPartners(purpose).map(function(p) { return p.name; });
+    }
+
+    /** 출고·입고 모달용 외주처 <option> 목록 */
+    function partnerOptionsHtml(selected, purpose) {
+        const list = getPartners(purpose);
+        if (!list.length) return '<option value="">-- 등록된 외주처 없음 (영업관리 › 외주처 관리에서 등록) --</option>';
+        return '<option value="">-- 외주처 선택 --</option>' + list.map(function(p) {
+            const sel = p.name === selected ? ' selected' : '';
+            return `<option value="${_esc(p.name)}"${sel}>${_esc(p.name)} (${_esc(_partnerKind(p))})</option>`;
+        }).join('');
+    }
+
+    // ── 외주 입출고 원장 ────────────────────────────────────────────
+    function _actorName() {
+        const u = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? (AuthModule.getCurrentUser() || {}) : {};
+        return u.displayName || u.name || u.username || '';
+    }
+
+    /** 원장 레코드 — 기존 외주 내역(partner/itemName/qty/status) 형식과 호환된다. */
+    function ledgerData(entry) {
+        const e = entry || {};
+        const itemName = e.itemName || [e.carModel, e.partName || e.paintName, e.color].filter(Boolean).join(' · ');
+        return {
+            id: e.id || Storage.generateId(),
+            date: String(e.date || UIUtils.today()).slice(0, 10),
+            dateTime: e.dateTime || String(e.date || '').trim() || undefined,
+            type: e.type === '입고' ? '입고' : '출고',
+            category: e.category || '',
+            partner: String(e.partner || '').trim(),
+            itemName: itemName,
+            carModel: e.carModel || '',
+            partName: e.partName || '',
+            color: e.color || '',
+            paintName: e.paintName || '',
+            materialId: e.materialId || '',
+            lotNo: e.lotNo || '',
+            qty: Number(e.qty) || 0,
+            unit: e.unit || 'EA',
+            status: e.status || (e.type === '입고' ? '입고완료' : '출고완료'),
+            note: e.note || '',
+            refStore: e.refStore || '',
+            refId: e.refId || '',
+            processedBy: e.processedBy || _actorName(),
+            auto: true
+        };
+    }
+
+    /** Storage.executeTransaction 에 함께 넣을 원장 add 작업 */
+    function ledgerOp(entry) {
+        return { store: LEDGER_STORE, op: 'add', data: ledgerData(entry) };
+    }
+
+    async function addLedger(entry) {
+        try {
+            return await Storage.add(LEDGER_STORE, ledgerData(entry));
+        } catch (e) {
+            console.warn('[SalesOutsourcing] 외주 원장 기록 실패:', e);
+            return null;
+        }
     }
 
     async function init() {
@@ -5953,10 +6039,13 @@ var SalesOutsourcingModule = (function() {
                 <div class="page-header">
                     <div class="page-header-left">
                         <h3>외주처 관리</h3>
-                        <p>외주처를 등록하고, 자재창고에서 외주처로 출고된 내역을 확인합니다.</p>
+                        <p>외주처를 등록하고, 사출자재·도료의 외주 출고와 도장 외주 완제품 입고 이력을 관리합니다.</p>
                     </div>
                     <div class="page-actions">
-                        <button class="btn btn-primary" onclick="SalesOutsourcingModule.openPartnerModal()">
+                        <button class="btn btn-primary" onclick="SalesOutsourcingModule.openInboundModal()">
+                            <span class="material-symbols-outlined">move_to_inbox</span> 도장 외주 입고 등록
+                        </button>
+                        <button class="btn btn-outline" onclick="SalesOutsourcingModule.openPartnerModal()">
                             <span class="material-symbols-outlined">add</span> 외주처 등록
                         </button>
                     </div>
@@ -5970,7 +6059,7 @@ var SalesOutsourcingModule = (function() {
                     <div class="card-body" style="padding:0;">
                         <div class="data-table-wrapper">
                             <table class="data-table">
-                                <thead><tr><th>외주처명</th><th>담당자/연락처</th><th>비고</th><th style="width:130px;">작업</th></tr></thead>
+                                <thead><tr><th style="width:1%;white-space:nowrap;">구분</th><th>외주처명</th><th>담당자/연락처</th><th>비고</th><th style="width:1%;white-space:nowrap;">작업</th></tr></thead>
                                 <tbody id="outsourcingPartnerBody"></tbody>
                             </table>
                         </div>
@@ -5979,7 +6068,7 @@ var SalesOutsourcingModule = (function() {
 
                 <div class="card">
                     <div class="card-header">
-                        <h4><span class="material-symbols-outlined">local_shipping</span> 외주처 출고 목록</h4>
+                        <h4><span class="material-symbols-outlined">swap_horiz</span> 외주처 입출고 이력</h4>
                         <span id="outsourcingOutSummary" style="font-size:0.78rem;color:var(--text-muted);"></span>
                     </div>
                     <div class="filter-bar" style="flex-wrap:wrap;gap:10px;padding:10px 16px;">
@@ -5989,13 +6078,34 @@ var SalesOutsourcingModule = (function() {
                         <select class="form-select" id="outsourcingFilterPartner" style="width:auto;" onchange="SalesOutsourcingModule.renderOutList()">
                             <option value="">전체 외주처</option>
                         </select>
+                        <select class="form-select" id="outsourcingFilterType" style="width:auto;" onchange="SalesOutsourcingModule.renderOutList()">
+                            <option value="">입고+출고</option>
+                            <option value="출고">출고만</option>
+                            <option value="입고">입고만</option>
+                        </select>
+                        <select class="form-select" id="outsourcingFilterCategory" style="width:auto;" onchange="SalesOutsourcingModule.renderOutList()">
+                            <option value="">전체 품목</option>
+                            <option value="사출자재">사출자재</option>
+                            <option value="도료">도료</option>
+                            <option value="완제품">완제품 (도장 외주)</option>
+                        </select>
                     </div>
                     <div class="card-body" style="padding:0;">
                         <div class="data-table-wrapper">
                             <table class="data-table">
                                 <thead><tr>
-                                    <th>출고일</th><th>외주처</th><th>차종</th><th>품명</th><th>컬러</th>
-                                    <th style="text-align:right;">수량</th><th>LOT</th><th>비고</th>
+                                    <th style="width:1%;white-space:nowrap;">일자</th>
+                                    <th style="width:1%;white-space:nowrap;">구분</th>
+                                    <th style="width:1%;white-space:nowrap;">품목</th>
+                                    <th style="white-space:nowrap;">외주처</th>
+                                    <th style="white-space:nowrap;">차종</th>
+                                    <th>품명 / 도료</th>
+                                    <th style="white-space:nowrap;">컬러</th>
+                                    <th style="text-align:right;white-space:nowrap;">수량</th>
+                                    <th style="white-space:nowrap;">LOT</th>
+                                    <th style="white-space:nowrap;">처리자</th>
+                                    <th>비고</th>
+                                    <th style="width:1%;"></th>
                                 </tr></thead>
                                 <tbody id="outsourcingOutBody"></tbody>
                             </table>
@@ -6008,19 +6118,29 @@ var SalesOutsourcingModule = (function() {
         renderOutList();
     }
 
+    function _kindBadge(kind) {
+        const map = {
+            '도장': 'background:#ede9fe;color:#6d28d9;',
+            '사출': 'background:#dbeafe;color:#1d4ed8;',
+            '공통': 'background:#f1f5f9;color:#475569;'
+        };
+        return `<span style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap;${map[kind] || map['공통']}">${_esc(kind)}</span>`;
+    }
+
     function _renderPartnerTable() {
         const body = document.getElementById('outsourcingPartnerBody');
         if (!body) return;
         if (!_partners.length) {
-            body.innerHTML = '<tr><td colspan="4" style="text-align:center;padding:24px;color:var(--text-muted);">등록된 외주처가 없습니다.</td></tr>';
+            body.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">등록된 외주처가 없습니다.</td></tr>';
             return;
         }
         body.innerHTML = _partners.map(function(p) {
             return `<tr>
-                <td style="font-weight:600;">${_esc(p.name)}</td>
+                <td>${_kindBadge(_partnerKind(p))}</td>
+                <td style="font-weight:600;white-space:nowrap;">${_esc(p.name)}</td>
                 <td>${_esc(p.contact || '-')}</td>
                 <td style="color:var(--text-muted);">${_esc(p.memo || '-')}</td>
-                <td>
+                <td style="white-space:nowrap;">
                     <button class="btn btn-sm btn-outline" onclick="SalesOutsourcingModule.openPartnerModal('${_esc(p.id)}')">수정</button>
                     <button class="btn btn-sm btn-danger" onclick="SalesOutsourcingModule.removePartner('${_esc(p.id)}')">삭제</button>
                 </td>
@@ -6037,11 +6157,67 @@ var SalesOutsourcingModule = (function() {
         sel.value = current;
     }
 
-    function _collectOutsourcingOutRecords() {
-        const rows = Storage.getAll(DB.STORES.INJECTION_INVENTORY) || [];
-        return rows.filter(function(r) {
-            return r && String(r.type || '') === '출고' && String(r.outgoingType || '') === '외주처';
-        }).sort(function(a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+    /** 원장 + (원장 도입 전) 사출 창고 외주처 출고 기록 */
+    function _collectHistoryRows() {
+        const ledger = (Storage.getAll(LEDGER_STORE) || []).filter(Boolean);
+        const linked = new Set(ledger.map(function(r) { return r.refId; }).filter(Boolean));
+        const rows = ledger.map(function(r) {
+            return {
+                id: r.id,
+                fromLedger: true,
+                date: String(r.date || ''),
+                sortKey: String(r.dateTime || r.date || '') + String(r.createdAt || ''),
+                type: r.type === '입고' ? '입고' : '출고',
+                category: r.category || '기타',
+                partner: r.partner || '',
+                carModel: r.carModel || '',
+                itemLabel: r.paintName || r.partName || r.itemName || '',
+                color: r.color || '',
+                lotNo: r.lotNo || '',
+                qty: Number(r.qty) || 0,
+                unit: r.unit || 'EA',
+                processedBy: r.processedBy || '',
+                note: r.note || '',
+                refStore: r.refStore || '',
+                refId: r.refId || ''
+            };
+        });
+        (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || []).forEach(function(r) {
+            if (!r || String(r.type || '') !== '출고' || String(r.outgoingType || '') !== '외주처') return;
+            if (linked.has(r.id)) return;
+            const lotText = Array.isArray(r.lots) && r.lots.length
+                ? r.lots.map(function(l) { return l.lotNo; }).filter(Boolean).join(', ')
+                : (r.lotNo || '');
+            rows.push({
+                id: r.id,
+                fromLedger: false,
+                date: String(r.date || '').slice(0, 10),
+                sortKey: String(r.date || '') + String(r.createdAt || ''),
+                type: '출고',
+                category: '사출자재',
+                partner: r.outsourcingName || '',
+                carModel: r.carModel || '',
+                itemLabel: r.partName || '',
+                color: r.color || '',
+                lotNo: lotText,
+                qty: Number(r.quantity) || 0,
+                unit: 'EA',
+                processedBy: r.outgoingByName || '',
+                note: r.memo || r.note || '',
+                refStore: DB.STORES.INJECTION_INVENTORY,
+                refId: r.id
+            });
+        });
+        return rows.sort(function(a, b) { return String(b.sortKey).localeCompare(String(a.sortKey)); });
+    }
+
+    function _categoryBadge(cat) {
+        const map = {
+            '사출자재': 'background:#dbeafe;color:#1d4ed8;',
+            '도료': 'background:#fee2e2;color:#b91c1c;',
+            '완제품': 'background:#dcfce7;color:#15803d;'
+        };
+        return `<span style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:10px;white-space:nowrap;${map[cat] || 'background:#f1f5f9;color:#475569;'}">${_esc(cat)}</span>`;
     }
 
     function renderOutList() {
@@ -6051,46 +6227,269 @@ var SalesOutsourcingModule = (function() {
         const start = (document.getElementById('outsourcingFilterStart') || {}).value || '';
         const end = (document.getElementById('outsourcingFilterEnd') || {}).value || '';
         const partnerFilter = (document.getElementById('outsourcingFilterPartner') || {}).value || '';
-        let rows = _collectOutsourcingOutRecords();
-        rows = rows.filter(function(r) {
-            const day = String(r.date || '').slice(0, 10);
-            if (start && day < start) return false;
-            if (end && day > end) return false;
-            if (partnerFilter && String(r.outsourcingName || '') !== partnerFilter) return false;
+        const typeFilter = (document.getElementById('outsourcingFilterType') || {}).value || '';
+        const catFilter = (document.getElementById('outsourcingFilterCategory') || {}).value || '';
+        const rows = _collectHistoryRows().filter(function(r) {
+            if (start && r.date < start) return false;
+            if (end && r.date > end) return false;
+            if (partnerFilter && r.partner !== partnerFilter) return false;
+            if (typeFilter && r.type !== typeFilter) return false;
+            if (catFilter && r.category !== catFilter) return false;
             return true;
         });
         if (summaryEl) {
-            summaryEl.textContent = `${rows.length}건 · ${UIUtils.formatNumber(rows.reduce(function(s, r) { return s + (Number(r.quantity) || 0); }, 0))} EA`;
+            const outN = rows.filter(function(r) { return r.type === '출고'; }).length;
+            const inRows = rows.filter(function(r) { return r.type === '입고'; });
+            const inQty = inRows.reduce(function(s, r) { return s + r.qty; }, 0);
+            summaryEl.textContent = `출고 ${outN}건 · 입고 ${inRows.length}건 (${UIUtils.formatNumber(inQty)} EA)`;
         }
         if (!rows.length) {
-            body.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">조회된 외주처 출고 내역이 없습니다.</td></tr>';
+            body.innerHTML = '<tr><td colspan="12" style="text-align:center;padding:24px;color:var(--text-muted);">조회된 외주처 입출고 내역이 없습니다.</td></tr>';
             return;
         }
         body.innerHTML = rows.map(function(r) {
-            const lotText = Array.isArray(r.lots) && r.lots.length
-                ? r.lots.map(function(l) { return l.lotNo; }).filter(Boolean).join(', ')
-                : (r.lotNo || '-');
+            const typeBadge = r.type === '입고'
+                ? '<span class="badge badge-success">입고</span>'
+                : '<span class="badge badge-info">출고</span>';
+            const unit = r.unit === 'CAN' ? '캔' : r.unit;
+            const delBtn = (r.fromLedger && r.type === '입고' && r.refStore === DB.STORES.PRODUCT_INVENTORY)
+                ? `<button class="btn btn-xs btn-outline" title="입고 취소" onclick="SalesOutsourcingModule.removeInbound('${_jsArg(r.id)}')">
+                        <span class="material-symbols-outlined" style="font-size:14px;">delete</span></button>`
+                : '';
             return `<tr>
                 <td style="white-space:nowrap;">${_esc(r.date || '-')}</td>
-                <td style="font-weight:600;">${_esc(r.outsourcingName || '-')}</td>
-                <td>${_esc(r.carModel || '-')}</td>
-                <td>${_esc(r.partName || '-')}</td>
-                <td>${_esc(r.color || '-')}</td>
-                <td style="text-align:right;font-weight:600;">${UIUtils.formatNumber(r.quantity || 0)}</td>
-                <td style="font-family:monospace;font-size:0.8rem;">${_esc(lotText)}</td>
-                <td style="font-size:0.8rem;color:var(--text-muted);">${_esc(r.memo || r.note || '-')}</td>
+                <td>${typeBadge}</td>
+                <td>${_categoryBadge(r.category)}</td>
+                <td style="font-weight:600;white-space:nowrap;">${_esc(r.partner || '-')}</td>
+                <td style="white-space:nowrap;">${_esc(r.carModel || '-')}</td>
+                <td>${_esc(r.itemLabel || '-')}</td>
+                <td style="white-space:nowrap;">${_esc(r.color || '-')}</td>
+                <td style="text-align:right;font-weight:600;white-space:nowrap;">${UIUtils.formatNumber(r.qty)} ${_esc(unit)}</td>
+                <td style="font-family:monospace;font-size:0.8rem;white-space:nowrap;">${_esc(r.lotNo || '-')}</td>
+                <td style="white-space:nowrap;">${_esc(r.processedBy || '-')}</td>
+                <td style="font-size:0.8rem;color:var(--text-muted);">${_esc(r.note || '-')}</td>
+                <td style="text-align:center;">${delBtn}</td>
             </tr>`;
         }).join('');
     }
 
+    // ── 도장 외주 입고 (수입검사 생략 → 완제품 창고 입고) ─────────────
+    function _products() {
+        return (Storage.getAll(DB.STORES.PRODUCTS) || []).filter(function(p) { return p && p.partName; });
+    }
+
+    function _uniq(values) {
+        return Array.from(new Set(values.map(function(v) { return String(v || '').trim(); }).filter(Boolean)));
+    }
+
+    function _opts(values, selected, placeholder) {
+        return `<option value="">${placeholder}</option>` + values.map(function(v) {
+            return `<option value="${_esc(v)}"${v === selected ? ' selected' : ''}>${_esc(v)}</option>`;
+        }).join('');
+    }
+
+    function _carOptions() {
+        const products = _products();
+        const cars = UIUtils.sortCarModels
+            ? UIUtils.sortCarModels(products.map(function(p) { return p.carModel; }), products)
+            : _uniq(products.map(function(p) { return p.carModel; })).sort();
+        return _opts(_uniq(cars), '', '-- 차종 선택 --');
+    }
+
+    function _defaultInboundLot(date) {
+        const d = String(date || UIUtils.today()).replace(/-/g, '').slice(2, 8);
+        return 'OS' + d;
+    }
+
+    async function openInboundModal() {
+        await _ensurePartnersLoaded();
+        const today = UIUtils.today();
+        const hasPartner = getPartners('paint-in').length > 0;
+        UIUtils.showModal(
+            `<span class="material-symbols-outlined" style="vertical-align:middle;color:var(--accent-green);">move_to_inbox</span> 도장 외주 입고 등록`,
+            `<div style="margin-bottom:12px;padding:10px 14px;background:rgba(22,163,74,0.08);border:1px solid rgba(22,163,74,0.3);border-radius:8px;font-size:0.82rem;color:var(--text-secondary);line-height:1.55;">
+                도장 외주처에서 완성되어 들어온 제품을 등록합니다. <strong>수입검사는 생략</strong>되며 저장 즉시 <strong>완제품 창고</strong>에 입고됩니다.
+                ${hasPartner ? '' : '<br><strong style="color:var(--accent-red);">구분이 도장/공통인 외주처가 없습니다. 먼저 외주처를 등록하세요.</strong>'}
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">입고 일자 <span style="color:var(--accent-red)">*</span></label>
+                    <input type="date" class="form-input" id="osInDate" value="${today}" onchange="SalesOutsourcingModule.onInboundDateChange()">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">도장 외주처 <span style="color:var(--accent-red)">*</span></label>
+                    <select class="form-select" id="osInPartner">${partnerOptionsHtml('', 'paint-in')}</select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">차종 <span style="color:var(--accent-red)">*</span></label>
+                    <select class="form-select" id="osInCar" onchange="SalesOutsourcingModule.onInboundCarChange()">${_carOptions()}</select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">품명 <span style="color:var(--accent-red)">*</span></label>
+                    <select class="form-select" id="osInPart" onchange="SalesOutsourcingModule.onInboundPartChange()"><option value="">← 차종 먼저 선택</option></select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">컬러</label>
+                    <select class="form-select" id="osInColor"><option value="">-</option></select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">LOT 번호 <span style="color:var(--accent-red)">*</span></label>
+                    <input type="text" class="form-input" id="osInLot" value="${_defaultInboundLot(today)}" data-auto="1"
+                        oninput="this.dataset.auto=''" placeholder="외주처 LOT 또는 입고 LOT">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">입고 수량 (EA) <span style="color:var(--accent-red)">*</span></label>
+                    <input type="number" class="form-input" id="osInQty" min="1" step="1" placeholder="수량">
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">비고 (선택)</label>
+                <input type="text" class="form-input" id="osInNote" placeholder="외주 발주번호, 납품서 번호 등">
+            </div>`,
+            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+             <button class="btn btn-primary" onclick="UIUtils.guardClick('os-inbound', () => SalesOutsourcingModule.saveInbound(), this)">완제품 창고 입고</button>`
+        );
+    }
+
+    function onInboundDateChange() {
+        const lotEl = document.getElementById('osInLot');
+        const date = (document.getElementById('osInDate') || {}).value || '';
+        if (lotEl && lotEl.dataset.auto === '1') lotEl.value = _defaultInboundLot(date);
+    }
+
+    function onInboundCarChange() {
+        const car = (document.getElementById('osInCar') || {}).value || '';
+        const partEl = document.getElementById('osInPart');
+        if (partEl) {
+            const parts = _uniq(_products().filter(function(p) { return p.carModel === car; }).map(function(p) { return p.partName; }))
+                .sort(function(a, b) { return a.localeCompare(b, 'ko'); });
+            partEl.innerHTML = car ? _opts(parts, '', '-- 품명 선택 --') : '<option value="">← 차종 먼저 선택</option>';
+        }
+        onInboundPartChange();
+    }
+
+    function onInboundPartChange() {
+        const car = (document.getElementById('osInCar') || {}).value || '';
+        const part = (document.getElementById('osInPart') || {}).value || '';
+        const colorEl = document.getElementById('osInColor');
+        if (!colorEl) return;
+        const colors = _uniq(_products()
+            .filter(function(p) { return p.carModel === car && p.partName === part; })
+            .map(function(p) { return p.color; }));
+        colorEl.innerHTML = colors.length > 1
+            ? _opts(colors, '', '-- 컬러 선택 --')
+            : (colors.length === 1 ? _opts(colors, colors[0], '-') : '<option value="">-</option>');
+    }
+
+    async function saveInbound() {
+        const date = (document.getElementById('osInDate') || {}).value || '';
+        const partner = ((document.getElementById('osInPartner') || {}).value || '').trim();
+        const carModel = (document.getElementById('osInCar') || {}).value || '';
+        const partName = (document.getElementById('osInPart') || {}).value || '';
+        const colorEl = document.getElementById('osInColor');
+        const color = colorEl ? colorEl.value : '';
+        const lotNo = ((document.getElementById('osInLot') || {}).value || '').trim();
+        const qty = parseInt((document.getElementById('osInQty') || {}).value, 10) || 0;
+        const note = ((document.getElementById('osInNote') || {}).value || '').trim();
+
+        if (!date) { UIUtils.toast('입고 일자를 선택하세요.', 'warning'); return; }
+        if (!partner) { UIUtils.toast('도장 외주처를 선택하세요.', 'warning'); return; }
+        if (!carModel || !partName) { UIUtils.toast('차종과 품명을 선택하세요.', 'warning'); return; }
+        if (colorEl && colorEl.options.length > 2 && !color) { UIUtils.toast('컬러를 선택하세요.', 'warning'); return; }
+        if (!lotNo) { UIUtils.toast('LOT 번호를 입력하세요.', 'warning'); return; }
+        if (qty <= 0) { UIUtils.toast('입고 수량을 입력하세요.', 'warning'); return; }
+
+        const invId = Storage.generateId();
+        const ledger = ledgerData({
+            date, type: '입고', category: '완제품', partner,
+            carModel, partName, color, lotNo, qty, unit: 'EA', note,
+            refStore: DB.STORES.PRODUCT_INVENTORY, refId: invId
+        });
+        try {
+            await Storage.executeTransaction([
+                {
+                    store: DB.STORES.PRODUCT_INVENTORY, op: 'add', data: {
+                        id: invId,
+                        date,
+                        carModel, partName, color,
+                        paintingDate: date,
+                        lotNo,
+                        quantity: qty,
+                        type: '입고',
+                        source: PAINT_IN_SOURCE,
+                        outsourcingName: partner,
+                        outsourcingLedgerId: ledger.id,
+                        note: note || undefined,
+                        processedBy: ledger.processedBy
+                    }
+                },
+                { store: LEDGER_STORE, op: 'add', data: ledger }
+            ]);
+        } catch (e) {
+            console.error('[SalesOutsourcing] 외주 입고 저장 실패:', e);
+            UIUtils.toast('외주 입고 저장 실패: ' + (e.message || e), 'error');
+            return;
+        }
+        UIUtils.closeModal();
+        UIUtils.toast(`${carModel} ${partName} ${UIUtils.formatNumber(qty)} EA 완제품 창고 입고 완료 (${partner})`, 'success');
+        renderOutList();
+    }
+
+    function removeInbound(ledgerId) {
+        const led = Storage.getById(LEDGER_STORE, ledgerId);
+        if (!led) return;
+        const inv = led.refId ? Storage.getById(DB.STORES.PRODUCT_INVENTORY, led.refId) : null;
+        if (inv) {
+            // 같은 LOT에서 이미 출고된 수량이 있으면 입고를 취소할 수 없다(완제품 재고가 음수가 됨)
+            const key = [inv.paintingDate || inv.date || '미표기', inv.color || '', inv.lotNo || ''].join('||');
+            const bal = (Storage.getAll(DB.STORES.PRODUCT_INVENTORY) || []).reduce(function(s, r) {
+                if (r.carModel !== inv.carModel || r.partName !== inv.partName) return s;
+                const k = [r.paintingDate || r.date || '미표기', r.color || '', r.lotNo || ''].join('||');
+                if (k !== key) return s;
+                return s + (r.type === '출고' ? -1 : 1) * (Number(r.quantity) || 0);
+            }, 0);
+            if (bal < (Number(inv.quantity) || 0)) {
+                UIUtils.toast(`이미 출고된 수량이 있어 입고를 취소할 수 없습니다. (LOT 잔량 ${UIUtils.formatNumber(bal)} EA)`, 'error');
+                return;
+            }
+        }
+        UIUtils.confirm(`${led.itemName || ''} ${UIUtils.formatNumber(led.qty)} EA 외주 입고를 취소하시겠습니까?\n완제품 창고 입고 기록도 함께 삭제됩니다.`, async function() {
+            try {
+                const ops = [{ store: LEDGER_STORE, op: 'remove', id: ledgerId }];
+                if (inv) ops.unshift({ store: DB.STORES.PRODUCT_INVENTORY, op: 'remove', id: inv.id });
+                await Storage.executeTransaction(ops);
+                UIUtils.toast('외주 입고를 취소했습니다.', 'success');
+            } catch (e) {
+                console.error('[SalesOutsourcing] 외주 입고 취소 실패:', e);
+                UIUtils.toast('입고 취소 실패: ' + (e.message || e), 'error');
+            }
+            renderOutList();
+        });
+    }
+
+    // ── 외주처 마스터 ───────────────────────────────────────────────
     function openPartnerModal(id) {
         const existing = id ? _partners.find(function(p) { return p.id === id; }) : null;
+        const kind = existing ? _partnerKind(existing) : '도장';
         UIUtils.showModal(existing ? '외주처 수정' : '외주처 등록', `
             <input type="hidden" id="outsourcingPartnerId" value="${existing ? _esc(existing.id) : ''}">
-            <div class="form-group">
-                <label class="form-label">외주처명 <span style="color:var(--accent-red)">*</span></label>
-                <input type="text" class="form-input" id="outsourcingPartnerName" value="${existing ? _esc(existing.name) : ''}" placeholder="예: 대한금형">
+            <div class="form-row">
+                <div class="form-group" style="flex:0 0 140px;">
+                    <label class="form-label">구분 <span style="color:var(--accent-red)">*</span></label>
+                    <select class="form-select" id="outsourcingPartnerKind">
+                        ${PARTNER_KINDS.map(function(k) { return `<option value="${k}"${k === kind ? ' selected' : ''}>${k} 외주</option>`; }).join('')}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">외주처명 <span style="color:var(--accent-red)">*</span></label>
+                    <input type="text" class="form-input" id="outsourcingPartnerName" value="${existing ? _esc(existing.name) : ''}" placeholder="예: 대한도장">
+                </div>
             </div>
+            <div style="font-size:0.75rem;color:var(--text-muted);margin:-4px 0 10px;">도장 외주 입고(완제품)는 구분이 <strong>도장</strong> 또는 <strong>공통</strong>인 외주처만 선택할 수 있습니다.</div>
             <div class="form-group">
                 <label class="form-label">담당자/연락처</label>
                 <input type="text" class="form-input" id="outsourcingPartnerContact" value="${existing ? _esc(existing.contact || '') : ''}" placeholder="예: 홍길동 010-1234-5678">
@@ -6110,16 +6509,18 @@ var SalesOutsourcingModule = (function() {
         const name = ((document.getElementById('outsourcingPartnerName') || {}).value || '').trim();
         const contact = ((document.getElementById('outsourcingPartnerContact') || {}).value || '').trim();
         const memo = ((document.getElementById('outsourcingPartnerMemo') || {}).value || '').trim();
+        const kindVal = (document.getElementById('outsourcingPartnerKind') || {}).value || '공통';
+        const kind = PARTNER_KINDS.indexOf(kindVal) >= 0 ? kindVal : '공통';
         if (!name) { UIUtils.toast('외주처명을 입력하세요.', 'warning'); return; }
+        if (_partners.some(function(p) { return p.name === name && p.id !== id; })) {
+            UIUtils.toast('이미 등록된 외주처명입니다.', 'warning');
+            return;
+        }
         if (id) {
             const idx = _partners.findIndex(function(p) { return p.id === id; });
-            if (idx >= 0) _partners[idx] = Object.assign({}, _partners[idx], { name: name, contact: contact, memo: memo });
+            if (idx >= 0) _partners[idx] = Object.assign({}, _partners[idx], { name: name, kind: kind, contact: contact, memo: memo });
         } else {
-            if (_partners.some(function(p) { return p.name === name; })) {
-                UIUtils.toast('이미 등록된 외주처명입니다.', 'warning');
-                return;
-            }
-            _partners.push({ id: Storage.generateId(), name: name, contact: contact, memo: memo, createdAt: new Date().toISOString() });
+            _partners.push({ id: Storage.generateId(), name: name, kind: kind, contact: contact, memo: memo, createdAt: new Date().toISOString() });
         }
         await _savePartners();
         UIUtils.closeModal();
@@ -6129,7 +6530,7 @@ var SalesOutsourcingModule = (function() {
     }
 
     function removePartner(id) {
-        UIUtils.confirm('이 외주처를 삭제하시겠습니까? (이미 등록된 출고 이력은 남습니다)', async function() {
+        UIUtils.confirm('이 외주처를 삭제하시겠습니까? (이미 등록된 입출고 이력은 남습니다)', async function() {
             _partners = _partners.filter(function(p) { return p.id !== id; });
             await _savePartners();
             _renderPartnerTable();
@@ -6145,7 +6546,18 @@ var SalesOutsourcingModule = (function() {
         openPartnerModal: openPartnerModal,
         savePartner: savePartner,
         removePartner: removePartner,
+        getPartners: getPartners,
         getPartnerNames: getPartnerNames,
-        ensurePartnersLoaded: _ensurePartnersLoaded
+        partnerOptionsHtml: partnerOptionsHtml,
+        ensurePartnersLoaded: _ensurePartnersLoaded,
+        ledgerData: ledgerData,
+        ledgerOp: ledgerOp,
+        addLedger: addLedger,
+        openInboundModal: openInboundModal,
+        onInboundDateChange: onInboundDateChange,
+        onInboundCarChange: onInboundCarChange,
+        onInboundPartChange: onInboundPartChange,
+        saveInbound: saveInbound,
+        removeInbound: removeInbound
     };
 })();

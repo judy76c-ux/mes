@@ -6,6 +6,8 @@
 const PaintInventoryModule = (function() {
     const STORE          = DB.STORES.PAINT_INVENTORY;
     const MATERIALS_STORE = DB.STORES.PAINT_MATERIALS;
+    // 출고 레코드 destination — 비어 있으면 내부 배합실 출고, '외주처'면 외주처로 나간 도료(배합실 잔량에 안 잡힘)
+    const OUTSOURCING_DEST = '외주처';
 
     // 입고 대기 목록 진단 스냅샷 — renderPaintInspStandby가 갱신, diagnosePaintStandby()로 조회
     let _lastPaintStandbyDiag = null;
@@ -1270,6 +1272,9 @@ const PaintInventoryModule = (function() {
 
     function _paintInvRoute(d) {
         const src = String((d && d.source) || (d && d.memo) || '').trim();
+        if (d && d.type === '출고' && d.destination === OUTSOURCING_DEST) {
+            return { label: '외주 출고', color: '#0f766e', detail: d.outsourcingName || '외주처' };
+        }
         if (d && d.type === '출고') {
             return { label: '도장 출고', color: '#7c3aed', detail: src || '도장 투입' };
         }
@@ -1616,8 +1621,12 @@ const PaintInventoryModule = (function() {
         const qty = Math.max(1, parseInt(opts.qty, 10) || 1);
         const mixTarget = opts.mixTarget || '수동 추가';
         const listupDate = opts.listupDate ? String(opts.listupDate).slice(0, 10) : '';
+        // 출고처: 기본은 내부 배합실, 외주처 출고면 외주처명 필수
+        const destination = opts.destination === OUTSOURCING_DEST ? OUTSOURCING_DEST : '';
+        const outsourcingName = destination ? String(opts.outsourcingName || '').trim() : '';
 
         if (!materialId) { UIUtils.toast('도료를 선택하세요.', 'warning'); return false; }
+        if (destination && !outsourcingName) { UIUtils.toast('외주처를 선택하세요.', 'warning'); return false; }
         if (!prodLot) { UIUtils.toast('제조 LOT를 선택하세요.', 'warning'); return false; }
 
         const expiredOn = _expiredLotDate(materialId, prodLot);
@@ -1639,7 +1648,8 @@ const PaintInventoryModule = (function() {
         }
 
         const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === materialId);
-        const existing = (_outListupManualRows || []).find(r => r.materialId === materialId && r.prodLot === prodLot);
+        const existing = (_outListupManualRows || []).find(r => r.materialId === materialId && r.prodLot === prodLot
+            && (r.destination || '') === destination && (r.outsourcingName || '') === outsourcingName);
         if (existing) {
             existing.qty = (Number(existing.qty) || 0) + qty;
             if (opts.memo) existing.memo = opts.memo;
@@ -1655,13 +1665,35 @@ const PaintInventoryModule = (function() {
                 mixTarget,
                 paintMixId: '',
                 mixDate: listupDate || _currentListupDate(),
-                memo: opts.memo || ''
+                memo: opts.memo || '',
+                destination,
+                outsourcingName
             });
         }
 
         renderPaintOutgoingListup();
         _scrollToOutgoingListup();
         return true;
+    }
+
+    // ── 외주처 출고 — 외주처 마스터(영업관리 › 외주처 관리) ────────────────
+    function _outsourcingPartnerOptions(selected) {
+        return (typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.partnerOptionsHtml)
+            ? SalesOutsourcingModule.partnerOptionsHtml(selected || '')
+            : '<option value="">-- 외주처 선택 --</option>';
+    }
+
+    function _onDetailOutDestChange() {
+        const destEl = document.querySelector('input[name="detailOutDest"]:checked');
+        const isOutsourcing = !!(destEl && destEl.value === OUTSOURCING_DEST);
+        const grp = document.getElementById('detailOutOutsourcingGroup');
+        if (grp) grp.style.display = isOutsourcing ? '' : 'none';
+        if (isOutsourcing && typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.ensurePartnersLoaded) {
+            SalesOutsourcingModule.ensurePartnersLoaded().then(function() {
+                const sel = document.getElementById('detailOutOutsourcingName');
+                if (sel) sel.innerHTML = _outsourcingPartnerOptions(sel.value);
+            });
+        }
     }
 
     // ── 도료 상세 팝업에서 LOT 클릭 → 출고 리스트업에 추가 ────────────────
@@ -1713,6 +1745,24 @@ const PaintInventoryModule = (function() {
                 </div>
             </div>
             <div class="form-group">
+                <label class="form-label">출고처 <span style="color:var(--accent-red)">*</span></label>
+                <div style="display:flex;gap:16px;align-items:center;padding:8px 0;flex-wrap:wrap;">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.9rem;">
+                        <input type="radio" name="detailOutDest" value="" checked onchange="PaintInventoryModule._onDetailOutDestChange()">
+                        <span style="font-weight:600;color:var(--accent-blue);">내부 배합실</span>
+                    </label>
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:0.9rem;">
+                        <input type="radio" name="detailOutDest" value="${OUTSOURCING_DEST}" onchange="PaintInventoryModule._onDetailOutDestChange()">
+                        <span style="font-weight:600;color:#0d9488;">외주처 출고</span>
+                    </label>
+                </div>
+            </div>
+            <div id="detailOutOutsourcingGroup" class="form-group" style="display:none;">
+                <label class="form-label">외주처 <span style="color:var(--accent-red)">*</span></label>
+                <select class="form-select" id="detailOutOutsourcingName">${_outsourcingPartnerOptions('')}</select>
+                <div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">외주처 출고분은 배합실 잔량에 잡히지 않으며, 외주처 입출고 이력(영업관리 › 외주처 관리)에 별도로 기록됩니다.</div>
+            </div>
+            <div class="form-group">
                 <label class="form-label">비고 (선택)</label>
                 <input type="text" class="form-input" id="detailOutMemo" placeholder="출고 용도 또는 메모">
             </div>`,
@@ -1730,22 +1780,30 @@ const PaintInventoryModule = (function() {
         const date  = (document.getElementById('detailOutDate') || {}).value || '';
         const qty   = Number((document.getElementById('detailOutQty') || {}).value) || 0;
         const memo  = (document.getElementById('detailOutMemo') || {}).value?.trim() || '';
+        const destEl = document.querySelector('input[name="detailOutDest"]:checked');
+        const destination = destEl && destEl.value === OUTSOURCING_DEST ? OUTSOURCING_DEST : '';
+        const outsourcingName = destination
+            ? ((document.getElementById('detailOutOutsourcingName') || {}).value || '').trim() : '';
 
         if (!date) { UIUtils.toast('출고 일자를 선택하세요.', 'warning'); return; }
         if (qty <= 0) { UIUtils.toast('출고 수량을 입력하세요.', 'warning'); return; }
+        if (destination && !outsourcingName) { UIUtils.toast('외주처를 선택하세요.', 'warning'); return; }
 
         const materials = Storage.getAll(MATERIALS_STORE);
         const mat = materials.find(m => m.id === matId);
 
+        const targetBase = destination ? `외주 · ${outsourcingName}` : '재고 선택';
         const ok = _addToOutgoingListup({
             materialId: matId,
             prodLot: prodLot || lotNo,
             lotNo: lotNo || prodLot,
             qty,
             paintName: mat ? mat.name : '',
-            mixTarget: memo ? `재고 선택 · ${memo}` : '재고 선택',
+            mixTarget: memo ? `${targetBase} · ${memo}` : targetBase,
             memo,
-            listupDate: date
+            listupDate: date,
+            destination,
+            outsourcingName
         });
         if (!ok) return;
 
@@ -2332,6 +2390,9 @@ const PaintInventoryModule = (function() {
                                 data-prod-lot="${_escapeHtml(r.prodLot || '')}"
                                 data-paint-mix-id="${_escapeHtml(r.paintMixId || '')}"
                                 data-standby-id="${_escapeHtml(r.standbyId || '')}"
+                                data-destination="${_escapeHtml(r.destination || '')}"
+                                data-outsourcing-name="${_escapeHtml(r.outsourcingName || '')}"
+                                data-memo="${_escapeHtml(r.memo || '')}"
                                 data-source="${_escapeHtml(r.source)}">
                                 <td style="text-align:center;">
                                     <input type="checkbox" class="paint-out-listup-chk" data-key="${_escapeHtml(r.key)}" checked>
@@ -2346,7 +2407,9 @@ const PaintInventoryModule = (function() {
                                 <td style="text-align:right;font-size:0.82rem;color:${avail > 0 ? 'var(--accent-green)' : 'var(--accent-red)'};">
                                     ${_fmtListupAvail(avail, !!r.prodLot)}
                                 </td>
-                                <td style="font-size:0.82rem;">${_escapeHtml(r.mixTarget || '-')}</td>
+                                <td style="font-size:0.82rem;">${r.destination === OUTSOURCING_DEST
+                                    ? '<span style="font-size:0.68rem;background:#ccfbf1;color:#0f766e;padding:1px 6px;border-radius:4px;font-weight:700;margin-right:4px;">외주출고</span>'
+                                    : ''}${_escapeHtml(r.mixTarget || '-')}</td>
                                 <td style="font-size:0.78rem;">${srcBadge}<div style="color:var(--text-muted);margin-top:2px;">${r.mixDate || date}</div></td>
                                 <td style="text-align:center;">${removeBtn}</td>
                             </tr>`;
@@ -2438,7 +2501,10 @@ const PaintInventoryModule = (function() {
                 qty,
                 paintMixId: row.dataset.paintMixId || '',
                 standbyId: row.dataset.standbyId || '',
-                source: row.dataset.source || ''
+                source: row.dataset.source || '',
+                destination: row.dataset.destination === OUTSOURCING_DEST ? OUTSOURCING_DEST : '',
+                outsourcingName: row.dataset.outsourcingName || '',
+                memo: row.dataset.memo || ''
             });
         });
 
@@ -2474,11 +2540,17 @@ const PaintInventoryModule = (function() {
                 lotNo: item.prodLot,
                 type: '출고'
             });
+            const isOutsourcing = item.destination === OUTSOURCING_DEST && !!item.outsourcingName;
+            const recId = Storage.generateId();
             txOps.push({
                 store: STORE,
                 op: 'add',
                 data: {
+                    id: recId,
                     date,
+                    destination: isOutsourcing ? OUTSOURCING_DEST : undefined,
+                    outsourcingName: isOutsourcing ? item.outsourcingName : undefined,
+                    memo: item.memo || undefined,
                     type: '출고',
                     materialId: item.materialId,
                     lotNo: item.prodLot,
@@ -2487,13 +2559,22 @@ const PaintInventoryModule = (function() {
                     unit: 'CAN',
                     warehouseCans: item.qty,
                     packUnit: mat ? (Number(mat.packUnit) || 0) : 0,
-                    source: '도료 창고 리스트업 출고',
+                    source: isOutsourcing ? '도료 창고 외주출고' : '도료 창고 리스트업 출고',
                     paintMixId: item.paintMixId || '',
                     inspDate: inspDate || '',
                     issuedBy: issuer,
                     processedBy: processedBy
                 }
             });
+            if (isOutsourcing && typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.ledgerOp) {
+                txOps.push(SalesOutsourcingModule.ledgerOp({
+                    date: listupDate, dateTime: date, type: '출고', category: '도료',
+                    partner: item.outsourcingName,
+                    paintName: mat ? mat.name : '', materialId: item.materialId,
+                    lotNo: item.prodLot, qty: item.qty, unit: 'CAN', note: item.memo || '',
+                    refStore: STORE, refId: recId, processedBy: issuer
+                }));
+            }
             if (item.standbyId) {
                 txOps.push({
                     store: DB.STORES.PAINT_OUTGOING_STANDBY,
@@ -2530,7 +2611,8 @@ const PaintInventoryModule = (function() {
                     return '- ' + name +
                         (mat.supplier ? ' (' + mat.supplier + ')' : '') +
                         ' · LOT ' + (item.prodLot || '-') +
-                        ' · ' + UIUtils.formatNumber(item.qty) + '캔';
+                        ' · ' + UIUtils.formatNumber(item.qty) + '캔' +
+                        (item.destination === OUTSOURCING_DEST ? ' → 외주처 ' + (item.outsourcingName || '') : '');
                 }
             };
             if (typeof AuthModule.sendKindNotify === 'function') {
@@ -5806,6 +5888,7 @@ const PaintInventoryModule = (function() {
         _openDetailDispose,
         _saveDetailDispose,
         _saveDetailOutgoing,
+        _onDetailOutDestChange,
         _openDetailAdjust,
         _saveDetailAdjust,
         openIncomingModal,

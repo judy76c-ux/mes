@@ -18231,6 +18231,7 @@ var PaintMixModule = (function() {
         // ① 도료 창고 수동 출고 → 배합실 입고 (paintMixId 없는 출고 레코드)
         (Storage.getAll(PAINT_INV_STORE) || []).forEach(r => {
             if (r.type !== '출고') return;
+            if (r.destination === '외주처') return;  // 외주처로 나간 도료는 배합실에 들어오지 않음
             if (r.paintMixId) return;  // 도료사용등록 연동 출고는 ②에서 처리
             const matId = r.materialId || '';
             const mat   = mats.find(x => x.id === matId);
@@ -18724,7 +18725,7 @@ var PaintMixModule = (function() {
 
         // ① 창고 수동 출고 → 배합실 입고
         (Storage.getAll(PAINT_INV_STORE) || []).forEach(r => {
-            if (r.type !== '출고' || r.paintMixId) return;
+            if (r.type !== '출고' || r.paintMixId || r.destination === '외주처') return;
             if ((r.materialId || '') !== materialId) return;
             const rLot = r.prodLot || r.lotNo || '미기입';
             if (rLot !== lotNo) return;
@@ -19302,7 +19303,7 @@ var PaintMixModule = (function() {
         const events = [];
 
         (Storage.getAll(PAINT_INV_STORE) || []).forEach(r => {
-            if (!r || r.type !== '출고' || r.paintMixId) return;
+            if (!r || r.type !== '출고' || r.paintMixId || r.destination === '외주처') return;
             const mat = matById[r.materialId];
             if (!mat) return;
             const packKg = Number(r.packUnit) || Number(mat.packUnit) || 0;
@@ -19425,7 +19426,7 @@ var PaintMixModule = (function() {
     function _warehouseOutgoingInboundRows(fromDay, toDay) {
         const mats = Storage.getAll(PAINT_MAT_STORE) || [];
         const rows = (Storage.getAll(PAINT_INV_STORE) || [])
-            .filter(d => d && d.type === '출고')
+            .filter(d => d && d.type === '출고' && d.destination !== '외주처')
             .map(d => _warehouseOutgoingToInboundRow(d, mats))
             .filter(r => {
                 const day = r.date || '';
@@ -20277,7 +20278,7 @@ var PaintMixModule = (function() {
         const mats = Storage.getAll(PAINT_MAT_STORE) || [];
         (Storage.getAll(PAINT_INV_STORE) || []).forEach(r => {
             if (r.type !== '출고') return;
-            if (r.paintMixId) return;
+            if (r.paintMixId || r.destination === '외주처') return;
             if (r.materialId !== materialId) return;
             const mat = mats.find(x => x.id === r.materialId);
             const packKg = Number(mat ? mat.packUnit : 0) || 0;
@@ -20334,7 +20335,7 @@ var PaintMixModule = (function() {
         // ① 수동 창고 출고 (paintMixId 없는 출고) → 배합실 입고
         const mats = Storage.getAll(PAINT_MAT_STORE) || [];
         (Storage.getAll(PAINT_INV_STORE) || []).forEach(r => {
-            if (r.type !== '출고' || r.paintMixId) return;
+            if (r.type !== '출고' || r.paintMixId || r.destination === '외주처') return;
             if (r.materialId !== materialId) return;
             const rLot = r.prodLot || r.lotNo || '미기입';
             if (rLot !== prodLot) return;
@@ -20999,7 +21000,29 @@ var ProdSubMaterialsModule = (function() {
     const STORE = DB.STORES.PROD_SUB_MATERIALS;
     const TYPE_KIND = 'consumable_type_master';
     const UNITS = ['EA', 'SET', 'BOX', 'ROLL', 'KG', 'G', 'L', 'ML', '개', '기타'];
-    const CATEGORIES = ['설비부품', '소모자재', '기타'];
+    // 부자재·예비품 선정 기준서의 공정/설비 및 분류 기준
+    const PROCESS_EQUIPMENT_OPTIONS = [
+        { process: '도료 공급', category: '소모품' },
+        { process: '도료 공급', category: '품질 핵심' },
+        { process: '도장 로봇/건', category: '품질 핵심' },
+        { process: '도료 펌프', category: '정지 핵심' },
+        { process: '도료 압력 제어', category: '정지/품질 핵심' },
+        { process: '부스 급·배기', category: '정기 소모품' },
+        { process: '부스 급·배기', category: '정기 소모품' },
+        { process: '컨베이어', category: '정지 핵심' },
+        { process: '공압 제어', category: '정지 핵심' },
+        { process: '공압 실린더', category: '수리 부품' },
+        { process: '제어반', category: '장납기/정지 핵심' },
+        { process: '구동부', category: '정기 소모/정지' }
+    ];
+    const PROCESS_EQUIPMENT_NAMES = [...new Set(PROCESS_EQUIPMENT_OPTIONS.map(x => x.process))];
+    // 기존 저장자료의 분류도 유지하여 이전 등록자료가 사라지지 않도록 한다.
+    const CATEGORIES = [...new Set([
+        ...PROCESS_EQUIPMENT_OPTIONS.map(x => x.category),
+        '설비부품', '소모자재', '기타'
+    ])];
+    const SELECTION_STANDARD_IMAGE_KEY = 'prod_sub_material_selection_standard_img_v1';
+    const CUSTOM_PROCESS_EQUIPMENT_KEY = 'prod_sub_material_process_equipment_v1';
     const PROCESS_MAP = {
         '사출공정': ['수입검사', '사출창고', '사출성형', '조립/포장'],
         '도장공정': ['수입검사', '배합/사용', '도장-A', '도장-B', '도장-A,B 공용', '건조', '검사', '포장'],
@@ -21009,6 +21032,118 @@ var ProdSubMaterialsModule = (function() {
 
     let _typePhotos = [];
     let _typePhotoAddMode = false;
+    let _selectionStandardImage = '';
+    let _customProcessEquipment = [];
+
+    function _allProcessEquipmentOptions() {
+        return PROCESS_EQUIPMENT_OPTIONS.concat(_customProcessEquipment || []);
+    }
+
+    function _allProcessEquipmentNames() {
+        return [...new Set(_allProcessEquipmentOptions().map(x => String(x.process || '').trim()).filter(Boolean))];
+    }
+
+    function _selectionStandardRowsHtml() {
+        return _allProcessEquipmentOptions().map((row, i) => `
+            <tr><td style="text-align:center;">${i + 1}</td><td>${_esc(row.process)}</td><td><span class="badge badge-info">${_esc(row.category)}</span></td></tr>
+        `).join('');
+    }
+
+    function _selectionStandardCardHtml() {
+        return `
+            <div class="card" style="margin-bottom:16px;" id="psmSelectionStandardCard">
+                <div class="card-header" style="display:flex;align-items:center;gap:8px;">
+                    <h4><span class="material-symbols-outlined">fact_check</span> 부자재 및 예비품 선정 기준서</h4>
+                    <span style="font-size:.76rem;color:#2563eb;background:#eff6ff;border-radius:999px;padding:3px 8px;font-weight:700;">IMG 기준</span>
+                    <button class="btn btn-outline btn-sm" onclick="ProdSubMaterialsModule.openProcessEquipmentModal()">
+                        <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">add</span> 공정/설비 추가
+                    </button>
+                    <button class="btn btn-outline btn-sm" onclick="ProdSubMaterialsModule.openSelectionStandardImageModal()">
+                        <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">upload_file</span> IMG 등록/교체
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5;">제조 관리 표준 형식의 이미지 기준서를 등록하고, 아래 첨부 리스트를 공정/설비 및 분류 선택 기준으로 사용합니다.</div>
+                    <div style="display:grid;grid-template-columns:minmax(280px,1fr) minmax(320px,1.2fr);gap:14px;align-items:start;">
+                        <div style="border:1px solid var(--border-color);border-radius:8px;min-height:150px;background:var(--bg-secondary);display:flex;align-items:center;justify-content:center;overflow:hidden;">
+                            ${_selectionStandardImage
+                                ? `<img src="${_selectionStandardImage}" alt="부자재 및 예비품 선정 기준서" style="max-width:100%;max-height:360px;object-fit:contain;cursor:zoom-in;" onclick="window.open(this.src,'_blank')">`
+                                : `<div style="text-align:center;color:var(--text-muted);font-size:.8rem;padding:28px;"><span class="material-symbols-outlined" style="font-size:32px;display:block;margin-bottom:6px;">image</span>등록된 IMG 기준서가 없습니다.<br>오른쪽 버튼으로 이미지 또는 캡처를 등록하세요.</div>`}
+                        </div>
+                        <div class="data-table-wrapper"><table class="data-table" style="min-width:100%;font-size:.8rem;"><thead><tr><th style="width:48px;">No</th><th>공정/설비</th><th>분류</th></tr></thead><tbody>${_selectionStandardRowsHtml()}</tbody></table></div>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    async function _loadSelectionStandardImage() {
+        try { _selectionStandardImage = (await Storage.getConfigValue(SELECTION_STANDARD_IMAGE_KEY)) || ''; } catch (e) { _selectionStandardImage = ''; }
+        try {
+            const saved = await Storage.getConfigValue(CUSTOM_PROCESS_EQUIPMENT_KEY);
+            _customProcessEquipment = Array.isArray(saved) ? saved.filter(x => x && x.process).map(x => ({ process: String(x.process).trim(), category: String(x.category || '기타').trim() })) : [];
+        } catch (e) { _customProcessEquipment = []; }
+        const el = document.getElementById('psmSelectionStandardCard');
+        if (el) el.outerHTML = _selectionStandardCardHtml();
+    }
+
+    function openProcessEquipmentModal() {
+        UIUtils.showModal('공정/설비 추가', `
+            <div style="display:flex;flex-direction:column;gap:12px;">
+                <div class="form-group"><label class="form-label">공정/설비명 <span style="color:var(--accent-red)">*</span></label><input class="form-input" id="psmNewProcessEquipment" placeholder="예: 도료 순환 장치"></div>
+                <div class="form-group"><label class="form-label">분류 <span style="color:var(--accent-red)">*</span></label><select class="form-select" id="psmNewProcessEquipmentCategory">${CATEGORIES.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join('')}</select></div>
+                <div style="font-size:.78rem;color:var(--text-muted);">추가한 항목은 공정/설비 선택 목록과 선정 기준표에 반영되며, 새로고침 후에도 유지됩니다.</div>
+            </div>`, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="ProdSubMaterialsModule.saveProcessEquipment()">추가</button>`, 'md');
+    }
+
+    async function saveProcessEquipment() {
+        const process = (document.getElementById('psmNewProcessEquipment')?.value || '').trim();
+        const category = document.getElementById('psmNewProcessEquipmentCategory')?.value || '기타';
+        if (!process) { UIUtils.toast('공정/설비명을 입력하세요.', 'warning'); return; }
+        if (_allProcessEquipmentNames().includes(process)) { UIUtils.toast('이미 등록된 공정/설비입니다.', 'warning'); return; }
+        _customProcessEquipment.push({ process, category });
+        await Storage.setConfigValue(CUSTOM_PROCESS_EQUIPMENT_KEY, _customProcessEquipment);
+        UIUtils.closeModal();
+        const el = document.getElementById('psmSelectionStandardCard');
+        if (el) el.outerHTML = _selectionStandardCardHtml();
+        onTypeMainFilterChange();
+        UIUtils.toast('공정/설비가 추가되었습니다.', 'success');
+    }
+
+    function openSelectionStandardImageModal() {
+        UIUtils.showModal('부자재 및 예비품 선정 기준서 — IMG 등록', `
+            <div id="psmSelectionStandardZone" tabindex="0" onpaste="ProdSubMaterialsModule.pasteSelectionStandardImage(event)" style="border:2px dashed var(--accent-blue);border-radius:10px;padding:34px 18px;text-align:center;color:var(--text-muted);cursor:text;outline:none;">
+                <span class="material-symbols-outlined" style="font-size:36px;color:var(--accent-blue);display:block;margin-bottom:8px;">content_paste</span>
+                이 영역을 클릭한 뒤 Ctrl+V로 기준서 이미지를 붙여넣거나<br>아래에서 이미지 파일을 선택하세요.
+                <div style="margin-top:14px;"><input type="file" id="psmSelectionStandardFile" accept="image/*" onchange="ProdSubMaterialsModule.selectSelectionStandardImage(event)"></div>
+            </div>
+            ${_selectionStandardImage ? `<div style="margin-top:12px;text-align:center;"><img src="${_selectionStandardImage}" style="max-width:100%;max-height:240px;border:1px solid var(--border-color);border-radius:6px;"></div>` : ''}`, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');
+        setTimeout(() => document.getElementById('psmSelectionStandardZone')?.focus(), 0);
+    }
+
+    function _saveSelectionStandardImage(file) {
+        if (!file || !file.type || !file.type.startsWith('image/')) { UIUtils.toast('이미지 파일만 등록할 수 있습니다.', 'warning'); return; }
+        const reader = new FileReader();
+        reader.onload = async e => {
+            _selectionStandardImage = String(e.target.result || '');
+            await Storage.setConfigValue(SELECTION_STANDARD_IMAGE_KEY, _selectionStandardImage);
+            UIUtils.closeModal();
+            const el = document.getElementById('psmSelectionStandardCard');
+            if (el) el.outerHTML = _selectionStandardCardHtml();
+            UIUtils.toast('IMG 기준서가 저장되었습니다.', 'success');
+        };
+        reader.readAsDataURL(file);
+    }
+
+    function selectSelectionStandardImage(event) { _saveSelectionStandardImage(event.target.files?.[0]); }
+    function pasteSelectionStandardImage(event) {
+        const file = Array.from(event.clipboardData?.files || []).find(f => f.type && f.type.startsWith('image/'));
+        if (!file) return;
+        event.preventDefault();
+        _saveSelectionStandardImage(file);
+    }
 
     function _typePhotoSectionHtml() {
         const photos = _typePhotos;
@@ -21197,6 +21332,7 @@ var ProdSubMaterialsModule = (function() {
         const actions = container.querySelector('.page-actions');
         if (actions) actions.parentElement && (actions.parentElement.style.display = 'none');
         _renderTypeMasterSection(container);
+        _loadSelectionStandardImage();
         search();
     }
 
@@ -21220,6 +21356,7 @@ var ProdSubMaterialsModule = (function() {
         const filterBar = container.querySelector('.filter-bar');
         if (!filterBar) return;
         filterBar.insertAdjacentHTML('beforebegin', `
+            ${_selectionStandardCardHtml()}
             <div class="card" style="margin-bottom:16px;">
                 <div class="card-header">
                     <h4><span class="material-symbols-outlined">inventory_2</span> 부자재 등록 LIST</h4>
@@ -21239,7 +21376,7 @@ var ProdSubMaterialsModule = (function() {
                             </select>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">소공정</label>
+                            <label class="form-label">공정/설비</label>
                             <select class="form-select" id="psmTypeFilterSub" onchange="ProdSubMaterialsModule.searchTypeList()">
                                 <option value="">전체</option>
                             </select>
@@ -21272,7 +21409,7 @@ var ProdSubMaterialsModule = (function() {
                                 <tr>
                                     <th style="width:56px;">No</th>
                                     <th>주공정</th>
-                                    <th>소공정</th>
+                                    <th>공정/설비</th>
                                     <th>부자재명</th>
                                     <th>분류</th>
                                     <th>현재고/안전재고</th>
@@ -21300,9 +21437,9 @@ var ProdSubMaterialsModule = (function() {
         const main = document.getElementById(mainId)?.value || '';
         const subSelect = document.getElementById(subId);
         if (!subSelect) return;
-        const subs = main ? (PROCESS_MAP[main] || []) : [];
+        const subs = _allProcessEquipmentNames();
         const current = subSelect.value || '';
-        subSelect.innerHTML = `<option value="">${modalPrefix ? '소공정 선택' : '전체'}</option>` +
+        subSelect.innerHTML = `<option value="">${modalPrefix ? '공정/설비 선택' : '전체'}</option>` +
             subs.map(sub => `<option value="${_esc(sub)}" ${current === sub ? 'selected' : ''}>${_esc(sub)}</option>`).join('');
     }
 
@@ -21407,10 +21544,10 @@ var ProdSubMaterialsModule = (function() {
                         </select>
                     </div>
                     <div class="form-group">
-                        <label class="form-label">소공정 <span style="color:var(--accent-red)">*</span></label>
+                        <label class="form-label">공정/설비 <span style="color:var(--accent-red)">*</span></label>
                         <select class="form-select" id="psmTypeSubProcess">
-                            <option value="">소공정 선택</option>
-                            ${((d.mainProcess && PROCESS_MAP[d.mainProcess]) || []).map(sub => `<option value="${_esc(sub)}" ${(d.subProcess || '') === sub ? 'selected' : ''}>${_esc(sub)}</option>`).join('')}
+                            <option value="">공정/설비 선택</option>
+                            ${_allProcessEquipmentNames().map(sub => `<option value="${_esc(sub)}" ${(d.subProcess || '') === sub ? 'selected' : ''}>${_esc(sub)}</option>`).join('')}
                         </select>
                     </div>
                 </div>
@@ -21491,7 +21628,7 @@ var ProdSubMaterialsModule = (function() {
 
     function _validateType(data) {
         if (!data.mainProcess) return '주공정을 선택하세요.';
-        if (!data.subProcess) return '소공정을 선택하세요.';
+        if (!data.subProcess) return '공정/설비를 선택하세요.';
         if (!data.materialName) return '부자재명을 입력하세요.';
         return '';
     }
@@ -21789,6 +21926,11 @@ var ProdSubMaterialsModule = (function() {
         deleteTypePhoto,
         openTypePhotoViewer,
         viewTypePhotos,
+        openProcessEquipmentModal,
+        saveProcessEquipment,
+        openSelectionStandardImageModal,
+        selectSelectionStandardImage,
+        pasteSelectionStandardImage,
         openHistory,
         openAddModal,
         saveNew,
