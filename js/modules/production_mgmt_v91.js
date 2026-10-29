@@ -30939,7 +30939,16 @@ var ProdEquipmentModule = (function() {
     };
     const CONVEYOR_LINES = Object.keys(CONVEYOR_LINE_DEFAULTS);
     const CONVEYOR_COMBINED = 'A·B 통합';
-    const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v2';
+    const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v3';
+    const CONVEYOR_FORMULA_FIXED = {
+        touchPerHz: 30,
+        motorPoles: 6,
+        motorPulley: 97,
+        reducerPulley: 197,
+        reducerRatio: 1 / 60,
+        teeth: 20,
+        pitch: 38.1
+    };
 
     function _normalizeConveyorLine(line) {
         return CONVEYOR_LINES.includes(line) ? line : CONVEYOR_LINES[0];
@@ -35077,18 +35086,7 @@ var ProdEquipmentModule = (function() {
         if (!el) return;
         let saved = null;
         try { saved = await Storage.getConfigValue(CONVEYOR_FORMULA_STANDARD_KEY); } catch (e) { /* 기본값 사용 */ }
-        const std = {
-            touchValues: '100, 200, 300, 400, 490, 600, 700, 800, 900, 1200',
-            touchPerHz: 30, motorPoles: 6, motorPulley: 97,
-            reducerPulley: 197, reducerRatio: 0.016666667, teeth: 20, pitch: 38.1,
-            ...(saved || {})
-        };
-        const field = (id, label, value, step = '0.01') => `
-            <div class="form-group" style="margin:0;">
-                <label class="form-label">${label}</label>
-                <input type="number" step="${step}" min="0" class="form-input" id="${id}" value="${_esc(value)}"
-                    oninput="ProdEquipmentModule.recalcConveyorFormulaStandard()">
-            </div>`;
+        const std = { touchValue: 100, ...(saved || {}) };
         el.innerHTML = `
         <div class="card" style="overflow:hidden;">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:16px;border-bottom:1px solid var(--border-color);background:var(--bg-secondary);">
@@ -35097,34 +35095,36 @@ var ProdEquipmentModule = (function() {
                         <span class="material-symbols-outlined" style="font-size:20px;color:var(--accent-blue);">menu_book</span>
                         컨베이어 속도 기준서
                     </h4>
-                    <p style="margin:5px 0 0;color:var(--text-muted);font-size:.78rem;">설정 터치메타값을 인버터 Hz로 변환하고, 6극 모터 RPM부터 M/min·mm/sec·sec/M까지 자동 계산합니다.</p>
+                    <p style="margin:5px 0 0;color:var(--text-muted);font-size:.78rem;">설정 터치메타값만 입력하면 Hz부터 sec/M까지 자동 계산합니다.</p>
                 </div>
                 <button class="btn btn-outline" onclick="ProdEquipmentModule.switchConveyorLine('${CONVEYOR_COMBINED}')">
                     <span class="material-symbols-outlined">arrow_back</span>컨베이어 화면
                 </button>
             </div>
             <div style="padding:16px;">
-                <div style="display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:10px;">
-                    <div class="form-group" style="margin:0;grid-column:span 2;">
-                        <label class="form-label">설정 터치메타값 목록</label>
-                        <input type="text" class="form-input" id="convStdTouchValues" value="${_esc(std.touchValues)}"
-                            placeholder="예: 100, 200, 300, 490" oninput="ProdEquipmentModule.recalcConveyorFormulaStandard()">
+                <div style="display:grid;grid-template-columns:minmax(220px,340px) minmax(0,1fr);gap:14px;align-items:start;">
+                    <div class="form-group" style="margin:0;padding:14px;border:2px solid var(--accent-blue);border-radius:10px;background:var(--bg-primary);">
+                        <label class="form-label" style="font-size:.86rem;font-weight:800;">설정 터치메타값</label>
+                        <input type="number" step="1" min="0" class="form-input" id="convStdTouchValue" value="${_esc(std.touchValue)}"
+                            style="font-size:1.25rem;font-weight:850;text-align:right;" oninput="ProdEquipmentModule.recalcConveyorFormulaStandard()">
+                        <div style="margin-top:7px;font-size:.72rem;color:var(--text-muted);">이 값만 입력하면 나머지 항목이 자동 계산됩니다.</div>
                     </div>
-                    ${field('convStdTouchPerHz', '터치메타값 ÷ 값 = Hz', std.touchPerHz)}
-                    ${field('convStdMotorPoles', '모터 극수', std.motorPoles, '2')}
-                    ${field('convStdMotorPulley', '모터 풀리 유효지름 (mm)', std.motorPulley)}
-                    ${field('convStdReducerPulley', '감속기 풀리 유효지름 (mm)', std.reducerPulley)}
-                    ${field('convStdReducerRatio', '감속기비 (출력/입력)', std.reducerRatio, '0.0001')}
-                    ${field('convStdTeeth', '스프로킷 이수 (Z)', std.teeth, '1')}
-                    ${field('convStdPitch', '체인 피치 (mm)', std.pitch)}
+                    <div style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;">
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">모터</div><b>6극</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">Hz 환산</div><b>메타값 ÷ 30</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">동력폴리</div><b>97 ÷ 197</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">감속기</div><b>1 ÷ 60</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">스프로킷</div><b>20T</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">체인 피치</div><b>38.10 mm</b></div>
+                    </div>
                 </div>
                 <div id="convFormulaStandardResult" style="margin-top:16px;overflow:auto;"></div>
                 <div style="margin-top:16px;padding:14px;border-radius:8px;background:#182026;color:#fff;line-height:1.8;font-family:monospace;font-size:.82rem;">
-                    인버터 Hz = 설정 터치메타값 ÷ 터치메타 환산값(기본 30)<br>
-                    6극 모터 RPM = 120 × Hz ÷ 극수<br>
-                    동력폴리 비율 = 모터 풀리 지름 ÷ 감속기 풀리 지름<br>
+                    인버터 Hz = 설정 터치메타값 ÷ 30<br>
+                    6극 모터 RPM = 120 × Hz ÷ 6<br>
+                    동력폴리 비율 = 97 ÷ 197<br>
                     스프로킷 RPM = 모터 RPM × (모터 풀리 ÷ 감속기 풀리) × 감속기비<br>
-                    스프로킷 1회전 거리(m) = Z × 체인 피치(mm) ÷ 1000<br>
+                    스프로킷 1회전 거리(m) = 20T × 38.10mm ÷ 1000<br>
                     M/min = 스프로킷 RPM × 스프로킷 1회전 거리<br>
                     mm/sec = M/min × 1000 ÷ 60 &nbsp;·&nbsp; sec/M = 60 ÷ M/min
                 </div>
@@ -35139,20 +35139,14 @@ var ProdEquipmentModule = (function() {
     }
 
     function _collectConveyorFormulaStandard() {
-        const value = id => document.getElementById(id)?.value ?? '';
-        const num = id => Number(value(id)) || 0;
-        return {
-            touchValues: value('convStdTouchValues'), touchPerHz: num('convStdTouchPerHz'),
-            motorPoles: num('convStdMotorPoles'), motorPulley: num('convStdMotorPulley'),
-            reducerPulley: num('convStdReducerPulley'), reducerRatio: num('convStdReducerRatio'),
-            teeth: num('convStdTeeth'), pitch: num('convStdPitch')
-        };
+        return { touchValue: Number(document.getElementById('convStdTouchValue')?.value) || 0 };
     }
 
-    function _conveyorFormulaStandardRow(touchValue, s) {
-        const hz = touchValue / (s.touchPerHz || 1);
-        const motorRpm = 120 * hz / (s.motorPoles || 1);
-        const pulleyRatio = s.motorPulley / (s.reducerPulley || 1);
+    function _conveyorFormulaStandardRow(touchValue) {
+        const s = CONVEYOR_FORMULA_FIXED;
+        const hz = touchValue / s.touchPerHz;
+        const motorRpm = 120 * hz / s.motorPoles;
+        const pulleyRatio = s.motorPulley / s.reducerPulley;
         const sprocketRpm = motorRpm * pulleyRatio * s.reducerRatio;
         const oneTurnM = s.teeth * s.pitch / 1000;
         const mMin = sprocketRpm * oneTurnM;
@@ -35165,17 +35159,16 @@ var ProdEquipmentModule = (function() {
         const s = _collectConveyorFormulaStandard();
         const result = document.getElementById('convFormulaStandardResult');
         if (!result) return;
-        const values = String(s.touchValues || '').split(/[\s,;]+/).map(Number).filter(v => Number.isFinite(v) && v >= 0);
-        const rows = values.map(v => _conveyorFormulaStandardRow(v, s));
+        const rows = [_conveyorFormulaStandardRow(s.touchValue)];
         result.innerHTML = `<table class="data-table" style="min-width:1080px;font-size:.78rem;">
             <thead>
-                <tr><th colspan="2" style="background:#b9dbe7;">인버터 가변</th><th style="background:#c9ddf2;">${_fmtNum(s.motorPoles,0)}극</th><th colspan="7" style="background:#c9ddf2;">속도 계산</th></tr>
+                <tr><th colspan="2" style="background:#b9dbe7;">인버터 가변</th><th style="background:#c9ddf2;">6극</th><th colspan="7" style="background:#c9ddf2;">속도 계산</th></tr>
                 <tr>
                     <th>설정<br>터치메타값</th><th>HZ</th><th>RPM</th><th>동력폴리<br>비율</th><th>감속기<br>비율</th>
                     <th>스프로킷<br>RPM</th><th>스프로킷<br>1회전 거리(m)</th><th>M/min</th><th>mm/sec</th><th>sec/M</th>
                 </tr>
             </thead>
-            <tbody>${rows.length ? rows.map(r => `<tr>
+            <tbody>${rows.map(r => `<tr>
                 <td style="text-align:right;font-weight:800;">${_fmtNum(r.touchValue,0)}</td>
                 <td style="text-align:right;">${_fmtNum(r.hz,2)}</td>
                 <td style="text-align:right;">${_fmtNum(r.motorRpm,0)}</td>
@@ -35186,14 +35179,14 @@ var ProdEquipmentModule = (function() {
                 <td style="text-align:right;font-weight:800;">${_fmtNum(r.mMin,2)}</td>
                 <td style="text-align:right;">${_fmtNum(r.mmSec,2)}</td>
                 <td style="text-align:right;">${_fmtNum(r.secM,2)}</td>
-            </tr>`).join('') : '<tr><td colspan="10" style="text-align:center;color:var(--text-muted);">설정 터치메타값을 입력하세요.</td></tr>'}</tbody>
+            </tr>`).join('')}</tbody>
         </table>`;
     }
 
     async function saveConveyorFormulaStandard() {
         const data = _collectConveyorFormulaStandard();
-        if (!data.touchValues.trim() || !data.touchPerHz || !data.motorPoles || !data.motorPulley || !data.reducerPulley || !data.reducerRatio || !data.teeth || !data.pitch) {
-            UIUtils.toast('터치메타값, 환산값, 모터 극수, 풀리, 감속비, 스프로킷, 체인 피치를 입력하세요.', 'warning');
+        if (!data.touchValue) {
+            UIUtils.toast('설정 터치메타값을 입력하세요.', 'warning');
             return;
         }
         await Storage.setConfigValue(CONVEYOR_FORMULA_STANDARD_KEY, data);
