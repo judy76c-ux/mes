@@ -35131,6 +35131,33 @@ var ProdEquipmentModule = (function() {
                     mm/sec = M/min × 1000 ÷ 60 &nbsp;·&nbsp; sec/M = 60 ÷ M/min<br>
                     전체 속도식: V = 모터 RPM × (모터 풀리 ÷ 감속기 풀리) × (1 ÷ 감속비) × (스프로킷 이수 × 체인 피치 ÷ 1000)
                 </div>
+                <div style="margin-top:14px;padding:16px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-primary);">
+                    <h5 style="margin:0 0 12px;font-size:.95rem;display:flex;align-items:center;gap:6px;">
+                        <span class="material-symbols-outlined" style="font-size:19px;color:var(--accent-blue);">settings</span>
+                        스프로킷 치수 확인
+                    </h5>
+                    <div style="display:grid;grid-template-columns:repeat(3,minmax(180px,1fr));gap:10px;">
+                        <div style="padding:12px;border-radius:8px;background:var(--bg-secondary);line-height:1.65;">
+                            <div style="font-weight:800;margin-bottom:5px;">① 피치원 지름</div>
+                            <div style="font-family:monospace;">D<sub>p</sub> = P ÷ sin(180° ÷ Z)</div>
+                            <div style="font-family:monospace;">= 38.10 ÷ sin(180° ÷ 20)</div>
+                            <div style="font-weight:850;color:var(--accent-blue);">= 243.55 mm</div>
+                        </div>
+                        <div style="padding:12px;border-radius:8px;background:var(--bg-secondary);line-height:1.65;">
+                            <div style="font-weight:800;margin-bottom:5px;">② 피치원 반지름</div>
+                            <div style="font-family:monospace;">R<sub>p</sub> = D<sub>p</sub> ÷ 2</div>
+                            <div style="font-family:monospace;">= 243.55 ÷ 2</div>
+                            <div style="font-weight:850;color:var(--accent-blue);">= 121.78 mm ≒ 도면 122 mm</div>
+                        </div>
+                        <div style="padding:12px;border-radius:8px;background:var(--bg-secondary);line-height:1.65;">
+                            <div style="font-weight:800;margin-bottom:5px;">③ 스프로킷 1회전당 체인 이동거리</div>
+                            <div style="font-family:monospace;">Z × P = 20T × 38.10 mm</div>
+                            <div style="font-family:monospace;">= 762 mm</div>
+                            <div style="font-weight:850;color:var(--accent-blue);">= 0.762 m / 회전</div>
+                        </div>
+                    </div>
+                    <div style="margin-top:10px;font-size:.75rem;color:var(--text-muted);">P: 체인 피치(38.10 mm) · Z: 스프로킷 이수(20T) · Dp: 피치원 지름 · Rp: 피치원 반지름</div>
+                </div>
                 <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
                     <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorFormulaStandard()">
                         <span class="material-symbols-outlined">save</span>기준서 저장
@@ -37987,10 +38014,10 @@ var LimitSamplesModule = (function() {
 var QualityPerformanceModule = (function() {
     const STORE = DB.STORES.PROD_QUALITY_PERFORMANCE;
     const CATS = [
-        { k:'process', label:'공정불량', qtyLabel:'생산수량', hint:'재작업 수량 포함' },
-        { k:'customer', label:'고객불량', qtyLabel:'납품수량', hint:'고객 클레임/출하 후 불량' },
-        { k:'outsourcing', label:'외주불량', qtyLabel:'입고수량', hint:'외주 입고 검사 불량' }
+        { k:'process', label:'공정불량', qtyLabel:'생산수량', hint:'재작업 수량 포함' }
     ];
+    // 고객불량·외주불량은 품질 실적에서 제외 — 예전에 등록한 행의 구분 표기용으로만 남긴다
+    const LEGACY_CAT_LABELS = { customer:'고객불량', outsourcing:'외주불량' };
     const AGGS = [
         { k:'overall', label:'전체' },
         { k:'category', label:'구분별' },
@@ -38195,7 +38222,7 @@ var QualityPerformanceModule = (function() {
         return targets[category] || (targets.cats && targets.cats[category]) || 0;
     }
     function _targetRows(year) { return (Storage.getAll(STORE) || []).filter(r => r._docKind === 'target' && Number(r.year) === Number(year)); }
-    function _catLabel(k) { return (CATS.find(c => c.k === k) || {}).label || k || '-'; }
+    function _catLabel(k) { return (CATS.find(c => c.k === k) || {}).label || LEGACY_CAT_LABELS[k] || k || '-'; }
     function _ppm(defect, input) { return input > 0 ? Math.round((defect / input) * 1000000) : 0; }
     function _rate(defect, input) { return input > 0 ? ((Number(defect) || 0) / input * 100).toFixed(2) + '%' : '-'; }
     function _fmt(n) { return UIUtils.formatNumber(Math.round(Number(n) || 0)); }
@@ -38632,7 +38659,7 @@ var QualityPerformanceModule = (function() {
         const el = document.getElementById('qperfSummary'); if (!el) return;
         const year = Number(document.getElementById('qperfYear')?.value) || new Date().getFullYear();
         const data = _filtered(), targets = _targets(year);
-        el.innerHTML = `<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px;">
+        el.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:16px;">
             ${CATS.map(c => {
                 const s = _sum(data, c.k);
                 let target = targets[c.k] || 0;
@@ -38659,6 +38686,54 @@ var QualityPerformanceModule = (function() {
                     <div style="margin-top:10px;font-size:.78rem;color:var(--text-secondary);">${hintText}</div>
                 </div>`;
             }).join('')}
+            ${_lineWorstCard('도장-B', '#7c3aed', data.filter(_isLineB))}
+            ${_lineWorstCard('도장-A', '#2563eb', data.filter(_isLineA))}
+        </div>`;
+    }
+
+    /** 라인 실적 행의 불량 유형별 발생수 (자동 집계 행은 defectsByType, 수기 행은 defectType) */
+    function _defectTypeTotals(rows) {
+        const types = {};
+        rows.forEach(r => {
+            if (r._auto && r.defectsByType) {
+                Object.entries(r.defectsByType).forEach(([t, n]) => { types[t] = (types[t] || 0) + (Number(n) || 0); });
+            } else if (r.defectType && Number(r.defectQty) > 0) {
+                types[r.defectType] = (types[r.defectType] || 0) + Number(r.defectQty);
+            }
+        });
+        return Object.entries(types).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+    }
+
+    // 라인별 불량 유형 WORST 순위 (상위 5) — 발생수, 라인 생산수량 대비 PPM, 라인 불량 중 점유율
+    const LINE_WORST_TOP = 5;
+    function _lineWorstCard(line, color, rows) {
+        const s = _sum(rows);
+        const ranked = _defectTypeTotals(rows);
+        const top = ranked.slice(0, LINE_WORST_TOP);
+        const body = top.length ? top.map(([name, qty], idx) => {
+            const share = s.defect > 0 ? (qty / s.defect * 100) : 0;
+            const first = idx === 0;
+            return `<tr>
+                <td style="padding:3px 6px;text-align:center;white-space:nowrap;"><span style="display:inline-block;min-width:20px;padding:1px 5px;border-radius:9px;font-size:.7rem;font-weight:800;${first ? 'background:var(--accent-red);color:#fff;' : 'background:var(--bg-secondary);color:var(--text-secondary);'}">${idx + 1}</span></td>
+                <td style="padding:3px 6px;font-weight:${first ? 800 : 600};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;" title="${_esc(name)}">${_esc(name)}</td>
+                <td style="padding:3px 6px;text-align:right;font-weight:700;color:var(--accent-red);white-space:nowrap;">${_fmt(qty)}</td>
+                <td style="padding:3px 6px;text-align:right;white-space:nowrap;">${_fmt(_ppm(qty, s.input))}</td>
+                <td style="padding:3px 6px;width:30%;"><div style="display:flex;align-items:center;gap:4px;"><div style="flex:1;height:6px;background:var(--bg-secondary);border-radius:3px;overflow:hidden;"><div style="width:${share.toFixed(1)}%;height:100%;background:${color};"></div></div><span style="font-size:.7rem;color:var(--text-secondary);white-space:nowrap;">${share.toFixed(1)}%</span></div></td>
+            </tr>`;
+        }).join('') : `<tr><td colspan="5" style="text-align:center;padding:14px;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>`;
+        return `<div class="card" style="padding:12px 14px;border-top:3px solid ${color};">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+                <div style="font-size:.8rem;color:var(--text-muted);white-space:nowrap;"><strong style="color:${color};">${line}</strong> 불량 유형 WORST ${LINE_WORST_TOP}</div>
+                <div style="font-size:.72rem;color:var(--text-muted);white-space:nowrap;">불량 ${_fmt(s.defect)} · ${_fmt(s.ppm)} PPM${ranked.length > LINE_WORST_TOP ? ` · 유형 ${ranked.length}종` : ''}</div>
+            </div>
+            <table style="width:100%;border-collapse:collapse;font-size:.76rem;">
+                <thead><tr style="color:var(--text-muted);font-size:.7rem;">
+                    <th style="padding:2px 6px;font-weight:600;">순위</th><th style="padding:2px 6px;text-align:left;font-weight:600;">불량유형</th>
+                    <th style="padding:2px 6px;text-align:right;font-weight:600;">발생수</th><th style="padding:2px 6px;text-align:right;font-weight:600;">PPM</th>
+                    <th style="padding:2px 6px;text-align:left;font-weight:600;">점유율</th>
+                </tr></thead>
+                <tbody>${body}</tbody>
+            </table>
         </div>`;
     }
     function _groupKey(r) { return _agg === 'overall' ? '전체' : _agg === 'category' ? _catLabel(r.category) : _agg === 'carModel' ? _resolveCarModel(r) : (r[_agg] || '미지정'); }
@@ -38734,13 +38809,9 @@ var QualityPerformanceModule = (function() {
         const prevB = _sum(prevBRows);
         const prevARows = prevRows.filter(_isLineA);
         const prevA = _sum(prevARows);
-        const prevCust = _sum(prevRows, 'customer');
-        const prevOut = _sum(prevRows, 'outsourcing');
 
         const targetB = _getTargetPpm(targets, 'process', '도장-B');
         const targetA = _getTargetPpm(targets, 'process', '도장-A');
-        const targetCust = targets['customer'] || 0;
-        const targetOut = targets['outsourcing'] || 0;
 
         UIUtils.showModal('품질 목표 설정 (라인별)', `
             <div style="padding:12px;background:var(--bg-secondary);border-radius:8px;margin-bottom:14px;font-size:.82rem;color:var(--text-secondary);line-height:1.5;">
@@ -38791,34 +38862,6 @@ var QualityPerformanceModule = (function() {
                         <label class="form-label" style="font-size:0.75rem;">당해년도(${year}년) 목표 PPM 이하 <span style="color:var(--accent-red)">*</span></label>
                         <input type="number" min="0" class="form-input qptTarget" data-cat="process" data-line="도장-A" value="${targetA || ''}" placeholder="예: 5000" style="font-weight:700;color:#2563eb;">
                     </div>
-                </div>
-            </div>
-
-            <!-- 2. 고객 및 외주 품질 목표 -->
-            <div style="margin:16px 0 10px;font-weight:700;font-size:0.9rem;display:flex;align-items:center;gap:6px;border-bottom:1.5px solid var(--border-color);padding-bottom:6px;">
-                <span class="material-symbols-outlined" style="font-size:19px;color:var(--accent-blue);">verified</span>
-                <span>고객 및 외주 품질 목표</span>
-            </div>
-
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">고객불량 전년도 실적</label>
-                    <input class="form-input" value="${_fmt(prevCust.ppm)} PPM" readonly style="background:var(--bg-secondary);font-size:0.82rem;">
-                </div>
-                <div class="form-group">
-                    <label class="form-label">고객불량 목표 PPM 이하</label>
-                    <input type="number" min="0" class="form-input qptTarget" data-cat="customer" data-line="" value="${targetCust || ''}" placeholder="예: 100">
-                </div>
-            </div>
-
-            <div class="form-row">
-                <div class="form-group">
-                    <label class="form-label">외주불량 전년도 실적</label>
-                    <input class="form-input" value="${_fmt(prevOut.ppm)} PPM" readonly style="background:var(--bg-secondary);font-size:0.82rem;">
-                </div>
-                <div class="form-group">
-                    <label class="form-label">외주불량 목표 PPM 이하</label>
-                    <input type="number" min="0" class="form-input qptTarget" data-cat="outsourcing" data-line="" value="${targetOut || ''}" placeholder="예: 500">
                 </div>
             </div>
         `, `
@@ -39697,8 +39740,8 @@ var ProdSpcModule = (function() {
                                         <td style="text-align:right;">${r.partCount || 0}</td>
                                         <td>${_esc(r.lastDate)}</td>
                                         <td style="white-space:nowrap;">
-                                            <button class="btn btn-sm btn-outline" onclick="ProdSpcModule.openCarCategory('spc-color','${_js(r.carModel)}')">색차</button>
                                             <button class="btn btn-sm btn-outline" onclick="ProdSpcModule.openCarCategory('spc-film','${_js(r.carModel)}')">도막</button>
+                                            <button class="btn btn-sm btn-outline" onclick="ProdSpcModule.openCarCategory('spc-color','${_js(r.carModel)}')">색차</button>
                                             <button class="btn btn-sm btn-outline" onclick="ProdSpcModule.openCarCategory('spc-gloss','${_js(r.carModel)}')">광택</button>
                                         </td>
                                     </tr>
