@@ -23,7 +23,12 @@ var ImprovementActivityModule = (function() {
         maintaining: '유지관리',
         closed: '완료'
     };
-    let state = { status: '', stage: '', q: '', month: (new Date()).toISOString().slice(0, 7) };
+    // 활동 분류 — suggestion: 개선제안 활동(현장 제안, 기존 데이터 포함) / quality: 품질개선 활동(품질 실적 WORST 연계)
+    const TYPES = {
+        suggestion: { label: '개선제안 활동', icon: 'emoji_objects', accent: '#2563eb', subtitle: '현장 제안·PDCA' },
+        quality: { label: '품질개선 활동', icon: 'verified', accent: '#dc2626', subtitle: '품질 실적 WORST 개선' }
+    };
+    let state = { type: 'suggestion', status: '', stage: '', q: '', month: (new Date()).toISOString().slice(0, 7) };
     let _iaPastedFiles = [];   // 제안 등록 클립보드 이미지
     let _doIaPastedFiles = []; // D단계 실시사항 클립보드 이미지
 
@@ -39,24 +44,28 @@ var ImprovementActivityModule = (function() {
     function _badge(text, bg, color) {
         return `<span style="display:inline-flex;align-items:center;padding:3px 8px;border-radius:999px;background:${bg};color:${color};font-size:0.72rem;font-weight:800;white-space:nowrap;">${_esc(text)}</span>`;
     }
+    function _typeOf(r) { return r && r.activityType === 'quality' ? 'quality' : 'suggestion'; }
+    function _ofType(type) { return _all().filter(r => _typeOf(r) === type); }
     function _filtered() {
         const q = (state.q || '').toLowerCase();
-        return _all().filter(r => {
+        return _ofType(state.type).filter(r => {
             if (state.status && r.status !== state.status) return false;
             if (state.stage && r.pdcaStage !== state.stage) return false;
             if (!q) return true;
-            return [r.title, r.proposer, r.process, r.problem, r.proposal, r.owner]
+            const ref = r.qualityRef || {};
+            return [r.title, r.proposer, r.process, r.problem, r.proposal, r.owner, ref.line, ref.defectType]
                 .some(v => String(v || '').toLowerCase().includes(q));
         });
     }
     function _monthRows() {
-        return _all().filter(r => String(r.date || r.createdAt || '').slice(0, 7) === state.month);
+        return _ofType('suggestion').filter(r => String(r.date || r.createdAt || '').slice(0, 7) === state.month);
     }
     function _summary(rows) {
         return {
             total: rows.length,
             approved: rows.filter(r => r.approval === 'approved').length,
             running: rows.filter(r => ['planning','running','checking','maintaining'].includes(r.status)).length,
+            checking: rows.filter(r => r.status === 'checking').length,
             closed: rows.filter(r => r.status === 'closed').length
         };
     }
@@ -64,8 +73,9 @@ var ImprovementActivityModule = (function() {
     function render(container) {
         const rows = _filtered();
         const monthRows = _monthRows();
-        const sum = _summary(_all());
+        const sum = _summary(_ofType(state.type));
         container.innerHTML = _renderApplePage(rows, monthRows, sum);
+        if (state.type === 'quality') _renderQualityWorst();
         return;
         container.innerHTML = `
             <div class="fade-in-up">
@@ -132,20 +142,39 @@ var ImprovementActivityModule = (function() {
     function _renderApplePage(rows, monthRows, sum) {
         return `
             <div class="fade-in-up">
-                <div class="mes-apple-menu-hero" style="margin-bottom:8px;">${ProdAppleMenu.strip([
-                    { label: '개선활동 현황', icon: 'insights', subtitle: '개선 현황', accent: '#2563eb', active: true, onClick: "ImprovementActivityModule.render(document.getElementById('contentArea'))" }
-                ])}</div>
+                <div class="mes-apple-menu-hero" style="margin-bottom:8px;">${ProdAppleMenu.strip(Object.keys(TYPES).map(k => ({
+                    label: TYPES[k].label, icon: TYPES[k].icon, subtitle: TYPES[k].subtitle, accent: TYPES[k].accent,
+                    active: state.type === k, onClick: `ImprovementActivityModule.setType('${k}')`
+                })))}</div>
                 <div style="display:flex;justify-content:flex-end;gap:6px;margin-bottom:14px;">
-                    <button class="btn btn-primary btn-sm" onclick="ImprovementActivityModule.openProposalModal()"><span class="material-symbols-outlined">add_task</span> 개선 등록</button>
+                    ${state.type === 'quality'
+                        ? `<button class="btn btn-primary btn-sm" style="background:#dc2626;border-color:#dc2626;" onclick="ImprovementActivityModule.openQualityFromWorst({})"><span class="material-symbols-outlined">add_task</span> 품질개선 등록</button>`
+                        : `<button class="btn btn-primary btn-sm" onclick="ImprovementActivityModule.openProposalModal()"><span class="material-symbols-outlined">add_task</span> 개선 등록</button>`}
                 </div>
 
                 <div style="display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:12px;margin-bottom:14px;">
+                    ${state.type === 'quality' ? `
+                    ${_stat('전체 과제', sum.total, '#dc2626')}
+                    ${_stat('진행 과제', sum.running, '#f97316')}
+                    ${_stat('효과 확인', sum.checking, '#8b5cf6')}
+                    ${_stat('완료 과제', sum.closed, '#6366f1')}` : `
                     ${_stat('전체 제안', sum.total, '#3b82f6')}
                     ${_stat('승인 제안', sum.approved, '#10b981')}
                     ${_stat('진행 과제', sum.running, '#f97316')}
-                    ${_stat('완료 과제', sum.closed, '#6366f1')}
+                    ${_stat('완료 과제', sum.closed, '#6366f1')}`}
                 </div>
 
+                ${state.type === 'quality' ? `
+                <div class="card" style="margin-bottom:14px;">
+                    <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                        <div>
+                            <h3 style="margin:0;font-size:1rem;">품질 실적 WORST 개선 대상</h3>
+                            <p style="margin:4px 0 0;color:var(--text-muted);font-size:0.82rem;">품질 실적의 라인별 불량 유형 WORST 항목입니다. [개선 등록]으로 품질개선 활동을 시작합니다.</p>
+                        </div>
+                        <input type="month" class="form-input" style="width:150px;" value="${state.month}" onchange="ImprovementActivityModule.setMonth(this.value)">
+                    </div>
+                    <div class="card-body" id="iaQualityWorst"><div style="color:var(--text-muted);font-size:0.85rem;">품질 실적을 불러오는 중…</div></div>
+                </div>` : `
                 <div class="card" style="margin-bottom:14px;">
                     <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
                         <div>
@@ -155,7 +184,7 @@ var ImprovementActivityModule = (function() {
                         <input type="month" class="form-input" style="width:150px;" value="${state.month}" onchange="ImprovementActivityModule.setMonth(this.value)">
                     </div>
                     <div class="card-body">${_rankHtml(monthRows)}</div>
-                </div>
+                </div>`}
 
                 <div class="filter-bar" style="gap:10px;flex-wrap:wrap;">
                     <div class="form-group"><label class="form-label">상태</label>
@@ -171,25 +200,103 @@ var ImprovementActivityModule = (function() {
                         </select>
                     </div>
                     <div class="form-group" style="min-width:260px;"><label class="form-label">검색</label>
-                        <input class="form-input" id="iaQ" value="${_esc(state.q)}" placeholder="제목, 작업자, 공정, 내용 검색" oninput="ImprovementActivityModule.setFilter('q',this.value)">
+                        <input class="form-input" id="iaQ" value="${_esc(state.q)}" placeholder="${state.type === 'quality' ? '제목, 담당자, 라인, 불량유형 검색' : '제목, 작업자, 공정, 내용 검색'}" oninput="ImprovementActivityModule.setFilter('q',this.value)">
                     </div>
                 </div>
 
                 <div class="card">
-                    <div class="card-header"><h3 style="margin:0;font-size:1rem;">개선활동 목록</h3></div>
+                    <div class="card-header"><h3 style="margin:0;font-size:1rem;">${TYPES[state.type].label} 목록</h3></div>
                     <div class="card-body" style="padding:0;">
                         <div class="data-table-wrapper">
                             <table class="data-table">
                                 <thead><tr>
-                                    <th style="width:95px;">등록일</th><th>제안자</th><th>구분</th><th>제목/공정</th>
+                                    <th style="width:95px;">등록일</th><th>${state.type === 'quality' ? '담당자' : '제안자'}</th><th>${state.type === 'quality' ? 'WORST 항목' : '구분'}</th><th>제목/공정</th>
                                     <th>PDCA</th><th>찬성/반려</th><th>상태</th><th style="width:170px;">작업</th>
                                 </tr></thead>
-                                <tbody>${rows.length ? rows.map(_rowHtml).join('') : '<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--text-muted);">등록된 개선활동이 없습니다.</td></tr>'}</tbody>
+                                <tbody>${rows.length ? rows.map(_rowHtml).join('') : `<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--text-muted);">등록된 ${TYPES[state.type].label}이 없습니다.</td></tr>`}</tbody>
                             </table>
                         </div>
                     </div>
                 </div>
             </div>`;
+    }
+
+    // ── 품질개선 활동: 품질 실적 라인별 WORST 연계 ─────────────────────────
+    function _period(ref) { return ref ? `${ref.year}년 ${ref.month ? ref.month + '월' : '연간'}` : ''; }
+    function _qualityRefKey(ref) {
+        return [ref.year || '', ref.month || '', ref.line || '', ref.defectType || ''].join('|');
+    }
+    /** WORST 항목에 연결된 품질개선 활동 (같은 년·월·라인·불량유형) */
+    function findQualityActivity(ref) {
+        if (!ref || !ref.line || !ref.defectType) return null;
+        const key = _qualityRefKey(ref);
+        return _ofType('quality').find(r => r.qualityRef && _qualityRefKey(r.qualityRef) === key) || null;
+    }
+
+    async function _renderQualityWorst() {
+        const el = document.getElementById('iaQualityWorst');
+        if (!el) return;
+        try {
+            if (typeof QualityPerformanceModule === 'undefined' && typeof Router !== 'undefined' && Router.ensureLazyLoaded) {
+                await Router.ensureLazyLoaded('quality-performance');
+            }
+        } catch (e) { console.warn('[Improvement] 품질 실적 모듈 로드 실패:', e); }
+        const box = document.getElementById('iaQualityWorst');
+        if (!box) return;
+        if (typeof QualityPerformanceModule === 'undefined' || typeof QualityPerformanceModule.getLineWorst !== 'function') {
+            box.innerHTML = '<div style="color:var(--text-muted);font-size:0.85rem;">품질 실적을 불러올 수 없습니다.</div>';
+            return;
+        }
+        const [y, m] = String(state.month || '').split('-').map(Number);
+        const lines = QualityPerformanceModule.getLineWorst(y, m);
+        box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;">${lines.map(g => `
+            <div style="border:1px solid var(--border-color);border-top:3px solid ${g.color};border-radius:8px;padding:10px 12px;">
+                <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:0.82rem;">
+                    <strong style="color:${g.color};">${_esc(g.line)} 불량 유형 WORST</strong>
+                    <span style="color:var(--text-muted);white-space:nowrap;">${y}년 ${m}월 · 불량 ${UIUtils.formatNumber(g.defect)} · ${UIUtils.formatNumber(g.ppm)} PPM</span>
+                </div>
+                <table style="width:100%;border-collapse:collapse;font-size:0.8rem;"><tbody>
+                ${g.items.length ? g.items.map(it => {
+                    const ref = { year: y, month: m, line: g.line, defectType: it.defectType, rank: it.rank, qty: it.qty, ppm: it.ppm, share: it.share };
+                    const act = findQualityActivity(ref);
+                    const refArg = _esc(JSON.stringify(ref));
+                    return `<tr style="border-top:1px solid var(--border-color);">
+                        <td style="padding:4px 6px;width:28px;text-align:center;font-weight:800;color:${it.rank === 1 ? 'var(--accent-red)' : 'var(--text-secondary)'};">${it.rank}</td>
+                        <td style="padding:4px 6px;font-weight:700;white-space:nowrap;">${_esc(it.defectType)}</td>
+                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;color:var(--accent-red);font-weight:700;">${UIUtils.formatNumber(it.qty)}</td>
+                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${UIUtils.formatNumber(it.ppm)} PPM</td>
+                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;color:var(--text-muted);">${it.share.toFixed(1)}%</td>
+                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${act
+                            ? `<button class="btn btn-xs btn-outline" onclick="ImprovementActivityModule.openDetail('${_js(act.id)}')">${_esc(_statusLabel(act.status))}</button>`
+                            : `<button class="btn btn-xs btn-primary" style="background:#dc2626;border-color:#dc2626;" data-ref="${refArg}" onclick="ImprovementActivityModule.openQualityFromWorst(JSON.parse(this.getAttribute('data-ref')))">개선 등록</button>`}</td>
+                    </tr>`;
+                }).join('') : '<tr><td style="padding:10px;text-align:center;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>'}
+                </tbody></table>
+            </div>`).join('')}</div>`;
+    }
+
+    /** 품질 실적 WORST 항목(ref)으로 품질개선 활동 등록 창을 연다. ref가 비어 있으면 직접 입력. */
+    function openQualityFromWorst(ref) {
+        ref = ref && ref.line ? ref : null;
+        if (ref) {
+            const existing = findQualityActivity(ref);
+            if (existing) { openDetail(existing.id); return; }
+        }
+        const period = ref ? _period(ref) : '';
+        openProposalModal('', {
+            activityType: 'quality',
+            qualityRef: ref,
+            category: 'problem',
+            process: ref ? ref.line : '',
+            title: ref ? `${ref.line} ${ref.defectType} 불량 개선` : '',
+            problem: ref ? `${period} ${ref.line} 불량 유형 WORST ${ref.rank}위 — ${ref.defectType} ${UIUtils.formatNumber(ref.qty)}건 (${UIUtils.formatNumber(ref.ppm)} PPM, 라인 불량 중 ${Number(ref.share || 0).toFixed(1)}%)` : ''
+        });
+    }
+
+    function setType(type) {
+        state.type = TYPES[type] ? type : 'suggestion';
+        state.status = ''; state.stage = '';
+        render(document.getElementById('contentArea'));
     }
 
     function _stat(label, value, color) {
@@ -219,7 +326,11 @@ var ImprovementActivityModule = (function() {
         return `<tr>
             <td>${_fmtDate(r.date)}</td>
             <td><strong>${_esc(r.proposer || '-')}</strong>${r.recipient ? `<div style="font-size:0.75rem;color:var(--text-muted);">→ ${_esc(r.recipient)}</div>` : ''}</td>
-            <td>${r.category === 'proposal' ? _badge('개선제안','rgba(16,185,129,.12)','#047857') : _badge('문제점','rgba(239,68,68,.12)','#b91c1c')}</td>
+            <td>${_typeOf(r) === 'quality'
+                ? (r.qualityRef
+                    ? `${_badge(r.qualityRef.line || '-', 'rgba(220,38,38,.12)', '#b91c1c')}<div style="font-size:0.75rem;margin-top:2px;"><strong>${_esc(r.qualityRef.defectType || '-')}</strong> <span style="color:var(--text-muted);">${_period(r.qualityRef)} WORST ${r.qualityRef.rank || '-'}</span></div>`
+                    : _badge('품질개선', 'rgba(220,38,38,.12)', '#b91c1c'))
+                : (r.category === 'proposal' ? _badge('개선제안','rgba(16,185,129,.12)','#047857') : _badge('문제점','rgba(239,68,68,.12)','#b91c1c'))}</td>
             <td><strong>${_esc(r.title || '-')}</strong><div style="font-size:0.78rem;color:var(--text-muted);">${_esc(r.process || '-')}</div></td>
             <td>${_pdcaMini(r.pdcaStage, r)}</td>
             <td><span style="color:var(--accent-green);font-weight:800;">${votes.agree||0}</span> / <span style="color:var(--accent-red);font-weight:800;">${votes.disagree||0}</span></td>
@@ -304,11 +415,21 @@ var ImprovementActivityModule = (function() {
     }
 
     function _form(r = {}) {
+        const isQuality = _typeOf(r) === 'quality';
+        const ref = r.qualityRef || null;
         return `<div style="display:grid;gap:12px;">
+            ${isQuality ? `<div style="padding:10px 14px;background:rgba(220,38,38,0.06);border:1px solid #fecaca;border-radius:8px;font-size:0.85rem;">
+                <strong style="color:#b91c1c;">품질개선 활동</strong> — ${ref
+                    ? `품질 실적 ${_period(ref)} <strong>${_esc(ref.line)}</strong> 불량 유형 WORST ${ref.rank}위 <strong>${_esc(ref.defectType)}</strong> (${UIUtils.formatNumber(ref.qty)}건 · ${UIUtils.formatNumber(ref.ppm)} PPM)`
+                    : '품질 실적 WORST 항목과 연결하지 않은 품질개선 과제입니다.'}
+                <div style="margin-top:4px;font-size:0.78rem;color:var(--text-muted);">품질개선 활동은 관리자 검토 없이 P 계획 단계부터 진행합니다.</div>
+            </div>` : ''}
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                 <div class="form-group"><label class="form-label">등록일</label><input type="date" class="form-input" id="iaDate" value="${r.date || UIUtils.today()}"></div>
-                <div class="form-group"><label class="form-label">구분</label><select class="form-select" id="iaCategory"><option value="problem" ${r.category==='problem'?'selected':''}>문제점</option><option value="proposal" ${r.category==='proposal'?'selected':''}>개선제안</option></select></div>
-                <div class="form-group"><label class="form-label">제안자 <span style="color:var(--accent-red)">*</span></label><select class="form-select" id="iaProposer" onchange="ImprovementActivityModule.selectPerson(this.value)">${_personOptions(r.proposer || '', r.proposerRole || '')}</select></div>
+                ${isQuality
+                    ? `<input type="hidden" id="iaCategory" value="problem"><div class="form-group"><label class="form-label">구분</label><input class="form-input" value="품질개선 활동" readonly style="background:var(--bg-secondary);"></div>`
+                    : `<div class="form-group"><label class="form-label">구분</label><select class="form-select" id="iaCategory"><option value="problem" ${r.category==='problem'?'selected':''}>문제점</option><option value="proposal" ${r.category==='proposal'?'selected':''}>개선제안</option></select></div>`}
+                <div class="form-group"><label class="form-label">${isQuality ? '담당자' : '제안자'} <span style="color:var(--accent-red)">*</span></label><select class="form-select" id="iaProposer" onchange="ImprovementActivityModule.selectPerson(this.value)">${_personOptions(r.proposer || '', r.proposerRole || '')}</select></div>
                 <div class="form-group"><label class="form-label">수신자 (관리자)</label><select class="form-select" id="iaRecipient">${_recipientOptions(r.recipientRef || '')}</select></div>
                 <div class="form-group"><label class="form-label">공정/위치</label><input class="form-input" id="iaProcess" value="${_esc(r.process||'')}" placeholder="문제 발생 공정 또는 위치"></div>
                 <div class="form-group"><label class="form-label">제목</label><input class="form-input" id="iaTitle" value="${_esc(r.title||'')}" placeholder="개선활동 제목"></div>
@@ -375,10 +496,15 @@ var ImprovementActivityModule = (function() {
         if (added) e.preventDefault();
     }
 
-    function openProposalModal(id = '') {
+    // preset: 새 등록 시 미리 채울 값 (품질개선 활동: activityType·qualityRef 등)
+    let _pendingPreset = null;
+    function openProposalModal(id = '', preset) {
         _iaPastedFiles = [];
-        const r = id ? Storage.getById(STORE, id) : {};
-        UIUtils.showModal(id ? '개선활동 수정' : '개선활동 제안 등록', _form(r || {}), `
+        const r = id ? (Storage.getById(STORE, id) || {}) : Object.assign({}, preset || {});
+        _pendingPreset = id ? null : (preset || null);
+        const isQuality = _typeOf(r) === 'quality';
+        const title = id ? (isQuality ? '품질개선 활동 수정' : '개선활동 수정') : (isQuality ? '품질개선 활동 등록' : '개선활동 제안 등록');
+        UIUtils.showModal(title, _form(r), `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
             <button class="btn btn-primary" onclick="ImprovementActivityModule.saveProposal('${_js(id)}')">저장</button>`, 'xl');
         setTimeout(() => {
@@ -457,7 +583,9 @@ var ImprovementActivityModule = (function() {
     }
     async function saveProposal(id = '') {
         document.removeEventListener('paste', _iaDocPasteHandler);
-        const old = id ? Storage.getById(STORE, id) : {};
+        const old = id ? Storage.getById(STORE, id) : (_pendingPreset || {});
+        const isNew = !id;
+        const activityType = _typeOf(old);
         const photos = await _readPhotos(document.getElementById('iaPhotos'));
         const pastedPhotos = [];
         for (const file of _iaPastedFiles) {
@@ -489,18 +617,35 @@ var ImprovementActivityModule = (function() {
             problem: document.getElementById('iaProblem').value.trim(),
             proposal: document.getElementById('iaProposal').value.trim(),
             photos: [...(old.photos || []), ...photos, ...pastedPhotos],
-            status: old.status || 'reviewing',
-            approval: old.approval || 'pending',
-            pdcaStage: old.pdcaStage || 'proposal',
+            // 품질개선 활동은 WORST 개선 과제라 검토·투표 없이 P 계획부터 시작한다
+            status: old.status || (activityType === 'quality' ? 'planning' : 'reviewing'),
+            approval: old.approval || (activityType === 'quality' ? 'approved' : 'pending'),
+            pdcaStage: old.pdcaStage || (activityType === 'quality' ? 'plan' : 'proposal'),
             votes: old.votes || { agree: 0, disagree: 0 },
+            activityType,
+            qualityRef: old.qualityRef || null,
             createdAt: old.createdAt || new Date().toISOString(),
             updatedAt: new Date().toISOString()
         };
-        if (!data.title || !data.proposer) { UIUtils.toast('제목과 제안자를 입력하세요.', 'warning'); return; }
+        if (!data.title || !data.proposer) { UIUtils.toast(`제목과 ${activityType === 'quality' ? '담당자' : '제안자'}를 입력하세요.`, 'warning'); return; }
+        if (isNew && activityType === 'quality' && data.qualityRef && findQualityActivity(data.qualityRef)) {
+            UIUtils.toast('이 WORST 항목에는 이미 품질개선 활동이 있습니다.', 'warning'); return;
+        }
         if (id) await Storage.update(STORE, id, data); else await Storage.add(STORE, data);
+        _pendingPreset = null;
         UIUtils.closeModal();
-        UIUtils.toast('개선활동 제안이 저장되었습니다.', 'success');
-        render(document.getElementById('contentArea'));
+        UIUtils.toast(activityType === 'quality' ? '품질개선 활동이 등록되었습니다.' : '개선활동 제안이 저장되었습니다.', 'success');
+        _refreshHost();
+    }
+
+    // 품질 실적 화면에서 등록한 경우 그 화면을, 아니면 개선활동 화면을 다시 그린다
+    function _refreshHost() {
+        const page = (typeof Router !== 'undefined' && Router.getCurrentPage) ? Router.getCurrentPage() : '';
+        if (page === 'quality-performance' && typeof QualityPerformanceModule !== 'undefined' && QualityPerformanceModule.search) {
+            QualityPerformanceModule.search();
+            return;
+        }
+        if (!page || page === 'improvement-activity') render(document.getElementById('contentArea'));
     }
 
     function _ownerOptions(selected) {
@@ -894,7 +1039,7 @@ var ImprovementActivityModule = (function() {
         await Storage.update(STORE, id, patch);
         if (newOwner && newOwner !== (old?.owner || '')) await _notifyOwner(old || {}, newOwner);
         UIUtils.toast('저장되었습니다.', 'success');
-        render(document.getElementById('contentArea'));
+        _refreshHost();
         openDetail(id);
     }
 
@@ -915,7 +1060,7 @@ var ImprovementActivityModule = (function() {
         await Storage.update(STORE, id, patch);
         if (newOwner && newOwner !== (old?.owner || '')) await _notifyOwner(old || {}, newOwner);
         if (old?.pdcaStage === 'do' && next?.key === 'check') await _notifyProposer({ ...old, ...patch });
-        render(document.getElementById('contentArea'));
+        _refreshHost();
         openDetail(id);
     }
 
@@ -929,7 +1074,7 @@ var ImprovementActivityModule = (function() {
             status: prev.status,
             updatedAt: new Date().toISOString()
         });
-        render(document.getElementById('contentArea'));
+        _refreshHost();
         openDetail(id);
     }
 
@@ -941,18 +1086,18 @@ var ImprovementActivityModule = (function() {
         await Storage.update(STORE, id, patch);
         UIUtils.closeModal();
         UIUtils.toast('개선활동이 완료 처리되었습니다.', 'success');
-        render(document.getElementById('contentArea'));
+        _refreshHost();
     }
     function remove(id) {
         UIUtils.confirm('개선활동 기록을 삭제하시겠습니까?', async () => {
             await Storage.remove(STORE, id);
-            render(document.getElementById('contentArea'));
+            _refreshHost();
         });
     }
     function exportData() {
-        const rows = _filtered().map(r => [r.date, r.proposer, r.category === 'proposal' ? '개선제안' : '문제점', r.process, r.title, _stageLabel(r.pdcaStage), _statusLabel(r.status), r.approval, r.owner || '', r.dueDate || '', r.goal || '', r.effect || '', r.cost || '']);
+        const rows = _filtered().map(r => [r.date, r.proposer, _typeOf(r) === 'quality' ? '품질개선' + (r.qualityRef ? ' ' + (r.qualityRef.line || '') + ' ' + (r.qualityRef.defectType || '') : '') : (r.category === 'proposal' ? '개선제안' : '문제점'), r.process, r.title, _stageLabel(r.pdcaStage), _statusLabel(r.status), r.approval, r.owner || '', r.dueDate || '', r.goal || '', r.effect || '', r.cost || '']);
         Storage.exportToCSV(['등록일','제안자','구분','공정','제목','PDCA','상태','승인','실행업무자','예정일','목표','효과','비용'], rows, '개선활동');
     }
 
-    return { render, setFilter, setMonth, selectPerson, openProposalModal, saveProposal, openDetail, vote, setApproval, savePdca, nextPdcaStage, prevPdcaStage, completePdca, remove, exportData };
+    return { render, setFilter, setMonth, setType, openQualityFromWorst, findQualityActivity, selectPerson, openProposalModal, saveProposal, openDetail, vote, setApproval, savePdca, nextPdcaStage, prevPdcaStage, completePdca, remove, exportData };
 })();

@@ -38729,21 +38729,47 @@ var QualityPerformanceModule = (function() {
 
     // 라인별 불량 유형 WORST 순위 (상위 5) — 발생수, 라인 생산수량 대비 PPM, 라인 불량 중 점유율
     const LINE_WORST_TOP = 5;
+    /** 라인별 불량 유형 WORST 목록 — 개선활동(품질개선 활동)에서도 쓴다. month 빈값이면 연간. */
+    function getLineWorst(year, month) {
+        let data = _all().filter(r => Number(r.year) === Number(year)).concat(_autoProcessRows(Number(year)));
+        if (month) data = data.filter(r => Number(r.month) === Number(month));
+        return [['도장-B', '#7c3aed', _isLineB], ['도장-A', '#2563eb', _isLineA]].map(([line, color, pick]) => {
+            const rows = data.filter(pick);
+            const s = _sum(rows);
+            const items = _defectTypeTotals(rows).slice(0, LINE_WORST_TOP).map(([defectType, qty], idx) => ({
+                rank: idx + 1, defectType, qty, ppm: _ppm(qty, s.input), share: s.defect > 0 ? qty / s.defect * 100 : 0
+            }));
+            return { line, color, input: s.input, defect: s.defect, ppm: s.ppm, items };
+        });
+    }
+    // WORST 항목의 품질개선 활동 칸 — 등록돼 있으면 진행 상태, 없으면 [개선 등록]
+    function _worstActionCell(ref) {
+        if (typeof ImprovementActivityModule === 'undefined' || !ImprovementActivityModule.openQualityFromWorst) return '';
+        const act = ImprovementActivityModule.findQualityActivity ? ImprovementActivityModule.findQualityActivity(ref) : null;
+        const refAttr = _esc(JSON.stringify(ref));
+        return act
+            ? `<button type="button" class="btn btn-xs btn-outline" style="padding:1px 6px;font-size:.68rem;" title="품질개선 활동 보기" onclick="ImprovementActivityModule.openDetail('${_js(act.id)}')">진행중</button>`
+            : `<button type="button" class="btn btn-xs btn-outline" style="padding:1px 6px;font-size:.68rem;color:#dc2626;border-color:#fca5a5;" title="이 WORST 항목으로 품질개선 활동 등록" data-ref="${refAttr}" onclick="ImprovementActivityModule.openQualityFromWorst(JSON.parse(this.getAttribute('data-ref')))">개선</button>`;
+    }
     function _lineWorstCard(line, color, rows) {
         const s = _sum(rows);
         const ranked = _defectTypeTotals(rows);
         const top = ranked.slice(0, LINE_WORST_TOP);
+        const year = Number(document.getElementById('qperfYear')?.value) || new Date().getFullYear();
+        const month = Number(document.getElementById('qperfMonth')?.value) || '';
         const body = top.length ? top.map(([name, qty], idx) => {
             const share = s.defect > 0 ? (qty / s.defect * 100) : 0;
             const first = idx === 0;
+            const ref = { year, month, line, defectType: name, rank: idx + 1, qty, ppm: _ppm(qty, s.input), share };
             return `<tr>
                 <td style="padding:3px 6px;text-align:center;white-space:nowrap;"><span style="display:inline-block;min-width:20px;padding:1px 5px;border-radius:9px;font-size:.7rem;font-weight:800;${first ? 'background:var(--accent-red);color:#fff;' : 'background:var(--bg-secondary);color:var(--text-secondary);'}">${idx + 1}</span></td>
                 <td style="padding:3px 6px;font-weight:${first ? 800 : 600};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;" title="${_esc(name)}">${_esc(name)}</td>
                 <td style="padding:3px 6px;text-align:right;font-weight:700;color:var(--accent-red);white-space:nowrap;">${_fmt(qty)}</td>
                 <td style="padding:3px 6px;text-align:right;white-space:nowrap;">${_fmt(_ppm(qty, s.input))}</td>
                 <td style="padding:3px 6px;width:30%;"><div style="display:flex;align-items:center;gap:4px;"><div style="flex:1;height:6px;background:var(--bg-secondary);border-radius:3px;overflow:hidden;"><div style="width:${share.toFixed(1)}%;height:100%;background:${color};"></div></div><span style="font-size:.7rem;color:var(--text-secondary);white-space:nowrap;">${share.toFixed(1)}%</span></div></td>
+                <td style="padding:3px 4px;text-align:right;white-space:nowrap;">${_worstActionCell(ref)}</td>
             </tr>`;
-        }).join('') : `<tr><td colspan="5" style="text-align:center;padding:14px;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>`;
+        }).join('') : `<tr><td colspan="6" style="text-align:center;padding:14px;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>`;
         return `<div class="card" style="padding:12px 14px;border-top:3px solid ${color};">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
                 <div style="font-size:.8rem;color:var(--text-muted);white-space:nowrap;"><strong style="color:${color};">${line}</strong> 불량 유형 WORST ${LINE_WORST_TOP}</div>
@@ -38754,6 +38780,7 @@ var QualityPerformanceModule = (function() {
                     <th style="padding:2px 6px;font-weight:600;">순위</th><th style="padding:2px 6px;text-align:left;font-weight:600;">불량유형</th>
                     <th style="padding:2px 6px;text-align:right;font-weight:600;">발생수</th><th style="padding:2px 6px;text-align:right;font-weight:600;">PPM</th>
                     <th style="padding:2px 6px;text-align:left;font-weight:600;">점유율</th>
+                    <th style="padding:2px 4px;text-align:right;font-weight:600;">개선</th>
                 </tr></thead>
                 <tbody>${body}</tbody>
             </table>
@@ -38947,7 +38974,7 @@ var QualityPerformanceModule = (function() {
     function exportData() { const rows = _filtered().map(r => [r.year,r.month,_catLabel(r.category),r.process||'',r.line||'',r.partName||'',r.defectType||'',r.partner||'',r.inputQty||0,r.defectQty||0,r.reworkQty||0,r.rootCause||'',r.correctiveAction||'',r.effectiveness||'',r.actionStatus||'']); Storage.exportToCSV(['년도','월','구분','공정','라인','품목','불량유형','고객/외주처','대상수량','불량수','재작업수','근본원인','개선대책','유효성평가','상태'], rows, '품질실적'); }
     function _esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function _js(s) { return String(s ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
-    return { render, search, toggleRecords, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData };
+    return { render, search, toggleRecords, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst };
 })();
 
 /**
