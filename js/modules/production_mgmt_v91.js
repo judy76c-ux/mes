@@ -38397,55 +38397,47 @@ var QualityPerformanceModule = (function() {
                     <span style="font-size:.74rem;color:var(--text-muted);white-space:nowrap;">${all.length}개 항목</span>
                 </div>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:0;align-items:start;">
-            <div class="data-table-wrapper" style="border-right:1px solid var(--border-color);"><table class="data-table qperf-ana-table" style="font-size:.8rem;">
+            <div style="display:flex;flex-wrap:wrap;align-items:flex-start;">
+            <div class="data-table-wrapper" style="flex:1 1 600px;min-width:0;border-right:1px solid var(--border-color);"><table class="data-table qperf-ana-table" style="font-size:.8rem;">
                 <thead><tr><th style="width:44px;text-align:center;">순위</th><th style="white-space:nowrap;">${dim.head}</th><th style="text-align:right;white-space:nowrap;">대상수량</th><th style="text-align:right;white-space:nowrap;">불량수</th><th style="text-align:right;white-space:nowrap;">불량률</th><th style="text-align:right;white-space:nowrap;">PPM</th><th style="text-align:right;white-space:nowrap;">점유율</th><th>${dim.k === 'type' ? '' : '불량 유형 순위'}</th></tr></thead>
                 <tbody>${body}</tbody>
             </table></div>
-            <div style="padding:12px 14px;">
+            <div style="flex:0 1 360px;min-width:280px;padding:12px 14px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:.78rem;">
                     <strong>${dim.head.split(' /')[0]} ${ANA_SORTS.find(x => x.k === _ana.sort).label} 상위 ${Math.min(all.length, ANA_CHART_TOP)}</strong>
-                    <span style="color:var(--text-muted);">${_ana.sort === 'defect' ? '막대: 불량수 · 선: 누적 점유율(파레토)' : '막대: ' + ANA_SORTS.find(x => x.k === _ana.sort).label}</span>
                 </div>
                 <div style="position:relative;height:${Math.max(220, Math.min(all.length, ANA_CHART_TOP) * 26 + 60)}px;">${all.length ? `<canvas id="${chartId}"></canvas>` : ''}</div>
             </div>
             </div>
         </div>`;
-        _drawAnalysisChart(chartId, all.slice(0, ANA_CHART_TOP), totalDefect);
+        _drawAnalysisChart(chartId, all.slice(0, ANA_CHART_TOP));
     }
 
-    // 불량 분석 그래프 — 가로 막대(정렬 기준 값) + 불량수 정렬일 때 누적 점유율 선(파레토)
+    // 불량 분석 그래프 — 가로 막대(정렬 기준 값)
     const ANA_CHART_TOP = 15;
     const _anaCharts = {};
-    function _drawAnalysisChart(canvasId, items, totalDefect) {
+    function _drawAnalysisChart(canvasId, items) {
         Object.keys(_anaCharts).forEach(id => { if (_anaCharts[id]) { try { _anaCharts[id].destroy(); } catch (e) {} delete _anaCharts[id]; } });
         const canvas = document.getElementById(canvasId);
         if (!canvas || typeof Chart === 'undefined' || !items.length) return;
         const sort = _ana.sort;
         const val = g => sort === 'rate' ? Number((g.rateNum * 100).toFixed(2)) : sort === 'ppm' ? g.ppm : g.defect;
-        let cum = 0;
-        const cumPct = items.map(g => { cum += g.defect; return totalDefect > 0 ? Number((cum / totalDefect * 100).toFixed(1)) : 0; });
         const label = s => { s = String(s || ''); return s.length > 16 ? s.slice(0, 15) + '…' : s; };
         const datasets = [{
             type: 'bar', label: ANA_SORTS.find(x => x.k === sort).label + (sort === 'rate' ? '(%)' : ''),
             data: items.map(val), xAxisID: 'x', borderRadius: 3,
             backgroundColor: items.map((g, i) => i < 3 ? 'rgba(220,38,38,0.75)' : 'rgba(37,99,235,0.55)')
         }];
-        if (sort === 'defect') datasets.push({
-            type: 'line', label: '누적 점유율(%)', data: cumPct, xAxisID: 'x2',
-            borderColor: '#f59e0b', backgroundColor: '#f59e0b', pointRadius: 3, borderWidth: 2, tension: 0.1
-        });
         _anaCharts[canvasId] = new Chart(canvas, {
             type: 'bar',
             data: { labels: items.map(g => label(g.key)), datasets },
             options: {
                 indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-                plugins: { legend: { display: sort === 'defect', labels: { boxWidth: 10, font: { size: 11 } } },
+                plugins: { legend: { display: false },
                     tooltip: { callbacks: { title: ctx => items[ctx[0].dataIndex].key } } },
                 scales: {
                     y: { ticks: { font: { size: 11 } } },
-                    x: { beginAtZero: true, ticks: { font: { size: 10 } } },
-                    ...(sort === 'defect' ? { x2: { position: 'top', min: 0, max: 100, grid: { drawOnChartArea: false }, ticks: { font: { size: 10 }, callback: v => v + '%' } } } : {})
+                    x: { beginAtZero: true, ticks: { font: { size: 10 } } }
                 }
             }
         });
