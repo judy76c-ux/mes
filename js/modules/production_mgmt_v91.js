@@ -30939,6 +30939,7 @@ var ProdEquipmentModule = (function() {
     };
     const CONVEYOR_LINES = Object.keys(CONVEYOR_LINE_DEFAULTS);
     const CONVEYOR_COMBINED = 'A·B 통합';
+    const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v1';
 
     function _normalizeConveyorLine(line) {
         return CONVEYOR_LINES.includes(line) ? line : CONVEYOR_LINES[0];
@@ -35063,9 +35064,110 @@ var ProdEquipmentModule = (function() {
                 <span class="material-symbols-outlined">${icon}</span>${label}
             </button>`;
         return `<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+            <button class="btn btn-outline" onclick="ProdEquipmentModule.openConveyorFormulaStandard()">
+                <span class="material-symbols-outlined">menu_book</span>기준서
+            </button>
             ${tab(CONVEYOR_COMBINED, 'compare', 'A·B 통합')}
             ${CONVEYOR_LINES.map(line => tab(line, 'precision_manufacturing', line.replace('도장', '도장 '))).join('')}
         </div>`;
+    }
+
+    async function openConveyorFormulaStandard() {
+        const el = document.getElementById('equipMainContent');
+        if (!el) return;
+        let saved = null;
+        try { saved = await Storage.getConfigValue(CONVEYOR_FORMULA_STANDARD_KEY); } catch (e) { /* 기본값 사용 */ }
+        const std = {
+            hz: 20, ratedHz: 60, baseRpm: 1200, rpm: '', motorPulley: 97,
+            reducerPulley: 197, reducerRatio: 0.017, teeth: 20, pitch: 38.1,
+            ...(saved || {})
+        };
+        const field = (id, label, value, step = '0.01') => `
+            <div class="form-group" style="margin:0;">
+                <label class="form-label">${label}</label>
+                <input type="number" step="${step}" min="0" class="form-input" id="${id}" value="${_esc(value)}"
+                    oninput="ProdEquipmentModule.recalcConveyorFormulaStandard()">
+            </div>`;
+        el.innerHTML = `
+        <div class="card" style="overflow:hidden;">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:16px;border-bottom:1px solid var(--border-color);background:var(--bg-secondary);">
+                <div>
+                    <h4 style="margin:0;font-size:1.02rem;display:flex;align-items:center;gap:7px;">
+                        <span class="material-symbols-outlined" style="font-size:20px;color:var(--accent-blue);">menu_book</span>
+                        컨베이어 속도 기준서
+                    </h4>
+                    <p style="margin:5px 0 0;color:var(--text-muted);font-size:.78rem;">인버터 주파수 또는 RPM을 입력하면 M/min, mm/sec, sec/M를 자동 계산합니다.</p>
+                </div>
+                <button class="btn btn-outline" onclick="ProdEquipmentModule.switchConveyorLine('${CONVEYOR_COMBINED}')">
+                    <span class="material-symbols-outlined">arrow_back</span>컨베이어 화면
+                </button>
+            </div>
+            <div style="padding:16px;">
+                <div style="display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:10px;">
+                    ${field('convStdHz', '설정 주파수 (Hz)', std.hz)}
+                    ${field('convStdRatedHz', '정격 주파수 (Hz)', std.ratedHz)}
+                    ${field('convStdBaseRpm', '정격 기준 모터 RPM', std.baseRpm, '1')}
+                    ${field('convStdRpm', '모터 RPM 직접 입력 (선택)', std.rpm)}
+                    ${field('convStdMotorPulley', '모터 풀리 유효지름 (mm)', std.motorPulley)}
+                    ${field('convStdReducerPulley', '감속기 풀리 유효지름 (mm)', std.reducerPulley)}
+                    ${field('convStdReducerRatio', '감속기비 (출력/입력)', std.reducerRatio, '0.0001')}
+                    ${field('convStdTeeth', '스프로킷 이수 (Z)', std.teeth, '1')}
+                    ${field('convStdPitch', '체인 피치 (mm)', std.pitch)}
+                </div>
+                <div id="convFormulaStandardResult" style="margin-top:16px;"></div>
+                <div style="margin-top:16px;padding:14px;border-radius:8px;background:#182026;color:#fff;line-height:1.8;font-family:monospace;font-size:.82rem;">
+                    모터 RPM = 정격 기준 RPM × 설정 Hz ÷ 정격 Hz<br>
+                    스프로킷 RPM = 모터 RPM × (모터 풀리 ÷ 감속기 풀리) × 감속기비<br>
+                    M/min = 스프로킷 RPM × Z × 체인 피치(mm) ÷ 1000<br>
+                    mm/sec = M/min × 1000 ÷ 60 &nbsp;·&nbsp; sec/M = 60 ÷ M/min
+                </div>
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+                    <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorFormulaStandard()">
+                        <span class="material-symbols-outlined">save</span>기준서 저장
+                    </button>
+                </div>
+            </div>
+        </div>`;
+        recalcConveyorFormulaStandard();
+    }
+
+    function _collectConveyorFormulaStandard() {
+        const value = id => document.getElementById(id)?.value ?? '';
+        const num = id => Number(value(id)) || 0;
+        return {
+            hz: num('convStdHz'), ratedHz: num('convStdRatedHz'), baseRpm: num('convStdBaseRpm'),
+            rpm: value('convStdRpm'), motorPulley: num('convStdMotorPulley'),
+            reducerPulley: num('convStdReducerPulley'), reducerRatio: num('convStdReducerRatio'),
+            teeth: num('convStdTeeth'), pitch: num('convStdPitch')
+        };
+    }
+
+    function recalcConveyorFormulaStandard() {
+        const s = _collectConveyorFormulaStandard();
+        const motorRpm = String(s.rpm).trim() !== '' ? Number(s.rpm) : s.baseRpm * s.hz / (s.ratedHz || 1);
+        const sprocketRpm = motorRpm * s.motorPulley / (s.reducerPulley || 1) * s.reducerRatio;
+        const mMin = sprocketRpm * s.teeth * s.pitch / 1000;
+        const mmSec = mMin * 1000 / 60;
+        const secM = mMin > 0 ? 60 / mMin : 0;
+        const result = document.getElementById('convFormulaStandardResult');
+        if (!result) return;
+        const cards = [
+            ['모터 RPM', motorRpm, 2], ['스프로킷 RPM', sprocketRpm, 3],
+            ['M/min', mMin, 2], ['mm/sec', mmSec, 2], ['sec/M', secM, 2]
+        ];
+        result.innerHTML = `<div style="display:grid;grid-template-columns:repeat(5,minmax(130px,1fr));gap:10px;">
+            ${cards.map(([label, value, digits]) => `<div style="padding:12px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-primary);"><div style="font-size:.72rem;color:var(--text-muted);">${label}</div><div style="margin-top:4px;font-size:1.08rem;font-weight:850;">${_fmtNum(value, digits)}</div></div>`).join('')}
+        </div>`;
+    }
+
+    async function saveConveyorFormulaStandard() {
+        const data = _collectConveyorFormulaStandard();
+        if (!data.ratedHz || !data.baseRpm || !data.motorPulley || !data.reducerPulley || !data.teeth || !data.pitch) {
+            UIUtils.toast('정격 주파수, 기준 RPM, 풀리, 스프로킷, 체인 피치를 입력하세요.', 'warning');
+            return;
+        }
+        await Storage.setConfigValue(CONVEYOR_FORMULA_STANDARD_KEY, data);
+        UIUtils.toast('컨베이어 속도 기준서가 저장되었습니다.', 'success');
     }
 
     // ── A·B 라인 통합 시트 ──────────────────────────────────────
@@ -37438,6 +37540,9 @@ var ProdEquipmentModule = (function() {
         removeIllumination,
         exportIllumination,
         switchConveyorLine,
+        openConveyorFormulaStandard,
+        recalcConveyorFormulaStandard,
+        saveConveyorFormulaStandard,
         recalcConveyor,
         recalcConveyorCombined,
         saveConveyorCombined,
