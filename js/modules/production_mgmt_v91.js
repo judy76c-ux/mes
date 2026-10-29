@@ -38102,6 +38102,7 @@ var QualityPerformanceModule = (function() {
             </div>
             <div id="qperfSummary"></div>
             <div id="qperfCharts"></div>
+            <div id="qperfCarDefects"></div>
             <div id="qperfAggregate"></div>
             <div id="qperfWorst"></div>
             <div id="qperfRecords"></div>
@@ -38258,7 +38259,143 @@ var QualityPerformanceModule = (function() {
         if (cat) data = data.filter(r => r.category === cat);
         return data;
     }
-    function search() { _renderSummary(); _renderCharts(); _renderAggregate(); _renderWorst(); _renderRecords(); }
+    function search() { _renderSummary(); _renderCharts(); _renderDefectAnalysis(); _renderAggregate(); _renderWorst(); _renderRecords(); }
+
+    // ── 불량 분석 (분석 기준 선택) ───────────────────────────────────────────
+    // 차종·품목·불량유형·라인·월 중 하나를 골라 불량이 많은 순(또는 불량률·PPM 순)으로 본다.
+    // 행을 누르면 하위 항목(대부분 품목)이 펼쳐진다. 불량 유형 칩은 그 행의 불량 유형 순서다.
+    const ANA_DIMS = [
+        { k:'part', label:'품목별 (불량 많은 아이템 순)', head:'품목', sub:null },
+        { k:'car', label:'차종별 → 품목', head:'차종 / 품목', sub:'part' },
+        { k:'type', label:'불량유형별 → 품목', head:'불량유형 / 품목', sub:'part' },
+        { k:'line', label:'라인별 → 품목', head:'라인 / 품목', sub:'part' },
+        { k:'month', label:'월별 → 불량유형', head:'월 / 불량유형', sub:'type' }
+    ];
+    const ANA_SORTS = [ { k:'defect', label:'불량수' }, { k:'rate', label:'불량률' }, { k:'ppm', label:'PPM' } ];
+    let _ana = { dim:'part', sort:'defect', top:20 };
+    const _anaOpen = new Set();
+    function setAnalysis(key, value) {
+        if (key === 'top') _ana.top = Number(value) || 0;
+        else _ana[key] = value;
+        if (key === 'dim') _anaOpen.clear();
+        _renderDefectAnalysis();
+    }
+    function toggleAnalysisRow(key) {
+        if (_anaOpen.has(key)) _anaOpen.delete(key); else _anaOpen.add(key);
+        _renderDefectAnalysis();
+    }
+    function _defectChips(ranked, total, max) {
+        if (!ranked.length) return '<span style="color:var(--text-muted);font-size:.74rem;">불량 유형 없음</span>';
+        return ranked.slice(0, max).map(([name, qty], i) => {
+            const share = total > 0 ? (qty / total * 100).toFixed(0) : '0';
+            const style = i === 0 ? 'background:rgba(220,38,38,.12);color:#b91c1c;border-color:#fca5a5;' : 'background:var(--bg-secondary);color:var(--text-secondary);border-color:var(--border-color);';
+            return `<span title="${_esc(name)} ${_fmt(qty)}건 (${share}%)" style="display:inline-flex;align-items:center;gap:3px;margin:1px 4px 1px 0;padding:1px 7px;border:1px solid;border-radius:999px;font-size:.72rem;white-space:nowrap;${style}"><strong>${i + 1}</strong> ${_esc(name)} <span style="font-weight:700;">${_fmt(qty)}</span></span>`;
+        }).join('') + (ranked.length > max ? `<span style="font-size:.7rem;color:var(--text-muted);">외 ${ranked.length - max}종</span>` : '');
+    }
+    function _partLabel(r, car) {
+        const name = String(r.partName || '').trim();
+        if (car && name.indexOf(car + ' ') === 0) return name.slice(car.length + 1).trim() || name;
+        return name || '미지정';
+    }
+    function _lineOf(r) { return _isLineB(r) ? '도장-B' : _isLineA(r) ? '도장-A' : (r.line || r.process || '미지정'); }
+    function _rowTypes(r) {
+        if (r._auto && r.defectsByType) return Object.entries(r.defectsByType).map(([t, n]) => [t, Number(n) || 0]).filter(([, n]) => n > 0);
+        return r.defectType && Number(r.defectQty) > 0 ? [[r.defectType, Number(r.defectQty)]] : [];
+    }
+    function _anaKey(dim, r) {
+        if (dim === 'car') return _resolveCarModel(r) || '기타';
+        if (dim === 'part') { const car = _resolveCarModel(r) || ''; const p = _partLabel(r, car); return car && car !== '미지정' && car !== '기타' ? `${car} ${p}` : p; }
+        if (dim === 'line') return _lineOf(r);
+        if (dim === 'month') return `${r.year}-${String(r.month).padStart(2, '0')}`;
+        return '';
+    }
+    /** rows를 dim으로 묶어 집계. dim==='type' 이면 불량유형별로 나눠 담는다(대상수량은 같은 행 기준). */
+    function _anaGroups(rows, dim) {
+        const map = {};
+        const put = (key, r, typeQty) => {
+            const g = map[key] || (map[key] = { key, rows: [], input: 0, defect: 0, typeQty: 0 });
+            g.rows.push(r);
+            if (typeQty != null) g.typeQty += typeQty;
+        };
+        if (dim === 'type') rows.forEach(r => _rowTypes(r).forEach(([t, n]) => put(t, r, n)));
+        else rows.forEach(r => put(_anaKey(dim, r), r));
+        return Object.values(map).map(g => {
+            const s = _sum(g.rows);
+            const defect = dim === 'type' ? g.typeQty : s.defect;
+            return { key: g.key, rows: g.rows, input: s.input, defect, ppm: _ppm(defect, s.input),
+                rateNum: s.input > 0 ? defect / s.input : 0, ranked: dim === 'type' ? [] : _defectTypeTotals(g.rows) };
+        }).filter(g => g.defect > 0);
+    }
+    function _anaSort(list) {
+        const k = _ana.sort;
+        return list.sort((a, b) => k === 'rate' ? (b.rateNum - a.rateNum || b.defect - a.defect)
+            : k === 'ppm' ? (b.ppm - a.ppm || b.defect - a.defect) : (b.defect - a.defect || b.rateNum - a.rateNum));
+    }
+    function _renderDefectAnalysis() {
+        const el = document.getElementById('qperfCarDefects'); if (!el) return;
+        const dim = ANA_DIMS.find(d => d.k === _ana.dim) || ANA_DIMS[0];
+        const all = _anaSort(_anaGroups(_filtered(), dim.k));
+        const list = _ana.top ? all.slice(0, _ana.top) : all;
+        const totalDefect = all.reduce((s, g) => s + g.defect, 0);
+        const cells = (g, small) => {
+            const fs = small ? 'font-size:.8rem;' : '';
+            return `<td style="text-align:right;white-space:nowrap;${fs}">${_fmt(g.input)}</td>
+                <td style="text-align:right;white-space:nowrap;font-weight:700;color:var(--accent-red);${fs}">${_fmt(g.defect)}</td>
+                <td style="text-align:right;white-space:nowrap;font-weight:${small ? 400 : 700};${fs}">${_rate(g.defect, g.input)}</td>
+                <td style="text-align:right;white-space:nowrap;${fs}">${_fmt(g.ppm)}</td>
+                <td style="text-align:right;white-space:nowrap;color:var(--text-muted);${fs}">${totalDefect > 0 && !small ? (g.defect / totalDefect * 100).toFixed(1) + '%' : ''}</td>`;
+        };
+        const body = list.length ? list.map((g, idx) => {
+            const openKey = dim.k + '|' + g.key;
+            const open = !!dim.sub && _anaOpen.has(openKey);
+            let subRows = [];
+            if (open) {
+                if (dim.k === 'type') {
+                    // 이 불량유형이 나온 품목별 발생수 — 행마다 해당 유형 수량만 센다
+                    const map = {};
+                    g.rows.forEach(r => {
+                        const n = (_rowTypes(r).find(([t]) => t === g.key) || [, 0])[1];
+                        const k = _anaKey('part', r);
+                        const m = map[k] || (map[k] = { key: k, rows: [], defect: 0 });
+                        m.rows.push(r); m.defect += n;
+                    });
+                    subRows = Object.values(map).map(m => { const s = _sum(m.rows); return { key: m.key, input: s.input, defect: m.defect, ppm: _ppm(m.defect, s.input), rateNum: s.input > 0 ? m.defect / s.input : 0, ranked: [] }; }).filter(m => m.defect > 0);
+                } else {
+                    subRows = _anaGroups(g.rows, dim.sub);
+                }
+                _anaSort(subRows);
+            }
+            const rank = idx + 1;
+            return `<tr${dim.sub ? ` style="cursor:pointer;" onclick="QualityPerformanceModule.toggleAnalysisRow('${_js(openKey)}')"` : ''}>
+                <td style="text-align:center;font-weight:800;color:${rank <= 3 ? 'var(--accent-red)' : 'var(--text-muted)'};">${rank}</td>
+                <td style="white-space:nowrap;font-weight:800;max-width:300px;overflow:hidden;text-overflow:ellipsis;" title="${_esc(g.key)}">${dim.sub ? `<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;color:var(--text-muted);">${open ? 'expand_more' : 'chevron_right'}</span>` : ''}${_esc(g.key)}</td>
+                ${cells(g, false)}
+                <td>${dim.k === 'type' ? '' : _defectChips(g.ranked, g.defect, 5)}</td>
+            </tr>${subRows.map(s => `<tr style="background:var(--bg-secondary);">
+                <td></td>
+                <td style="padding-left:28px;font-size:.8rem;white-space:nowrap;max-width:300px;overflow:hidden;text-overflow:ellipsis;" title="${_esc(s.key)}">${_esc(s.key)}</td>
+                ${cells(s, true)}
+                <td>${dim.sub === 'type' || dim.k === 'type' ? '' : _defectChips(s.ranked, s.defect, 6)}</td>
+            </tr>`).join('')}`;
+        }).join('') : `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">불량 실적이 없습니다.</td></tr>`;
+        const sel = (id, key, opts, cur) => `<select class="form-select" style="height:32px;font-size:.8rem;width:auto;" onchange="QualityPerformanceModule.setAnalysis('${key}', this.value)">${opts.map(o => `<option value="${o.k}" ${String(o.k) === String(cur) ? 'selected' : ''}>${o.label}</option>`).join('')}</select>`;
+        el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;">
+            <div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div><h4 style="margin:0;font-size:1rem;">불량 분석</h4>
+                <p style="margin:4px 0 0;font-size:.76rem;color:var(--text-muted);">분석 기준을 고르면 해당 항목을 순위로 보여 줍니다.${dim.sub ? ' 행을 누르면 하위 항목이 펼쳐집니다.' : ''}</p></div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                    <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-secondary);white-space:nowrap;">분석 기준 ${sel('anaDim', 'dim', ANA_DIMS, _ana.dim)}</label>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-secondary);white-space:nowrap;">정렬 ${sel('anaSort', 'sort', ANA_SORTS, _ana.sort)}</label>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-secondary);white-space:nowrap;">표시 ${sel('anaTop', 'top', [{ k:10, label:'상위 10' }, { k:20, label:'상위 20' }, { k:50, label:'상위 50' }, { k:0, label:'전체' }], _ana.top)}</label>
+                    <span style="font-size:.74rem;color:var(--text-muted);white-space:nowrap;">${all.length}개 항목</span>
+                </div>
+            </div>
+            <div class="data-table-wrapper"><table class="data-table">
+                <thead><tr><th style="width:44px;text-align:center;">순위</th><th style="white-space:nowrap;">${dim.head}</th><th style="text-align:right;white-space:nowrap;">대상수량</th><th style="text-align:right;white-space:nowrap;">불량수</th><th style="text-align:right;white-space:nowrap;">불량률</th><th style="text-align:right;white-space:nowrap;">PPM</th><th style="text-align:right;white-space:nowrap;">점유율</th><th>${dim.k === 'type' ? '' : '불량 유형 순위'}</th></tr></thead>
+                <tbody>${body}</tbody>
+            </table></div>
+        </div>`;
+    }
 
     /** 실적 원장은 행이 많아 기본은 접어 두고, 「실적 원장 조회」를 눌렀을 때만 그린다. */
     let _recordsOpen = false;
@@ -38974,7 +39111,7 @@ var QualityPerformanceModule = (function() {
     function exportData() { const rows = _filtered().map(r => [r.year,r.month,_catLabel(r.category),r.process||'',r.line||'',r.partName||'',r.defectType||'',r.partner||'',r.inputQty||0,r.defectQty||0,r.reworkQty||0,r.rootCause||'',r.correctiveAction||'',r.effectiveness||'',r.actionStatus||'']); Storage.exportToCSV(['년도','월','구분','공정','라인','품목','불량유형','고객/외주처','대상수량','불량수','재작업수','근본원인','개선대책','유효성평가','상태'], rows, '품질실적'); }
     function _esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function _js(s) { return String(s ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
-    return { render, search, toggleRecords, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst };
+    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst };
 })();
 
 /**
