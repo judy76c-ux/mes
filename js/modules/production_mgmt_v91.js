@@ -30941,7 +30941,8 @@ var ProdEquipmentModule = (function() {
     const CONVEYOR_COMBINED = 'A·B 통합';
     const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v3';
     const CONVEYOR_FORMULA_FIXED = {
-        touchPerHz: 30,
+        ratedHz: 60,
+        conversionMax: 18000,
         motorPoles: 6,
         motorPulley: 97,
         reducerPulley: 197,
@@ -35111,7 +35112,7 @@ var ProdEquipmentModule = (function() {
                     </div>
                     <div style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;">
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">모터</div><b>6극</b></div>
-                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">Hz 환산</div><b>메타값 ÷ 30</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">Hz 환산</div><b>메타값 × 60 ÷ 18000</b></div>
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">동력폴리</div><b>97 ÷ 197</b></div>
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">감속기</div><b>1 ÷ 60</b></div>
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">스프로킷</div><b>20T</b></div>
@@ -35120,7 +35121,7 @@ var ProdEquipmentModule = (function() {
                 </div>
                 <div id="convFormulaStandardResult" style="margin-top:16px;overflow:auto;"></div>
                 <div style="margin-top:16px;padding:14px;border-radius:8px;background:#182026;color:#fff;line-height:1.8;font-family:monospace;font-size:.82rem;">
-                    인버터 Hz = 설정 터치메타값 ÷ 30<br>
+                    인버터 Hz = 설정 터치메타값 × 60Hz ÷ 18000(환산 MAX)<br>
                     6극 모터 RPM = 120 × Hz ÷ 6<br>
                     동력폴리 비율 = 97 ÷ 197<br>
                     스프로킷 RPM = 모터 RPM × (모터 풀리 ÷ 감속기 풀리) × 감속기비<br>
@@ -35144,7 +35145,7 @@ var ProdEquipmentModule = (function() {
 
     function _conveyorFormulaStandardRow(touchValue) {
         const s = CONVEYOR_FORMULA_FIXED;
-        const hz = touchValue / s.touchPerHz;
+        const hz = touchValue * s.ratedHz / s.conversionMax;
         const motorRpm = 120 * hz / s.motorPoles;
         const pulleyRatio = s.motorPulley / s.reducerPulley;
         const sprocketRpm = motorRpm * pulleyRatio * s.reducerRatio;
