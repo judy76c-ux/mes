@@ -1874,8 +1874,8 @@ const PaintInventoryModule = (function() {
                 <strong>특채 승인 요청 중</strong> — ${pending.requestedBy || '-'} · ${String(pending.requestedAt || '').slice(0, 10)} · 희망 기한 ${pending.wantUntil || '-'}<br>${pending.reason || ''}</div>` : ''}
             <div style="display:flex;flex-direction:column;gap:8px;font-size:0.85rem;">
                 <div><strong style="color:#b91c1c;">폐기</strong> — 재고에서 차감하고 폐기 사유를 입출고 이력에 남깁니다.</div>
-                <div><strong style="color:#d97706;">특채 승인 요청</strong> — 품질 담당자에게 조건부 사용 승인을 요청합니다. 누구나 요청할 수 있습니다.</div>
-                <div><strong style="color:#d97706;">특채 승인</strong> — 품질 확인(점도·도막 시험 등) 결과를 근거로 사용 기한을 정해 승인하면, 그 기한까지 출고할 수 있습니다. (품질 관리자·도료 창고 입력 권한자)</div>
+                <div><strong style="color:#d97706;">특채 승인 요청</strong> — 생산관리자(승인자)와 품질 담당자에게 조건부 사용 승인을 요청합니다. 누구나 요청할 수 있습니다.</div>
+                <div><strong style="color:#d97706;">특채 승인</strong> — 품질 확인(점도·도막 시험 등) 결과를 근거로 사용 기한을 정해 승인하면, 그 기한까지 출고할 수 있습니다. <strong>승인자: 생산관리자</strong> — 승인 전에는 출고할 수 없습니다.</div>
             </div>
             ${canEdit ? '' : `<div style="margin-top:12px;padding:8px 12px;background:var(--bg-secondary);border-radius:8px;font-size:0.8rem;color:var(--text-secondary);">
                 폐기는 <strong>도료 창고 입력 권한</strong>이 있는 사용자(관리자 등)만 처리할 수 있습니다.</div>`}`,
@@ -1886,13 +1886,15 @@ const PaintInventoryModule = (function() {
         );
     }
 
-    // 특채 승인 권한: 도료 창고 입력 권한자(관리자 포함) 또는 품질 관리자 역할
+    // 특채 승인 권한: 생산관리자 역할만 (MES 관리자는 전체 권한이라 포함).
+    // 도료 창고 입력 권한·품질 관리자는 요청만 할 수 있다 — 승인 전에는 만료 LOT 출고가 막힌다.
+    const CONCESSION_APPROVER_ROLE = 'prod_manager';
     function _canApproveConcession() {
-        if (_canEditPaintStock()) return true;
+        if (_isAdminUser()) return true;
         const user = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? AuthModule.getCurrentUser() : null;
         if (!user) return false;
         const roles = [...(Array.isArray(user.roles) ? user.roles : []), user.role].filter(Boolean).map(String);
-        return roles.includes('quality_manager');
+        return roles.includes(CONCESSION_APPROVER_ROLE);
     }
 
     /** LOT에 대기 중인 특채 승인 요청 (가장 최근). 없으면 null. */
@@ -1925,7 +1927,7 @@ const PaintInventoryModule = (function() {
         else _openConcessionRequest(matId, prodLot, lotNo, currentQty, displayLot);
     }
 
-    // ── 특채 승인 요청 → 품질 담당자 통보 ──────────────────────────────────
+    // ── 특채 승인 요청 → 생산관리자(승인자)·품질 담당자 통보 ──────────────────────────────────
     // 요청은 LOT 입고 기록(expiryConcessionRequest)에 남기고, 승인되면 상태가 '승인'으로 바뀐다.
     function _openConcessionRequest(matId, prodLot, lotNo, currentQty, displayLot) {
         const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === matId);
@@ -1936,7 +1938,7 @@ const PaintInventoryModule = (function() {
             `<span class="material-symbols-outlined" style="vertical-align:middle;color:#d97706;">outgoing_mail</span> 특채 승인 요청`,
             `<div style="margin-bottom:12px;padding:10px 14px;background:rgba(217,119,6,0.08);border:1px solid #fcd34d;border-radius:8px;font-size:0.85rem;color:#7c2d12;">
                 <strong>${mat.name}</strong> · 제조 LOT <strong style="font-family:monospace;">${displayLot || key || '-'}</strong> · 현재 재고 <strong>${UIUtils.formatNumber(Number(currentQty) || 0)} 개</strong> · 원 유효기한 <strong>${_lotExpDate(matId, key) || '-'}</strong>
-                <div style="margin-top:4px;font-size:0.78rem;">품질 담당자가 확인 후 특채 승인 또는 폐기를 결정합니다.</div>
+                <div style="margin-top:4px;font-size:0.78rem;">생산관리자가 승인해야 출고할 수 있습니다. 품질 담당자에게도 요청이 함께 갑니다.</div>
                 ${pending ? `<div style="margin-top:4px;font-size:0.78rem;font-weight:700;">이미 요청 중입니다 (${pending.requestedBy || '-'} · ${String(pending.requestedAt || '').slice(0, 10)}). 다시 요청하면 내용이 갱신되고 알림이 다시 갑니다.</div>` : ''}
             </div>
             <div class="form-row">
@@ -1983,23 +1985,22 @@ const PaintInventoryModule = (function() {
             store: STORE, op: 'update', id: r.id, data: { expiryConcessionRequest: request }
         })));
         const sent = _notifyConcessionRequest(matId, key, request, _lotAvailableCans(matId, key));
-        UIUtils.toast(sent ? '특채 승인 요청을 품질 담당자에게 보냈습니다.' : '요청을 저장했지만 알림을 보내지 못했습니다. 로그인 상태와 수신자를 확인하세요.', sent ? 'success' : 'warning');
+        UIUtils.toast(sent ? '특채 승인 요청을 생산관리자·품질 담당자에게 보냈습니다.' : '요청을 저장했지만 알림을 보내지 못했습니다. 로그인 상태와 수신자를 확인하세요.', sent ? 'success' : 'warning');
         UIUtils.closeModal(); // 요청 모달
         UIUtils.closeModal(); // 상세 팝업
         loadData();
         setTimeout(() => showPaintDetail(matId), 150);
     }
 
-    // 요청 알림은 건마다 새로 보낸다. 수신자 미지정이면 품질 관리자 역할 전체에게 보낸다.
+    // 요청 알림은 건마다 새로 보낸다. 승인자인 생산관리자 역할 전체에게 항상 보내고,
+    // 품질 담당자는 [알림 지정]으로 고른 사용자(미지정이면 품질 관리자 역할 전체)에게 함께 보낸다.
     function _notifyConcessionRequest(matId, lotKey, request, qty) {
         if (typeof AuthModule === 'undefined' || typeof AuthModule.sendInternalMessage !== 'function') return false;
         try {
             const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === matId) || {};
             const ids = AuthModule.getIncomingInspNotifyRecipientIds
                 ? AuthModule.getIncomingInspNotifyRecipientIds('paint_concession_req') : [];
-            return !!AuthModule.sendInternalMessage({
-                targetType: ids.length ? 'user' : 'role',
-                targetIds: ids.length ? ids : ['quality_manager'],
+            const base = {
                 title: '만료 도료 특채 승인 요청 — ' + (mat.name || '-'),
                 body: [
                     '유효기한이 만료된 도료 LOT의 특채(조건부 사용) 승인을 요청합니다.',
@@ -2011,11 +2012,18 @@ const PaintInventoryModule = (function() {
                     request.use ? '- 사용 예정: ' + request.use : null,
                     '- 요청 사유: ' + request.reason,
                     '',
-                    '도료 창고 › 도료 상세 › 보관 LOT [특채]에서 승인 또는 [폐기]로 처리하세요.'
+                    '도료 창고 › 도료 상세 › 보관 LOT [특채]에서 승인 또는 [폐기]로 처리하세요. 승인자는 생산관리자이며, 승인 전에는 출고할 수 없습니다.'
                 ].filter(function(v) { return v !== null; }).join('\n'),
                 category: 'paint_concession_req',
                 priority: 'high'
-            });
+            };
+            const toApprover = AuthModule.sendInternalMessage(Object.assign({}, base, {
+                targetType: 'role', targetIds: [CONCESSION_APPROVER_ROLE]
+            }));
+            const toQuality = AuthModule.sendInternalMessage(Object.assign({}, base, ids.length
+                ? { targetType: 'user', targetIds: ids }
+                : { targetType: 'role', targetIds: ['quality_manager'] }));
+            return !!(toApprover || toQuality);
         } catch (e) {
             console.warn('[PaintInventory] 특채 승인 요청 통보 실패:', e);
             return false;
@@ -2026,7 +2034,7 @@ const PaintInventoryModule = (function() {
     // 승인 정보는 해당 LOT 입고 기록(expiryConcession)에 남긴다. 재고 수량은 바뀌지 않는다.
     // 승인 기한까지는 _expiredLotDate()가 만료로 보지 않아 출고 리스트업·출고 완료가 허용된다.
     function _openExpiryConcession(matId, prodLot, lotNo, currentQty, displayLot) {
-        if (!_canApproveConcession()) { UIUtils.toast('특채 승인은 품질 관리자 또는 도료 창고 입력 권한자만 할 수 있습니다. [특채 승인 요청]을 이용하세요.', 'warning'); return; }
+        if (!_canApproveConcession()) { UIUtils.toast('특채 승인은 생산관리자만 할 수 있습니다. [특채 승인 요청]으로 요청하세요.', 'warning'); return; }
         const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === matId);
         if (!mat) { UIUtils.toast('도료 정보를 찾을 수 없습니다.', 'error'); return; }
         const key = prodLot || lotNo || '';
@@ -2055,8 +2063,8 @@ const PaintInventoryModule = (function() {
             </div>
             <div class="form-row">
                 <div class="form-group">
-                    <label class="form-label">승인자</label>
-                    <input type="text" class="form-input" id="concessionBy" value="${(loginUser.displayName || loginUser.username || '').replace(/"/g, '&quot;')}">
+                    <label class="form-label">승인자 (생산관리자 · 로그인 사용자)</label>
+                    <input type="text" class="form-input" id="concessionBy" readonly style="background:var(--bg-secondary);" value="${(loginUser.displayName || loginUser.username || '').replace(/"/g, '&quot;')}">
                 </div>
                 <div class="form-group">
                     <label class="form-label">사용 조건 (선택)</label>
@@ -2076,7 +2084,7 @@ const PaintInventoryModule = (function() {
         _refreshConcessionNotifyRow();
     }
 
-    // 특채 알림 줄 — kind: 'paint_concession'(승인 알림) / 'paint_concession_req'(승인 요청 → 품질 담당자).
+    // 특채 알림 줄 — kind: 'paint_concession'(승인 알림) / 'paint_concession_req'(승인 요청 → 생산관리자·품질 담당자).
     // 수신자는 관리자가 [알림 지정]으로 고른다.
     function _concessionNotifyRowHtml(kind) {
         const isReq = kind === 'paint_concession_req';
@@ -2084,13 +2092,13 @@ const PaintInventoryModule = (function() {
         const ids = hasAuth && AuthModule.getIncomingInspNotifyRecipientIds
             ? AuthModule.getIncomingInspNotifyRecipientIds(kind) : [];
         const btn = hasAuth && AuthModule.isAdminUser && AuthModule.isAdminUser()
-            ? `<button type="button" class="btn btn-outline" title="${isReq ? '특채 승인 요청을 받을 품질 담당자 지정' : '특채 승인 알림 수신자 지정'}" onclick="PaintInventoryModule._openConcessionNotify('${kind}')"
+            ? `<button type="button" class="btn btn-outline" title="${isReq ? '특채 승인 요청을 함께 받을 품질 담당자 지정' : '특채 승인 알림 수신자 지정'}" onclick="PaintInventoryModule._openConcessionNotify('${kind}')"
                     style="padding:3px 10px;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
                     <span class="material-symbols-outlined" style="font-size:15px;">notifications</span>알림 지정</button>` : '';
         const status = isReq
             ? (ids.length
-                ? `품질 담당자 <span style="font-weight:700;color:#c2410c;">${ids.length}명</span>에게 요청이 갑니다.`
-                : `<span style="color:var(--text-secondary);">지정된 담당자가 없어 <strong>품질 관리자</strong> 역할 전체에게 요청이 갑니다.</span>`)
+                ? `<strong>생산관리자</strong>(승인자)와 품질 담당자 <span style="font-weight:700;color:#c2410c;">${ids.length}명</span>에게 요청이 갑니다.`
+                : `<span style="color:var(--text-secondary);"><strong>생산관리자</strong>(승인자)와 <strong>품질 관리자</strong> 역할 전체에게 요청이 갑니다.</span>`)
             : (ids.length
                 ? `<span style="font-weight:700;color:#c2410c;">${ids.length}명</span>에게 승인 알림이 갑니다.`
                 : `<span style="color:var(--text-muted);">알림 수신자가 지정되지 않았습니다.${btn ? '' : ' 관리자에게 지정을 요청하세요.'}</span>`);
@@ -2173,12 +2181,15 @@ const PaintInventoryModule = (function() {
     }
 
     async function _saveExpiryConcession(matId, lotKey) {
-        if (!_canApproveConcession()) { UIUtils.toast('특채 승인은 품질 관리자 또는 도료 창고 입력 권한자만 할 수 있습니다.', 'warning'); return; }
+        if (!_canApproveConcession()) { UIUtils.toast('특채 승인은 생산관리자만 할 수 있습니다.', 'warning'); return; }
         const val = id => ((document.getElementById(id) || {}).value || '').trim();
         const approvedDate = val('concessionDate');
         const until = val('concessionUntil');
         const reason = val('concessionReason');
-        const approvedBy = val('concessionBy');
+        // 승인자는 입력값이 아니라 로그인한 승인 권한자로 기록한다
+        const approver = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? (AuthModule.getCurrentUser() || {}) : {};
+        const approvedBy = approver.displayName || approver.username || val('concessionBy');
+        const approvedById = String(approver.id || '');
         const condition = val('concessionCond');
         if (!approvedDate || !until) { UIUtils.toast('승인 일자와 특채 사용 기한을 입력하세요.', 'warning'); return; }
         if (until < _todayIso()) { UIUtils.toast('특채 사용 기한은 오늘 이후여야 합니다.', 'warning'); return; }
@@ -2188,7 +2199,7 @@ const PaintInventoryModule = (function() {
         if (!targets.length) { UIUtils.toast('이 LOT의 입고 기록을 찾을 수 없어 특채를 저장할 수 없습니다.', 'error'); return; }
         const request = _lotConcessionRequest(matId, key);
         const concession = {
-            until, approvedDate, approvedBy, reason, condition,
+            until, approvedDate, approvedBy, approvedById, reason, condition,
             originalExpDate: _lotExpDate(matId, key) || '',
             approvedAt: new Date().toISOString(),
             requestedBy: request ? (request.requestedBy || '') : '',
