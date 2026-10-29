@@ -30942,7 +30942,7 @@ var ProdEquipmentModule = (function() {
     const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v3';
     const CONVEYOR_FORMULA_FIXED = {
         ratedHz: 60,
-        conversionMax: 18000,
+        conversionMax: 1800,
         motorPoles: 6,
         motorPulley: 97,
         reducerPulley: 197,
@@ -35112,22 +35112,24 @@ var ProdEquipmentModule = (function() {
                     </div>
                     <div style="display:grid;grid-template-columns:repeat(4,minmax(120px,1fr));gap:8px;">
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">모터</div><b>6극</b></div>
-                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">Hz 환산</div><b>메타값 × 60 ÷ 18000</b></div>
-                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">동력폴리</div><b>97 ÷ 197</b></div>
-                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">감속기</div><b>1 ÷ 60</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">Hz 환산</div><b>메타값 × 60 ÷ 1800</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">동력풀리</div><b>모터 97mm / 감속기 197mm</b></div>
+                        <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">감속기</div><b>60 : 1</b></div>
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">스프로킷</div><b>20T</b></div>
                         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;"><div style="font-size:.7rem;color:var(--text-muted);">체인 피치</div><b>38.10 mm</b></div>
                     </div>
                 </div>
                 <div id="convFormulaStandardResult" style="margin-top:16px;overflow:auto;"></div>
                 <div style="margin-top:16px;padding:14px;border-radius:8px;background:#182026;color:#fff;line-height:1.8;font-family:monospace;font-size:.82rem;">
-                    인버터 Hz = 설정 터치메타값 × 60Hz ÷ 18000(환산 MAX)<br>
+                    인버터 Hz = 설정 터치메타값 × 60Hz ÷ 1800(환산 MAX)<br>
                     6극 모터 RPM = 120 × Hz ÷ 6<br>
-                    동력폴리 비율 = 97 ÷ 197<br>
-                    스프로킷 RPM = 모터 RPM × (모터 풀리 ÷ 감속기 풀리) × 감속기비<br>
+                    동력풀리 비율 = 모터 풀리 97mm ÷ 감속기 풀리 197mm = 0.49<br>
+                    감속기 비율 = 출력 회전수 ÷ 입력 회전수 = 1 ÷ 60 = 0.0167 (감속기 60 : 1)<br>
+                    스프로킷 RPM = 모터 RPM × (97 ÷ 197) × (1 ÷ 60)<br>
                     스프로킷 1회전 거리(m) = 20T × 38.10mm ÷ 1000<br>
                     M/min = 스프로킷 RPM × 스프로킷 1회전 거리<br>
-                    mm/sec = M/min × 1000 ÷ 60 &nbsp;·&nbsp; sec/M = 60 ÷ M/min
+                    mm/sec = M/min × 1000 ÷ 60 &nbsp;·&nbsp; sec/M = 60 ÷ M/min<br>
+                    전체 속도식: V = 모터 RPM × (모터 풀리 ÷ 감속기 풀리) × (1 ÷ 감속비) × (스프로킷 이수 × 체인 피치 ÷ 1000)
                 </div>
                 <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
                     <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorFormulaStandard()">
@@ -35161,25 +35163,26 @@ var ProdEquipmentModule = (function() {
         const result = document.getElementById('convFormulaStandardResult');
         if (!result) return;
         const rows = [_conveyorFormulaStandardRow(s.touchValue)];
-        result.innerHTML = `<table class="data-table" style="min-width:1080px;font-size:.78rem;">
+        result.innerHTML = `<table class="data-table" style="min-width:1080px;font-size:.78rem;table-layout:fixed;">
+            <colgroup><col style="width:12%;"><col style="width:8%;"><col style="width:8%;"><col style="width:10%;"><col style="width:10%;"><col style="width:10%;"><col style="width:13%;"><col style="width:9%;"><col style="width:10%;"><col style="width:10%;"></colgroup>
             <thead>
-                <tr><th colspan="2" style="background:#b9dbe7;">인버터 가변</th><th style="background:#c9ddf2;">6극</th><th colspan="7" style="background:#c9ddf2;">속도 계산</th></tr>
+                <tr><th colspan="2" style="background:#b9dbe7;text-align:center;">인버터 가변</th><th style="background:#c9ddf2;text-align:center;">6극</th><th colspan="7" style="background:#c9ddf2;text-align:center;">속도 계산</th></tr>
                 <tr>
-                    <th>설정<br>터치메타값</th><th>HZ</th><th>RPM</th><th>동력폴리<br>비율</th><th>감속기<br>비율</th>
-                    <th>스프로킷<br>RPM</th><th>스프로킷<br>1회전 거리(m)</th><th>M/min</th><th>mm/sec</th><th>sec/M</th>
+                    <th style="text-align:center;">설정<br>터치메타값</th><th style="text-align:center;">HZ</th><th style="text-align:center;">RPM</th><th style="text-align:center;">동력풀리<br>비율</th><th style="text-align:center;">감속기<br>비율</th>
+                    <th style="text-align:center;">스프로킷<br>RPM</th><th style="text-align:center;">스프로킷<br>1회전 거리(m)</th><th style="text-align:center;">M/min</th><th style="text-align:center;">mm/sec</th><th style="text-align:center;">sec/M</th>
                 </tr>
             </thead>
             <tbody>${rows.map(r => `<tr>
-                <td style="text-align:right;font-weight:800;">${_fmtNum(r.touchValue,0)}</td>
-                <td style="text-align:right;">${_fmtNum(r.hz,2)}</td>
-                <td style="text-align:right;">${_fmtNum(r.motorRpm,0)}</td>
-                <td style="text-align:right;">${_fmtNum(r.pulleyRatio,2)}</td>
-                <td style="text-align:right;">${_fmtNum(r.reducerRatio,3)}</td>
-                <td style="text-align:right;">${_fmtNum(r.sprocketRpm,2)}</td>
-                <td style="text-align:right;">${_fmtNum(r.oneTurnM,2)}</td>
-                <td style="text-align:right;font-weight:800;">${_fmtNum(r.mMin,2)}</td>
-                <td style="text-align:right;">${_fmtNum(r.mmSec,2)}</td>
-                <td style="text-align:right;">${_fmtNum(r.secM,2)}</td>
+                <td style="text-align:center;font-weight:800;">${_fmtNum(r.touchValue,0)}</td>
+                <td style="text-align:center;">${_fmtNum(r.hz,2)}</td>
+                <td style="text-align:center;">${_fmtNum(r.motorRpm,0)}</td>
+                <td style="text-align:center;">${_fmtNum(r.pulleyRatio,2)}</td>
+                <td style="text-align:center;">${_fmtNum(r.reducerRatio,3)}</td>
+                <td style="text-align:center;">${_fmtNum(r.sprocketRpm,2)}</td>
+                <td style="text-align:center;">${_fmtNum(r.oneTurnM,2)}</td>
+                <td style="text-align:center;font-weight:800;">${_fmtNum(r.mMin,2)}</td>
+                <td style="text-align:center;">${_fmtNum(r.mmSec,2)}</td>
+                <td style="text-align:center;">${_fmtNum(r.secM,2)}</td>
             </tr>`).join('')}</tbody>
         </table>`;
     }
