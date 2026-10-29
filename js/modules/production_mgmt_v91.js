@@ -38259,7 +38259,7 @@ var QualityPerformanceModule = (function() {
         if (cat) data = data.filter(r => r.category === cat);
         return data;
     }
-    function search() { _renderSummary(); _renderCharts(); _renderDefectAnalysis(); _renderAggregate(); _renderWorst(); _renderRecords(); }
+    function search() { _anaHost = null; _renderSummary(); _renderCharts(); _renderDefectAnalysis(); _renderAggregate(); _renderWorst(); _renderRecords(); }
 
     // ── 불량 분석 (분석 기준 선택) ───────────────────────────────────────────
     // 차종·품목·불량유형·라인·월 중 하나를 골라 불량이 많은 순(또는 불량률·PPM 순)으로 본다.
@@ -38331,10 +38331,17 @@ var QualityPerformanceModule = (function() {
         return list.sort((a, b) => k === 'rate' ? (b.rateNum - a.rateNum || b.defect - a.defect)
             : k === 'ppm' ? (b.ppm - a.ppm || b.defect - a.defect) : (b.defect - a.defect || b.rateNum - a.rateNum));
     }
+    // 불량 분석은 개선활동(품질개선 활동) 화면에도 그린다. _anaHost가 있으면 그 화면의 영역·년월을 쓴다.
+    let _anaHost = null; // { elId, year, month } — null이면 품질 실적 화면(필터 기준)
+    function renderDefectAnalysisInto(elId, year, month) {
+        _anaHost = { elId, year: Number(year), month: Number(month) || '' };
+        _renderDefectAnalysis();
+    }
     function _renderDefectAnalysis() {
-        const el = document.getElementById('qperfCarDefects'); if (!el) return;
+        const el = document.getElementById(_anaHost ? _anaHost.elId : 'qperfCarDefects'); if (!el) return;
         const dim = ANA_DIMS.find(d => d.k === _ana.dim) || ANA_DIMS[0];
-        const all = _anaSort(_anaGroups(_filtered(), dim.k));
+        const chartId = (_anaHost ? _anaHost.elId : 'qperfCarDefects') + 'Chart';
+        const all = _anaSort(_anaGroups(_anaHost ? _dataFor(_anaHost.year, _anaHost.month) : _filtered(), dim.k));
         const list = _ana.top ? all.slice(0, _ana.top) : all;
         const totalDefect = all.reduce((s, g) => s + g.defect, 0);
         const cells = (g, small) => {
@@ -38382,7 +38389,7 @@ var QualityPerformanceModule = (function() {
         el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;">
             <div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                 <div><h4 style="margin:0;font-size:1rem;">불량 분석</h4>
-                <p style="margin:4px 0 0;font-size:.76rem;color:var(--text-muted);">분석 기준을 고르면 해당 항목을 순위로 보여 줍니다.${dim.sub ? ' 행을 누르면 하위 항목이 펼쳐집니다.' : ''}</p></div>
+                <p style="margin:4px 0 0;font-size:.76rem;color:var(--text-muted);">${_anaHost ? `${_anaHost.year}년 ${_anaHost.month ? _anaHost.month + '월' : '연간'} 품질 실적 기준 · ` : ''}분석 기준을 고르면 해당 항목을 순위로 보여 줍니다.${dim.sub ? ' 행을 누르면 하위 항목이 펼쳐집니다.' : ''}</p></div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-secondary);white-space:nowrap;">분석 기준 ${sel('anaDim', 'dim', ANA_DIMS, _ana.dim)}</label>
                     <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:var(--text-secondary);white-space:nowrap;">정렬 ${sel('anaSort', 'sort', ANA_SORTS, _ana.sort)}</label>
@@ -38390,11 +38397,58 @@ var QualityPerformanceModule = (function() {
                     <span style="font-size:.74rem;color:var(--text-muted);white-space:nowrap;">${all.length}개 항목</span>
                 </div>
             </div>
-            <div class="data-table-wrapper"><table class="data-table">
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:0;align-items:start;">
+            <div class="data-table-wrapper" style="border-right:1px solid var(--border-color);"><table class="data-table qperf-ana-table" style="font-size:.8rem;">
                 <thead><tr><th style="width:44px;text-align:center;">순위</th><th style="white-space:nowrap;">${dim.head}</th><th style="text-align:right;white-space:nowrap;">대상수량</th><th style="text-align:right;white-space:nowrap;">불량수</th><th style="text-align:right;white-space:nowrap;">불량률</th><th style="text-align:right;white-space:nowrap;">PPM</th><th style="text-align:right;white-space:nowrap;">점유율</th><th>${dim.k === 'type' ? '' : '불량 유형 순위'}</th></tr></thead>
                 <tbody>${body}</tbody>
             </table></div>
+            <div style="padding:12px 14px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:.78rem;">
+                    <strong>${dim.head.split(' /')[0]} ${ANA_SORTS.find(x => x.k === _ana.sort).label} 상위 ${Math.min(all.length, ANA_CHART_TOP)}</strong>
+                    <span style="color:var(--text-muted);">${_ana.sort === 'defect' ? '막대: 불량수 · 선: 누적 점유율(파레토)' : '막대: ' + ANA_SORTS.find(x => x.k === _ana.sort).label}</span>
+                </div>
+                <div style="position:relative;height:${Math.max(220, Math.min(all.length, ANA_CHART_TOP) * 26 + 60)}px;">${all.length ? `<canvas id="${chartId}"></canvas>` : ''}</div>
+            </div>
+            </div>
         </div>`;
+        _drawAnalysisChart(chartId, all.slice(0, ANA_CHART_TOP), totalDefect);
+    }
+
+    // 불량 분석 그래프 — 가로 막대(정렬 기준 값) + 불량수 정렬일 때 누적 점유율 선(파레토)
+    const ANA_CHART_TOP = 15;
+    const _anaCharts = {};
+    function _drawAnalysisChart(canvasId, items, totalDefect) {
+        Object.keys(_anaCharts).forEach(id => { if (_anaCharts[id]) { try { _anaCharts[id].destroy(); } catch (e) {} delete _anaCharts[id]; } });
+        const canvas = document.getElementById(canvasId);
+        if (!canvas || typeof Chart === 'undefined' || !items.length) return;
+        const sort = _ana.sort;
+        const val = g => sort === 'rate' ? Number((g.rateNum * 100).toFixed(2)) : sort === 'ppm' ? g.ppm : g.defect;
+        let cum = 0;
+        const cumPct = items.map(g => { cum += g.defect; return totalDefect > 0 ? Number((cum / totalDefect * 100).toFixed(1)) : 0; });
+        const label = s => { s = String(s || ''); return s.length > 16 ? s.slice(0, 15) + '…' : s; };
+        const datasets = [{
+            type: 'bar', label: ANA_SORTS.find(x => x.k === sort).label + (sort === 'rate' ? '(%)' : ''),
+            data: items.map(val), xAxisID: 'x', borderRadius: 3,
+            backgroundColor: items.map((g, i) => i < 3 ? 'rgba(220,38,38,0.75)' : 'rgba(37,99,235,0.55)')
+        }];
+        if (sort === 'defect') datasets.push({
+            type: 'line', label: '누적 점유율(%)', data: cumPct, xAxisID: 'x2',
+            borderColor: '#f59e0b', backgroundColor: '#f59e0b', pointRadius: 3, borderWidth: 2, tension: 0.1
+        });
+        _anaCharts[canvasId] = new Chart(canvas, {
+            type: 'bar',
+            data: { labels: items.map(g => label(g.key)), datasets },
+            options: {
+                indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: sort === 'defect', labels: { boxWidth: 10, font: { size: 11 } } },
+                    tooltip: { callbacks: { title: ctx => items[ctx[0].dataIndex].key } } },
+                scales: {
+                    y: { ticks: { font: { size: 11 } } },
+                    x: { beginAtZero: true, ticks: { font: { size: 10 } } },
+                    ...(sort === 'defect' ? { x2: { position: 'top', min: 0, max: 100, grid: { drawOnChartArea: false }, ticks: { font: { size: 10 }, callback: v => v + '%' } } } : {})
+                }
+            }
+        });
     }
 
     /** 실적 원장은 행이 많아 기본은 접어 두고, 「실적 원장 조회」를 눌렀을 때만 그린다. */
@@ -38867,9 +38921,13 @@ var QualityPerformanceModule = (function() {
     // 라인별 불량 유형 WORST 순위 (상위 5) — 발생수, 라인 생산수량 대비 PPM, 라인 불량 중 점유율
     const LINE_WORST_TOP = 5;
     /** 라인별 불량 유형 WORST 목록 — 개선활동(품질개선 활동)에서도 쓴다. month 빈값이면 연간. */
+    /** 화면 필터와 무관하게 년·월(빈값이면 연간) 실적 행 */
+    function _dataFor(year, month) {
+        const data = _all().filter(r => Number(r.year) === Number(year)).concat(_autoProcessRows(Number(year)));
+        return month ? data.filter(r => Number(r.month) === Number(month)) : data;
+    }
     function getLineWorst(year, month) {
-        let data = _all().filter(r => Number(r.year) === Number(year)).concat(_autoProcessRows(Number(year)));
-        if (month) data = data.filter(r => Number(r.month) === Number(month));
+        const data = _dataFor(year, month);
         return [['도장-B', '#7c3aed', _isLineB], ['도장-A', '#2563eb', _isLineA]].map(([line, color, pick]) => {
             const rows = data.filter(pick);
             const s = _sum(rows);
@@ -38879,34 +38937,22 @@ var QualityPerformanceModule = (function() {
             return { line, color, input: s.input, defect: s.defect, ppm: s.ppm, items };
         });
     }
-    // WORST 항목의 품질개선 활동 칸 — 등록돼 있으면 진행 상태, 없으면 [개선 등록]
-    function _worstActionCell(ref) {
-        if (typeof ImprovementActivityModule === 'undefined' || !ImprovementActivityModule.openQualityFromWorst) return '';
-        const act = ImprovementActivityModule.findQualityActivity ? ImprovementActivityModule.findQualityActivity(ref) : null;
-        const refAttr = _esc(JSON.stringify(ref));
-        return act
-            ? `<button type="button" class="btn btn-xs btn-outline" style="padding:1px 6px;font-size:.68rem;" title="품질개선 활동 보기" onclick="ImprovementActivityModule.openDetail('${_js(act.id)}')">진행중</button>`
-            : `<button type="button" class="btn btn-xs btn-outline" style="padding:1px 6px;font-size:.68rem;color:#dc2626;border-color:#fca5a5;" title="이 WORST 항목으로 품질개선 활동 등록" data-ref="${refAttr}" onclick="ImprovementActivityModule.openQualityFromWorst(JSON.parse(this.getAttribute('data-ref')))">개선</button>`;
-    }
+    // 품질개선 활동 등록은 개선활동 › 품질개선 활동 화면의 WORST 개선 대상에서 한다 (이 카드는 조회 전용)
     function _lineWorstCard(line, color, rows) {
         const s = _sum(rows);
         const ranked = _defectTypeTotals(rows);
         const top = ranked.slice(0, LINE_WORST_TOP);
-        const year = Number(document.getElementById('qperfYear')?.value) || new Date().getFullYear();
-        const month = Number(document.getElementById('qperfMonth')?.value) || '';
         const body = top.length ? top.map(([name, qty], idx) => {
             const share = s.defect > 0 ? (qty / s.defect * 100) : 0;
             const first = idx === 0;
-            const ref = { year, month, line, defectType: name, rank: idx + 1, qty, ppm: _ppm(qty, s.input), share };
             return `<tr>
                 <td style="padding:3px 6px;text-align:center;white-space:nowrap;"><span style="display:inline-block;min-width:20px;padding:1px 5px;border-radius:9px;font-size:.7rem;font-weight:800;${first ? 'background:var(--accent-red);color:#fff;' : 'background:var(--bg-secondary);color:var(--text-secondary);'}">${idx + 1}</span></td>
                 <td style="padding:3px 6px;font-weight:${first ? 800 : 600};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;" title="${_esc(name)}">${_esc(name)}</td>
                 <td style="padding:3px 6px;text-align:right;font-weight:700;color:var(--accent-red);white-space:nowrap;">${_fmt(qty)}</td>
                 <td style="padding:3px 6px;text-align:right;white-space:nowrap;">${_fmt(_ppm(qty, s.input))}</td>
                 <td style="padding:3px 6px;width:30%;"><div style="display:flex;align-items:center;gap:4px;"><div style="flex:1;height:6px;background:var(--bg-secondary);border-radius:3px;overflow:hidden;"><div style="width:${share.toFixed(1)}%;height:100%;background:${color};"></div></div><span style="font-size:.7rem;color:var(--text-secondary);white-space:nowrap;">${share.toFixed(1)}%</span></div></td>
-                <td style="padding:3px 4px;text-align:right;white-space:nowrap;">${_worstActionCell(ref)}</td>
             </tr>`;
-        }).join('') : `<tr><td colspan="6" style="text-align:center;padding:14px;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>`;
+        }).join('') : `<tr><td colspan="5" style="text-align:center;padding:14px;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>`;
         return `<div class="card" style="padding:12px 14px;border-top:3px solid ${color};">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
                 <div style="font-size:.8rem;color:var(--text-muted);white-space:nowrap;"><strong style="color:${color};">${line}</strong> 불량 유형 WORST ${LINE_WORST_TOP}</div>
@@ -38917,7 +38963,6 @@ var QualityPerformanceModule = (function() {
                     <th style="padding:2px 6px;font-weight:600;">순위</th><th style="padding:2px 6px;text-align:left;font-weight:600;">불량유형</th>
                     <th style="padding:2px 6px;text-align:right;font-weight:600;">발생수</th><th style="padding:2px 6px;text-align:right;font-weight:600;">PPM</th>
                     <th style="padding:2px 6px;text-align:left;font-weight:600;">점유율</th>
-                    <th style="padding:2px 4px;text-align:right;font-weight:600;">개선</th>
                 </tr></thead>
                 <tbody>${body}</tbody>
             </table>
@@ -39111,7 +39156,7 @@ var QualityPerformanceModule = (function() {
     function exportData() { const rows = _filtered().map(r => [r.year,r.month,_catLabel(r.category),r.process||'',r.line||'',r.partName||'',r.defectType||'',r.partner||'',r.inputQty||0,r.defectQty||0,r.reworkQty||0,r.rootCause||'',r.correctiveAction||'',r.effectiveness||'',r.actionStatus||'']); Storage.exportToCSV(['년도','월','구분','공정','라인','품목','불량유형','고객/외주처','대상수량','불량수','재작업수','근본원인','개선대책','유효성평가','상태'], rows, '품질실적'); }
     function _esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function _js(s) { return String(s ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
-    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst };
+    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst, renderDefectAnalysisInto };
 })();
 
 /**

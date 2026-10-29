@@ -174,7 +174,8 @@ var ImprovementActivityModule = (function() {
                         <input type="month" class="form-input" style="width:150px;" value="${state.month}" onchange="ImprovementActivityModule.setMonth(this.value)">
                     </div>
                     <div class="card-body" id="iaQualityWorst"><div style="color:var(--text-muted);font-size:0.85rem;">품질 실적을 불러오는 중…</div></div>
-                </div>` : `
+                </div>
+                <div id="iaDefectAnalysis"></div>` : `
                 <div class="card" style="margin-bottom:14px;">
                     <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
                         <div>
@@ -249,6 +250,10 @@ var ImprovementActivityModule = (function() {
         }
         const [y, m] = String(state.month || '').split('-').map(Number);
         const lines = QualityPerformanceModule.getLineWorst(y, m);
+        // 품질 실적과 같은 불량 분석(분석 기준·정렬 선택)을 고른 월 기준으로 아래에 그린다
+        if (typeof QualityPerformanceModule.renderDefectAnalysisInto === 'function') {
+            QualityPerformanceModule.renderDefectAnalysisInto('iaDefectAnalysis', y, m);
+        }
         box.innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px;">${lines.map(g => `
             <div style="border:1px solid var(--border-color);border-top:3px solid ${g.color};border-radius:8px;padding:10px 12px;">
                 <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:0.82rem;">
@@ -266,9 +271,9 @@ var ImprovementActivityModule = (function() {
                         <td style="padding:4px 6px;text-align:right;white-space:nowrap;color:var(--accent-red);font-weight:700;">${UIUtils.formatNumber(it.qty)}</td>
                         <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${UIUtils.formatNumber(it.ppm)} PPM</td>
                         <td style="padding:4px 6px;text-align:right;white-space:nowrap;color:var(--text-muted);">${it.share.toFixed(1)}%</td>
-                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${act
-                            ? `<button class="btn btn-xs btn-outline" onclick="ImprovementActivityModule.openDetail('${_js(act.id)}')">${_esc(_statusLabel(act.status))}</button>`
-                            : `<button class="btn btn-xs btn-primary" style="background:#dc2626;border-color:#dc2626;" data-ref="${refArg}" onclick="ImprovementActivityModule.openQualityFromWorst(JSON.parse(this.getAttribute('data-ref')))">개선 등록</button>`}</td>
+                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;width:1%;">${act
+                            ? `<button class="btn btn-xs btn-outline" style="white-space:nowrap;min-width:72px;padding:3px 10px;font-size:0.75rem;border-radius:999px;" onclick="ImprovementActivityModule.openDetail('${_js(act.id)}')">${_esc(_statusLabel(act.status))}</button>`
+                            : `<button class="btn btn-xs btn-primary" style="background:#dc2626;border-color:#dc2626;white-space:nowrap;min-width:72px;padding:3px 10px;font-size:0.75rem;border-radius:999px;" data-ref="${refArg}" onclick="ImprovementActivityModule.openQualityFromWorst(JSON.parse(this.getAttribute('data-ref')))">개선 등록</button>`}</td>
                     </tr>`;
                 }).join('') : '<tr><td style="padding:10px;text-align:center;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>'}
                 </tbody></table>
