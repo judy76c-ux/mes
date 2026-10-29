@@ -364,6 +364,7 @@ var ProdStandardsModule = (function() {
     const STANDARD_DOC_KIND = 'linked_standard';
     const CP_FLOW_DOC_KIND = 'cp_flow_config';
     const PROCESS_FLOW_TEMPLATE_KIND = 'process_flow_template';
+    const PROCESS_FLOW_STATION_KIND = 'process_flow_station_card';   // 세부공정 사진·설명 (프리셋 공정흐름도에 사용)
     const PFMEA_TEMPLATE_KIND = 'pfmea_template';
     const STANDARD_DOC_TYPES = {
         'film-thickness': {
@@ -1087,6 +1088,30 @@ var ProdStandardsModule = (function() {
             if (!byTemplate.has(tile.templateId)) byTemplate.set(tile.templateId, tile);
         });
         return [...byTemplate.values()];
+    }
+
+    // 현황 모니터 구성에서 사용하는 실제 기준서 카탈로그.
+    // 같은 기준서가 공정·세부공정에 여러 번 배치된 경우 각각 선택할 수 있도록
+    // 위치 정보를 포함한 행으로 반환한다.
+    function getProcessStandardCatalog() {
+        const rows = [];
+        (_processStandardLayout() || []).forEach(group => {
+            (group.stations || []).forEach(station => {
+                (station.standards || []).forEach((std, index) => {
+                    rows.push({
+                        id: `${std.id || std.templateId || 'standard'}::${group.process}::${station.station}::${index}`,
+                        templateId: std.templateId || '',
+                        label: std.label || '기준서',
+                        icon: std.icon || 'description',
+                        desc: `${group.process} · ${station.station}${std.desc ? ' · ' + std.desc : ''}`,
+                        linkKind: std.linkKind || 'doc',
+                        linkTarget: std.linkTarget || '',
+                        route: 'prod-standards'
+                    });
+                });
+            });
+        });
+        return rows;
     }
 
     function _processStandardStationKey(process, station) {
@@ -7278,7 +7303,7 @@ var ProdStandardsModule = (function() {
                     <td style="text-align:center;">${UIUtils.formatNumber(meta.stationCount)}</td>
                     <td>${_esc(t.updatedAt || t.createdAt || '-')}</td>
                     <td style="text-align:center;white-space:nowrap;">
-                        <button class="btn btn-sm btn-outline" onclick="ProdStandardsModule.openProcessFlowPresetDetail('${_jsArg(t.id)}')">보기</button>
+                        <button class="btn btn-sm btn-outline" onclick="ProdStandardsModule.openProcessFlowPresetDetail('${_jsArg(t.id)}')">흐름도</button>
                         <button class="btn btn-sm btn-outline" onclick="ProdStandardsModule.openProcessFlowPresetModal('${_jsArg(t.id)}')">수정</button>
                         <button class="btn btn-sm" style="border:1px solid var(--accent-red);color:var(--accent-red);background:#fff;" onclick="ProdStandardsModule.deleteProcessFlowPreset('${_jsArg(t.id)}')">삭제</button>
                     </td>
@@ -7342,6 +7367,7 @@ var ProdStandardsModule = (function() {
                     <div style="font-size:13px;font-weight:900;margin-top:7px;">프리셋 기준 적용</div>
                 </div>
             </div>
+            ${_pfStationLibraryHtml()}
             <div class="card" style="margin-bottom:14px;">
                 <div class="card-header"><h3 style="margin:0;font-size:15px;">공정 흐름 프리셋</h3></div>
                 <div class="card-body" style="padding:0;">
@@ -7405,6 +7431,7 @@ var ProdStandardsModule = (function() {
                             return `<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--border-color);border-radius:999px;background:${checked ? '#eff6ff' : '#fff'};font-size:.78rem;font-weight:800;cursor:pointer;">
                                 <input id="pfp_st_${pIdx}_${sIdx}" data-proc="${_esc(proc)}" data-station="${_esc(station)}" type="checkbox" ${checked ? 'checked' : ''} style="width:16px;height:16px;">
                                 ${_esc(station)}
+                                ${_pfHasMedia(_pfStationCard(proc, station)) ? `<span class="material-symbols-outlined" title="사진·설명 등록됨" style="font-size:14px;color:#2563eb;">photo_camera</span>` : ''}
                             </label>`;
                         }).join('')}
                     </div>
@@ -7494,21 +7521,24 @@ var ProdStandardsModule = (function() {
                 <td>${_esc(s.controlPoint || '-')}</td>
             </tr>`).join('');
         UIUtils.showModal(
-            `공정 흐름 - ${_esc(t.presetName || '')}`,
-            `<div>
-                <div style="margin-bottom:12px;padding:10px 12px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);font-size:.82rem;color:var(--text-muted);">
-                    ${_esc(t.desc || '설명 없음')}
-                </div>
-                <div class="data-table-wrapper" style="max-height:60vh;overflow:auto;">
-                    <table class="data-table" style="font-size:12px;min-width:820px;">
-                        <thead><tr><th style="width:54px;text-align:center;">순서</th><th>주공정</th><th>세부공정</th><th>투입</th><th>산출</th><th>관리점</th></tr></thead>
-                        <tbody>${rows || `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">등록된 공정이 없습니다.</td></tr>`}</tbody>
-                    </table>
-                </div>
+            `공정 흐름도 - ${_esc(t.presetName || '')}`,
+            `<style>${PF_CHART_CSS}</style>
+            <div style="max-height:74vh;overflow:auto;padding-right:4px;">
+                ${_processFlowChartHtml(t)}
+                <details style="margin-top:16px;">
+                    <summary style="cursor:pointer;font-weight:800;font-size:.84rem;color:var(--text-secondary);">세부공정 표 보기</summary>
+                    <div class="data-table-wrapper" style="margin-top:8px;">
+                        <table class="data-table" style="font-size:12px;min-width:820px;">
+                            <thead><tr><th style="width:54px;text-align:center;">순서</th><th>주공정</th><th>세부공정</th><th>투입</th><th>산출</th><th>관리점</th></tr></thead>
+                            <tbody>${rows || `<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">등록된 공정이 없습니다.</td></tr>`}</tbody>
+                        </table>
+                    </div>
+                </details>
             </div>`,
             `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>
+             <button class="btn btn-outline" onclick="ProdStandardsModule.printProcessFlowPreset('${_jsArg(id)}')"><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px;">print</span> 인쇄</button>
              <button class="btn btn-primary" onclick="UIUtils.closeModal();ProdStandardsModule.openProcessFlowPresetModal('${_jsArg(id)}')">수정</button>`,
-            'xl'
+            'xxl'
         );
     }
 
@@ -7519,6 +7549,352 @@ var ProdStandardsModule = (function() {
         await Storage.remove(STORE, id);
         UIUtils.toast('공정 흐름 프리셋이 삭제되었습니다.', 'success');
         _renderProcessFlowPresetPage();
+    }
+
+    // ── 세부공정 사진·설명 카드 ─────────────────────────────────────────
+    // 주공정+세부공정마다 사진과 간단한 설명을 한 번 등록해 두면, 프리셋 공정흐름도가 이를 가져다 그린다.
+    function _pfStationCards() {
+        return (Storage.getAll(STORE) || []).filter(r => r._docKind === PROCESS_FLOW_STATION_KIND);
+    }
+
+    function _pfOwnStationCard(proc, station) {
+        return _pfStationCards().find(c => c.process === proc && c.station === station) || null;
+    }
+
+    // 도장(B)에 따로 등록한 카드가 없으면 같은 이름의 도장(A) 카드를 쓴다.
+    function _pfStationCard(proc, station) {
+        const own = _pfOwnStationCard(proc, station);
+        if (own) return own;
+        if (proc === '도장(B)') return _pfOwnStationCard('도장(A)', station);
+        return null;
+    }
+
+    function _pfHasMedia(card) {
+        return !!(card && ((card.photos || []).length || String(card.desc || '').trim()));
+    }
+
+    function _pfPhotoSrc(u) {
+        return (typeof ApiClient !== 'undefined' && ApiClient.photoUrl) ? ApiClient.photoUrl(u) : u;
+    }
+
+    function _pfDescLines(desc) {
+        return String(desc || '').split(/\r?\n/).map(s => s.replace(/^[\s▪•·\-*]+/, '').trim()).filter(Boolean);
+    }
+
+    function _pfStationListByProcess() {
+        return CANONICAL_PROCESS_ORDER.map((proc, pIdx) => {
+            const cfg = PROCESS_CONFIG[proc];
+            const stations = cfg && cfg.stations ? Object.keys(cfg.stations) : [proc];
+            return { proc, pIdx, stations };
+        });
+    }
+
+    function _pfStationLibraryHtml() {
+        const groups = _pfStationListByProcess();
+        const total = groups.reduce((n, g) => n + g.stations.length, 0);
+        const done = groups.reduce((n, g) => n + g.stations.filter(st => _pfHasMedia(_pfOwnStationCard(g.proc, st))).length, 0);
+        return `
+            <div class="card" style="margin-bottom:14px;">
+                <div class="card-header" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <h3 style="margin:0;font-size:15px;">세부공정 사진·설명</h3>
+                    <span style="font-size:.75rem;color:var(--text-muted);">등록 ${UIUtils.formatNumber(done)} / ${UIUtils.formatNumber(total)} · 여기서 등록한 사진과 설명을 프리셋 공정흐름도가 가져다 씁니다. (도장(B)는 비어 있으면 도장(A) 카드 사용)</span>
+                </div>
+                <div class="card-body" style="display:flex;flex-direction:column;gap:12px;">
+                    ${groups.map(g => `
+                        <div>
+                            <div style="font-weight:900;font-size:.84rem;margin-bottom:6px;">${String(g.pIdx + 1).padStart(2, '0')} ${_esc(g.proc)}</div>
+                            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">
+                                ${g.stations.map((st, sIdx) => {
+                                    const own = _pfOwnStationCard(g.proc, st);
+                                    const card = own || _pfStationCard(g.proc, st);
+                                    const photo = card && (card.photos || [])[0];
+                                    const lines = _pfDescLines(card && card.desc);
+                                    const inherited = !own && card;
+                                    return `
+                                    <button type="button" onclick="ProdStandardsModule.openProcessFlowStationModal(${g.pIdx}, ${sIdx})"
+                                        style="display:flex;flex-direction:column;text-align:left;border:1px solid ${_pfHasMedia(own) ? '#93c5fd' : 'var(--border-color)'};border-radius:8px;background:#fff;padding:0;overflow:hidden;cursor:pointer;">
+                                        <div style="height:86px;background:var(--bg-secondary);display:flex;align-items:center;justify-content:center;overflow:hidden;">
+                                            ${photo ? `<img src="${_esc(_pfPhotoSrc(photo))}" alt="" style="width:100%;height:100%;object-fit:cover;${inherited ? 'opacity:.55;' : ''}">`
+                                                    : `<span class="material-symbols-outlined" style="font-size:28px;color:#cbd5e1;">add_a_photo</span>`}
+                                        </div>
+                                        <div style="padding:6px 8px;">
+                                            <div style="font-weight:900;font-size:.8rem;">${_esc((card && card.title) || st)}</div>
+                                            <div style="font-size:.7rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${inherited ? '도장(A) 카드 사용' : lines.length ? _esc(lines[0]) : '설명 없음'}</div>
+                                        </div>
+                                    </button>`;
+                                }).join('')}
+                            </div>
+                        </div>`).join('')}
+                </div>
+            </div>`;
+    }
+
+    let _pfEdit = null;   // 편집 중인 세부공정 카드 { proc, station, title, desc, photos }
+
+    function _pfEditPhotosHtml() {
+        const photos = (_pfEdit && _pfEdit.photos) || [];
+        if (!photos.length) return `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);font-size:.8rem;padding:18px;">등록된 사진이 없습니다.</div>`;
+        return photos.map((u, i) => `
+            <div style="position:relative;border:1px solid var(--border-color);border-radius:6px;overflow:hidden;background:#fff;">
+                <img src="${_esc(_pfPhotoSrc(u))}" alt="" style="width:100%;height:120px;object-fit:cover;display:block;">
+                <div style="position:absolute;left:4px;top:4px;background:rgba(15,23,42,.7);color:#fff;font-size:.68rem;font-weight:800;border-radius:4px;padding:1px 6px;">${i === 0 ? '대표' : i === 1 ? '보조' : i + 1}</div>
+                <div style="display:flex;gap:4px;justify-content:flex-end;padding:4px;">
+                    <button type="button" class="btn btn-outline btn-sm" style="padding:1px 6px;" title="앞으로" ${i === 0 ? 'disabled' : ''} onclick="ProdStandardsModule.movePfStationPhoto(${i}, -1)"><span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">arrow_back</span></button>
+                    <button type="button" class="btn btn-outline btn-sm" style="padding:1px 6px;color:var(--accent-red);" title="삭제" onclick="ProdStandardsModule.removePfStationPhoto(${i})"><span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">delete</span></button>
+                </div>
+            </div>`).join('');
+    }
+
+    function _pfRefreshEditPhotos() {
+        const el = document.getElementById('pfStationPhotos');
+        if (el) el.innerHTML = _pfEditPhotosHtml();
+    }
+
+    function openProcessFlowStationModal(pIdx, sIdx) {
+        const g = _pfStationListByProcess()[pIdx];
+        const station = g && g.stations[sIdx];
+        if (!station) return;
+        const own = _pfOwnStationCard(g.proc, station);
+        const base = own || _pfStationCard(g.proc, station);   // 도장(B)는 도장(A) 내용을 초안으로 가져온다.
+        _pfEdit = {
+            proc: g.proc,
+            station,
+            title: (base && base.title) || station,
+            desc: (base && base.desc) || '',
+            photos: ((base && base.photos) || []).slice()
+        };
+        UIUtils.showModal(`세부공정 사진·설명 — ${_esc(g.proc)} › ${_esc(station)}`, `
+            <div style="display:flex;flex-direction:column;gap:12px;">
+                ${!own && base ? `<div style="font-size:.78rem;color:#1d4ed8;background:#eff6ff;border-radius:6px;padding:8px 10px;">도장(A) 카드 내용을 불러왔습니다. 저장하면 도장(B) 전용 카드로 따로 관리됩니다.</div>` : ''}
+                <div class="form-group">
+                    <label class="form-label">흐름도 표시명</label>
+                    <input class="form-input" id="pfStationTitle" value="${_esc(_pfEdit.title)}" placeholder="예: 원재료 수입검사">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">간략 설명 (한 줄에 한 항목)</label>
+                    <textarea class="form-input" id="pfStationDesc" rows="3" placeholder="예:&#10;포장상태, 라벨, 유효기간 확인&#10;시험성적서 입수 관리">${_esc(_pfEdit.desc)}</textarea>
+                </div>
+                <div>
+                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                        <label class="form-label" style="margin:0;">사진 (첫 번째가 대표, 두 번째는 흐름도에 겹쳐 표시)</label>
+                        <label class="btn btn-outline btn-sm" style="margin-left:auto;cursor:pointer;">
+                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">add_a_photo</span> 사진 추가
+                            <input type="file" accept="image/*" multiple style="display:none;" onchange="ProdStandardsModule.addPfStationPhotos(this)">
+                        </label>
+                    </div>
+                    <div id="pfStationPaste" tabindex="0" onpaste="ProdStandardsModule.pastePfStationPhoto(event)" style="border:1.5px dashed var(--border-color);border-radius:8px;padding:8px;outline:none;">
+                        <div id="pfStationPhotos" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">${_pfEditPhotosHtml()}</div>
+                        <div style="font-size:.72rem;color:var(--text-muted);text-align:center;margin-top:6px;">이 영역을 클릭한 뒤 Ctrl+V로 캡처 사진을 붙여넣을 수 있습니다.</div>
+                    </div>
+                </div>
+            </div>`, `
+            ${own ? `<button class="btn btn-outline" style="margin-right:auto;color:var(--accent-red);border-color:var(--accent-red);" onclick="ProdStandardsModule.deleteProcessFlowStationCard()">초기화</button>` : ''}
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="ProdStandardsModule.saveProcessFlowStationCard()">저장</button>`, 'lg');
+    }
+
+    async function _pfUploadPhotoFiles(files) {
+        if (!_pfEdit) return;
+        const imgs = Array.from(files || []).filter(f => f.type && f.type.startsWith('image/'));
+        if (!imgs.length) return;
+        UIUtils.toast(`사진 ${imgs.length}장 업로드 중...`, 'info');
+        for (const file of imgs) {
+            try {
+                const url = (typeof ApiClient !== 'undefined' && ApiClient.uploadPhoto)
+                    ? await ApiClient.uploadPhoto(file, 'process-flow')
+                    : await _blobToDataUrl(file);
+                if (_pfEdit) _pfEdit.photos.push(url);
+            } catch (e) {
+                UIUtils.toast('사진 업로드 실패: ' + (e && e.message || e), 'error');
+            }
+        }
+        _pfRefreshEditPhotos();
+    }
+
+    function addPfStationPhotos(input) {
+        const files = Array.from(input.files || []);
+        input.value = '';
+        _pfUploadPhotoFiles(files);
+    }
+
+    function pastePfStationPhoto(event) {
+        const files = Array.from(event.clipboardData?.files || []).filter(f => f.type && f.type.startsWith('image/'));
+        if (!files.length) return;
+        event.preventDefault();
+        _pfUploadPhotoFiles(files);
+    }
+
+    function movePfStationPhoto(i, dir) {
+        if (!_pfEdit) return;
+        const to = i + dir;
+        if (to < 0 || to >= _pfEdit.photos.length) return;
+        [_pfEdit.photos[i], _pfEdit.photos[to]] = [_pfEdit.photos[to], _pfEdit.photos[i]];
+        _pfRefreshEditPhotos();
+    }
+
+    function removePfStationPhoto(i) {
+        if (!_pfEdit) return;
+        _pfEdit.photos.splice(i, 1);
+        _pfRefreshEditPhotos();
+    }
+
+    async function saveProcessFlowStationCard() {
+        if (!_pfEdit) return;
+        const title = ((document.getElementById('pfStationTitle') || {}).value || '').trim() || _pfEdit.station;
+        const desc = ((document.getElementById('pfStationDesc') || {}).value || '').trim();
+        const own = _pfOwnStationCard(_pfEdit.proc, _pfEdit.station);
+        const payload = {
+            ...(own || {}),
+            _docKind: PROCESS_FLOW_STATION_KIND,
+            process: _pfEdit.proc,
+            station: _pfEdit.station,
+            title,
+            desc,
+            photos: _pfEdit.photos.slice(),
+            createdAt: own && own.createdAt ? own.createdAt : UIUtils.now(),
+            updatedAt: UIUtils.now()
+        };
+        if (own) await Storage.update(STORE, own.id, payload);
+        else await Storage.add(STORE, payload);
+        _pfEdit = null;
+        UIUtils.closeModal();
+        UIUtils.toast('세부공정 사진·설명이 저장되었습니다.', 'success');
+        _renderProcessFlowPresetPage();
+    }
+
+    async function deleteProcessFlowStationCard() {
+        if (!_pfEdit) return;
+        const own = _pfOwnStationCard(_pfEdit.proc, _pfEdit.station);
+        if (!own) return;
+        if (!confirm(`${_pfEdit.proc} › ${_pfEdit.station} 의 사진·설명을 초기화하시겠습니까?`)) return;
+        await Storage.remove(STORE, own.id);
+        _pfEdit = null;
+        UIUtils.closeModal();
+        UIUtils.toast('세부공정 사진·설명을 초기화했습니다.', 'success');
+        _renderProcessFlowPresetPage();
+    }
+
+    // ── 프리셋 공정흐름도 (번호 헤더 + 사진 + 설명 카드, 4열) ─────────────
+    const PF_CHART_COLS = 4;
+
+    const PF_CHART_CSS = `
+        .pf-chart { display:flex; flex-direction:column; gap:14px; font-family:'Pretendard','Malgun Gothic',sans-serif; color:#111827; }
+        .pf-chart-title { font-weight:900; font-size:18px; padding-bottom:6px; border-bottom:4px solid #f59e0b; display:flex; align-items:baseline; gap:10px; }
+        .pf-chart-title small { font-size:12px; color:#64748b; font-weight:700; }
+        .pf-row { display:flex; align-items:stretch; }
+        .pf-card, .pf-spacer { flex:1 1 0; min-width:0; }
+        .pf-card { display:flex; flex-direction:column; gap:6px; }
+        .pf-arrow { flex:0 0 30px; display:flex; align-items:center; justify-content:center; }
+        .pf-arrow svg { width:22px; height:90px; }
+        .pf-head { background:linear-gradient(180deg,#3b46ff,#1414d4); color:#fff; border-radius:7px; padding:7px 10px; display:flex; align-items:center; gap:8px; min-height:44px; box-sizing:border-box; }
+        .pf-no { width:28px; height:28px; border:2px solid #fff; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-size:15px; font-weight:900; flex-shrink:0; }
+        .pf-name { flex:1; text-align:center; font-weight:900; font-size:18px; letter-spacing:.5px; line-height:1.15; }
+        .pf-proc { font-size:10px; font-weight:800; background:rgba(255,255,255,.2); border-radius:4px; padding:1px 5px; white-space:nowrap; }
+        .pf-photo { border:1px solid #cbd5e1; height:200px; position:relative; background:#fff; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+        .pf-photo img.pf-main { max-width:94%; max-height:92%; object-fit:contain; }
+        .pf-photo img.pf-inset { position:absolute; right:6px; bottom:6px; width:46%; max-height:52%; object-fit:cover; border:2px solid #fff; box-shadow:0 2px 8px rgba(0,0,0,.35); }
+        .pf-photo .pf-empty { color:#94a3b8; font-size:12px; }
+        .pf-desc { border:1px solid #cbd5e1; min-height:58px; padding:6px 10px; font-size:14px; font-weight:800; line-height:1.45; display:flex; flex-direction:column; justify-content:center; box-sizing:border-box; }
+        .pf-desc div::before { content:'▪ '; }
+        .pf-desc .pf-none { color:#cbd5e1; font-weight:600; }
+        .pf-desc .pf-none::before { content:''; }
+    `;
+
+    function _pfChartSteps(t) {
+        return (t.steps || []).map(s => {
+            const card = _pfStationCard(s.process, s.station);
+            return {
+                process: s.process,
+                station: s.station,
+                title: (card && card.title) || s.station,
+                lines: _pfDescLines(card && card.desc),
+                photos: (card && card.photos) || []
+            };
+        });
+    }
+
+    function _pfCardHtml(step, no) {
+        const [main, inset] = step.photos;
+        return `
+            <div class="pf-card">
+                <div class="pf-head"><span class="pf-no">${no}</span><span class="pf-name">${_esc(step.title)}</span><span class="pf-proc">${_esc(step.process)}</span></div>
+                <div class="pf-photo">${main
+                    ? `<img class="pf-main" src="${_esc(_pfPhotoSrc(main))}" alt="">${inset ? `<img class="pf-inset" src="${_esc(_pfPhotoSrc(inset))}" alt="">` : ''}`
+                    : `<span class="pf-empty">사진 미등록</span>`}</div>
+                <div class="pf-desc">${step.lines.length ? step.lines.map(l => `<div>${_esc(l)}</div>`).join('') : `<div class="pf-none">설명 미등록</div>`}</div>
+            </div>`;
+    }
+
+    const PF_ARROW = `<div class="pf-arrow"><svg viewBox="0 0 22 90"><defs><linearGradient id="pfArrowG" x1="0" x2="1"><stop offset="0" stop-color="#dbeafe"/><stop offset="1" stop-color="#3b82f6"/></linearGradient></defs><path d="M2 8 L20 45 L2 82 Z" fill="url(#pfArrowG)" stroke="#93c5fd" stroke-width="1"/></svg></div>`;
+
+    // steps 를 PF_CHART_COLS 개씩 끊어 행으로 만든다. startNo 는 이 묶음의 첫 번호.
+    function _pfRowsHtml(steps, startNo) {
+        const rows = [];
+        for (let i = 0; i < steps.length; i += PF_CHART_COLS) {
+            const chunk = steps.slice(i, i + PF_CHART_COLS);
+            const cells = [];
+            chunk.forEach((s, j) => {
+                if (j > 0) cells.push(PF_ARROW);
+                cells.push(_pfCardHtml(s, startNo + i + j));
+            });
+            for (let k = chunk.length; k < PF_CHART_COLS; k++) cells.push(`<div class="pf-arrow"></div><div class="pf-spacer"></div>`);
+            rows.push(`<div class="pf-row">${cells.join('')}</div>`);
+        }
+        return rows.join('');
+    }
+
+    function _processFlowChartHtml(t) {
+        const steps = _pfChartSteps(t);
+        if (!steps.length) return `<div style="text-align:center;padding:30px;color:var(--text-muted);">등록된 세부공정이 없습니다.</div>`;
+        return `<div class="pf-chart">
+            <div class="pf-chart-title">${_esc(t.presetName || '공정 흐름도')}<small>${_esc(t.desc || '')}</small></div>
+            ${_pfRowsHtml(steps, 1)}
+        </div>`;
+    }
+
+    function printProcessFlowPreset(id) {
+        const t = _processFlowTemplates().find(x => x.id === id);
+        if (!t) return;
+        const steps = _pfChartSteps(t);
+        if (!steps.length) { UIUtils.toast('인쇄할 세부공정이 없습니다.', 'warning'); return; }
+        const perPage = PF_CHART_COLS * 2;   // A3 가로 한 장에 2행(8공정)
+        const pages = [];
+        for (let i = 0; i < steps.length; i += perPage) pages.push(steps.slice(i, i + perPage));
+        const win = window.open('', '_blank');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>공정 흐름도 - ${_esc(t.presetName || '')}</title>
+            <style>
+                ${PF_CHART_CSS}
+                /* A3 가로 기준. 크기는 용지 비율(vw/vh)로 맞춰 다른 용지에서도 깨지지 않게 한다. */
+                @page { size: A3 landscape; margin: 6mm; }
+                html,body { margin:0; padding:0; background:#fff; }
+                * { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                .pf-sheet { width:100vw; height:100vh; box-sizing:border-box; padding:1.5vh 1.2vw 6vh; display:flex; flex-direction:column; break-after:page; page-break-after:always; }
+                .pf-sheet.is-last { break-after:auto; page-break-after:auto; }
+                .pf-sheet .pf-chart { flex:1; gap:2vh; }
+                .pf-sheet .pf-chart-title { font-size:2.2vw; }
+                .pf-sheet .pf-chart-title small { font-size:1vw; }
+                .pf-sheet .pf-row { flex:1 1 0; min-height:0; }
+                .pf-sheet .pf-card { gap:.8vh; }
+                .pf-sheet .pf-head { min-height:6.5vh; }
+                .pf-sheet .pf-name { font-size:1.65vw; }
+                .pf-sheet .pf-no { width:2.1vw; height:2.1vw; font-size:1.1vw; }
+                .pf-sheet .pf-proc { font-size:.75vw; }
+                .pf-sheet .pf-photo { flex:1 1 0; height:auto; min-height:0; }
+                .pf-sheet .pf-desc { min-height:8vh; font-size:1.15vw; }
+                .pf-sheet .pf-arrow { flex-basis:2.4vw; }
+                .pf-sheet .pf-arrow svg { width:1.8vw; height:12vh; }
+            </style></head><body>${pages.map((chunk, pi) => `
+                <div class="pf-sheet${pi === pages.length - 1 ? ' is-last' : ''}"><div class="pf-chart">
+                    <div class="pf-chart-title">${_esc(t.presetName || '공정 흐름도')}<small>${_esc(t.desc || '')}${pages.length > 1 ? ` (${pi + 1}/${pages.length})` : ''}</small></div>
+                    ${_pfRowsHtml(chunk, pi * perPage + 1)}
+                </div></div>`).join('')}</body></html>`);
+        win.document.close();
+        win.focus();
+        const imgs = Array.from(win.document.querySelectorAll('img'));
+        Promise.all(imgs.map(img => img.complete ? null : new Promise(r => { img.onload = img.onerror = r; })))
+            .then(() => (typeof PrintDesign !== 'undefined' && PrintDesign.print) ? PrintDesign.print(win) : win.print());
     }
 
     function _pfmeaTemplates() {
@@ -14202,6 +14578,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _saveCustomStandardEdit,
         _deleteCustomStandard,
         _removeProcessStandardByTemplate,
+        getProcessStandardCatalog,
         _removeCommonProcessStandardMenuItem,
         _removeProcessStandardMenuItem,
         _resetProcessStandardMenuLayout,
@@ -14365,6 +14742,14 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         openProcessFlowPresetModal,
         saveProcessFlowPreset,
         openProcessFlowPresetDetail,
+        printProcessFlowPreset,
+        openProcessFlowStationModal,
+        addPfStationPhotos,
+        pastePfStationPhoto,
+        movePfStationPhoto,
+        removePfStationPhoto,
+        saveProcessFlowStationCard,
+        deleteProcessFlowStationCard,
         deleteProcessFlowPreset,
         openPfmeaUpload,
         importPfmeaFile,
@@ -21200,7 +21585,9 @@ var ProdSubMaterialsModule = (function() {
         ...PROCESS_EQUIPMENT_OPTIONS.map(x => x.category),
         '설비부품', '소모자재', '기타'
     ])];
-    const SELECTION_STANDARD_IMAGE_KEY = 'prod_sub_material_selection_standard_img_v1';
+    const SELECTION_STANDARD_IMAGE_KEY = 'prod_sub_material_selection_standard_img_v1';   // 옛 단일 IMG (app_config)
+    const SELECTION_STANDARD_FILES_KEY = 'prod_sub_material_selection_standard_files_v1'; // 이미지·PDF 목록 (개별 config 행)
+    const SELECTION_STANDARD_PDF_MAX_BYTES = 15 * 1024 * 1024;
     const CUSTOM_PROCESS_EQUIPMENT_KEY = 'prod_sub_material_process_equipment_v1';
     const PROCESS_MAP = {
         '사출공정': ['수입검사', '사출창고', '사출성형', '조립/포장'],
@@ -21211,7 +21598,8 @@ var ProdSubMaterialsModule = (function() {
 
     let _typePhotos = [];
     let _typePhotoAddMode = false;
-    let _selectionStandardImage = '';
+    let _selectionStandardFiles = [];          // [{ id, name, dataUrl }]
+    const _selectionStandardPdfPages = {};     // id → 렌더된 PNG 페이지 (화면 미리보기 캐시)
     let _customProcessEquipment = [];
 
     function _allProcessEquipmentOptions() {
@@ -21228,41 +21616,120 @@ var ProdSubMaterialsModule = (function() {
         `).join('');
     }
 
-    function _selectionStandardCardHtml() {
-        return `
-            <div class="card" style="margin-bottom:16px;" id="psmSelectionStandardCard">
-                <div class="card-header" style="display:flex;align-items:center;gap:8px;">
-                    <h4><span class="material-symbols-outlined">fact_check</span> 부자재 및 예비품 선정 기준서</h4>
-                    <span style="font-size:.76rem;color:#2563eb;background:#eff6ff;border-radius:999px;padding:3px 8px;font-weight:700;">IMG 기준</span>
-                    <button class="btn btn-outline btn-sm" onclick="ProdSubMaterialsModule.openProcessEquipmentModal()">
-                        <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">add</span> 공정/설비 추가
-                    </button>
-                    <button class="btn btn-outline btn-sm" onclick="ProdSubMaterialsModule.openSelectionStandardImageModal()">
-                        <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">upload_file</span> IMG 등록/교체
-                    </button>
-                </div>
-                <div class="card-body">
-                    <div style="font-size:.82rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5;">제조 관리 표준 형식의 이미지 기준서를 등록하고, 아래 첨부 리스트를 공정/설비 및 분류 선택 기준으로 사용합니다.</div>
-                    <div style="display:grid;grid-template-columns:minmax(280px,1fr) minmax(320px,1.2fr);gap:14px;align-items:start;">
-                        <div style="border:1px solid var(--border-color);border-radius:8px;min-height:150px;background:var(--bg-secondary);display:flex;align-items:center;justify-content:center;overflow:hidden;">
-                            ${_selectionStandardImage
-                                ? `<img src="${_selectionStandardImage}" alt="부자재 및 예비품 선정 기준서" style="max-width:100%;max-height:360px;object-fit:contain;cursor:zoom-in;" onclick="window.open(this.src,'_blank')">`
-                                : `<div style="text-align:center;color:var(--text-muted);font-size:.8rem;padding:28px;"><span class="material-symbols-outlined" style="font-size:32px;display:block;margin-bottom:6px;">image</span>등록된 IMG 기준서가 없습니다.<br>오른쪽 버튼으로 이미지 또는 캡처를 등록하세요.</div>`}
-                        </div>
-                        <div class="data-table-wrapper"><table class="data-table" style="min-width:100%;font-size:.8rem;"><thead><tr><th style="width:48px;">No</th><th>공정/설비</th><th>분류</th></tr></thead><tbody>${_selectionStandardRowsHtml()}</tbody></table></div>
-                    </div>
-                </div>
+    // 기준서 미리보기 영역 (메뉴 버튼 → 미리보기·편집 창의 왼쪽)
+    function _selectionStandardPreviewAreaHtml() {
+        return _selectionStandardFiles.length
+            ? `<div style="display:flex;flex-direction:column;gap:10px;">${_selectionStandardFiles.map((f, i) => _selectionStandardPreviewHtml(f, i)).join('')}</div>`
+            : `<div style="text-align:center;color:var(--text-muted);font-size:.84rem;padding:60px 20px;"><span class="material-symbols-outlined" style="font-size:40px;display:block;margin-bottom:8px;">picture_as_pdf</span>등록된 기준서 파일이 없습니다.<br>오른쪽 "파일 추가"에서 PDF 또는 이미지를 추가하세요.</div>`;
+    }
+
+    function _selectionStandardMenuSubText() {
+        return _selectionStandardFiles.length ? `PDF·IMG ${_selectionStandardFiles.length}건 · 미리보기/편집` : 'PDF·IMG 미리보기/편집';
+    }
+
+    function _isSelectionStandardPdf(dataUrl) {
+        return /^data:application\/pdf[;,]/i.test(String(dataUrl || ''));
+    }
+
+    function _selectionStandardPreviewHtml(f, i) {
+        const pdf = _isSelectionStandardPdf(f.dataUrl);
+        const head = `
+            <div style="display:flex;align-items:center;gap:6px;font-size:.76rem;color:var(--text-secondary);font-weight:600;">
+                <span class="material-symbols-outlined" style="font-size:16px;color:${pdf ? '#dc2626' : '#2563eb'};">${pdf ? 'picture_as_pdf' : 'image'}</span>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${i + 1}. ${_esc(f.name || (pdf ? 'PDF' : '이미지'))}</span>
+                <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;white-space:nowrap;" onclick="ProdSubMaterialsModule.openSelectionStandardFile('${_esc(f.id)}')">
+                    <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">open_in_new</span> 열기
+                </button>
             </div>`;
+        const body = pdf
+            ? `<div data-psm-std-pdf="${_esc(f.id)}" style="display:flex;flex-direction:column;gap:6px;min-height:60px;align-items:center;justify-content:center;color:var(--text-muted);font-size:.78rem;">PDF 불러오는 중…</div>`
+            : `<img src="${f.dataUrl}" alt="${_esc(f.name || '')}" style="max-width:100%;object-fit:contain;cursor:zoom-in;align-self:center;" onclick="ProdSubMaterialsModule.openSelectionStandardFile('${_esc(f.id)}')">`;
+        return `<div style="display:flex;flex-direction:column;gap:6px;background:#fff;border:1px solid var(--border-color);border-radius:6px;padding:8px;">${head}${body}</div>`;
+    }
+
+    // 카드 안의 PDF 자리표시를 PDF.js 로 그린 페이지 이미지로 채운다.
+    async function _renderSelectionStandardPdfPreviews() {
+        const slots = Array.from(document.querySelectorAll('[data-psm-std-pdf]'));
+        for (const slot of slots) {
+            const id = slot.getAttribute('data-psm-std-pdf');
+            const f = _selectionStandardFiles.find(x => x.id === id);
+            if (!f) continue;
+            try {
+                if (!_selectionStandardPdfPages[id]) {
+                    const lib = await UIUtils.loadPdfJs();
+                    const bytes = new Uint8Array(await (await fetch(f.dataUrl)).arrayBuffer());
+                    const pdf = await lib.getDocument({ data: bytes }).promise;
+                    try {
+                        const pages = [];
+                        for (let n = 1; n <= pdf.numPages; n++) {
+                            const page = await pdf.getPage(n);
+                            const base = page.getViewport({ scale: 1 });
+                            const viewport = page.getViewport({ scale: 1400 / Math.max(base.width, base.height) });
+                            const canvas = document.createElement('canvas');
+                            canvas.width = Math.floor(viewport.width);
+                            canvas.height = Math.floor(viewport.height);
+                            const ctx = canvas.getContext('2d');
+                            ctx.fillStyle = '#fff';
+                            ctx.fillRect(0, 0, canvas.width, canvas.height);
+                            await page.render({ canvasContext: ctx, viewport }).promise;
+                            pages.push(canvas.toDataURL('image/png'));
+                            canvas.width = canvas.height = 0;
+                        }
+                        _selectionStandardPdfPages[id] = pages;
+                    } finally {
+                        try { pdf.destroy(); } catch (e) {}
+                    }
+                }
+                if (!slot.isConnected) continue;
+                slot.style.minHeight = '';
+                slot.innerHTML = _selectionStandardPdfPages[id].map((src, p) =>
+                    `<img src="${src}" alt="${p + 1}페이지" style="max-width:100%;border:1px solid #e5e7eb;cursor:zoom-in;" onclick="ProdSubMaterialsModule.openSelectionStandardFile('${_esc(id)}')">`).join('');
+            } catch (e) {
+                console.warn('[부자재 기준서] PDF 미리보기 실패', e);
+                if (slot.isConnected) slot.innerHTML = 'PDF 미리보기를 불러오지 못했습니다. "열기"로 확인하세요.';
+            }
+        }
+    }
+
+    // 열린 미리보기·편집 창과 메뉴 버튼의 건수 표시를 갱신한다.
+    function _refreshSelectionStandardCard() {
+        const sub = document.getElementById('psmStdMenuSub');
+        if (sub) sub.textContent = _selectionStandardMenuSubText();
+        const preview = document.getElementById('psmStdPreview');
+        if (preview) preview.innerHTML = _selectionStandardPreviewAreaHtml();
+        const rows = document.getElementById('psmStdProcessRows');
+        if (rows) rows.innerHTML = _selectionStandardRowsHtml();
+        _refreshSelectionStandardFileList();
+        if (preview) _renderSelectionStandardPdfPreviews();
+    }
+
+    function openSelectionStandardFile(id) {
+        const f = _selectionStandardFiles.find(x => x.id === id);
+        if (!f) return;
+        // data: URL 은 새 탭에서 직접 열리지 않는 브라우저가 있어 blob URL 로 연다.
+        fetch(f.dataUrl).then(r => r.blob()).then(blob => {
+            const url = URL.createObjectURL(blob);
+            window.open(url, '_blank');
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        }).catch(() => UIUtils.toast('파일을 열 수 없습니다.', 'error'));
     }
 
     async function _loadSelectionStandardImage() {
-        try { _selectionStandardImage = (await Storage.getConfigValue(SELECTION_STANDARD_IMAGE_KEY)) || ''; } catch (e) { _selectionStandardImage = ''; }
+        try {
+            const doc = await Storage.getConfigDoc(SELECTION_STANDARD_FILES_KEY);
+            if (doc && Array.isArray(doc.files)) {
+                _selectionStandardFiles = doc.files.filter(f => f && f.dataUrl);
+            } else {
+                // 옛 단일 IMG 기준서가 있으면 첫 파일로 이어받는다.
+                const legacy = (await Storage.getConfigValue(SELECTION_STANDARD_IMAGE_KEY)) || '';
+                _selectionStandardFiles = legacy ? [{ id: 'legacy_img', name: '기존 IMG 기준서', dataUrl: legacy }] : [];
+            }
+        } catch (e) { _selectionStandardFiles = []; }
         try {
             const saved = await Storage.getConfigValue(CUSTOM_PROCESS_EQUIPMENT_KEY);
             _customProcessEquipment = Array.isArray(saved) ? saved.filter(x => x && x.process).map(x => ({ process: String(x.process).trim(), category: String(x.category || '기타').trim() })) : [];
         } catch (e) { _customProcessEquipment = []; }
-        const el = document.getElementById('psmSelectionStandardCard');
-        if (el) el.outerHTML = _selectionStandardCardHtml();
+        _refreshSelectionStandardCard();
     }
 
     function openProcessEquipmentModal() {
@@ -21272,7 +21739,7 @@ var ProdSubMaterialsModule = (function() {
                 <div class="form-group"><label class="form-label">분류 <span style="color:var(--accent-red)">*</span></label><select class="form-select" id="psmNewProcessEquipmentCategory">${CATEGORIES.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join('')}</select></div>
                 <div style="font-size:.78rem;color:var(--text-muted);">추가한 항목은 공정/설비 선택 목록과 선정 기준표에 반영되며, 새로고침 후에도 유지됩니다.</div>
             </div>`, `
-            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-secondary" onclick="ProdSubMaterialsModule.openSelectionStandardEditModal()">취소</button>
             <button class="btn btn-primary" onclick="ProdSubMaterialsModule.saveProcessEquipment()">추가</button>`, 'md');
     }
 
@@ -21283,45 +21750,149 @@ var ProdSubMaterialsModule = (function() {
         if (_allProcessEquipmentNames().includes(process)) { UIUtils.toast('이미 등록된 공정/설비입니다.', 'warning'); return; }
         _customProcessEquipment.push({ process, category });
         await Storage.setConfigValue(CUSTOM_PROCESS_EQUIPMENT_KEY, _customProcessEquipment);
-        UIUtils.closeModal();
-        const el = document.getElementById('psmSelectionStandardCard');
-        if (el) el.outerHTML = _selectionStandardCardHtml();
+        openSelectionStandardEditModal();   // 기준서 편집 창으로 돌아간다.
         onTypeMainFilterChange();
         UIUtils.toast('공정/설비가 추가되었습니다.', 'success');
     }
 
+    function _selectionStandardFileListHtml() {
+        if (!_selectionStandardFiles.length) {
+            return `<div style="text-align:center;color:var(--text-muted);font-size:.8rem;padding:14px;">등록된 파일이 없습니다.</div>`;
+        }
+        const last = _selectionStandardFiles.length - 1;
+        return _selectionStandardFiles.map((f, i) => {
+            const pdf = _isSelectionStandardPdf(f.dataUrl);
+            return `
+            <div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;background:var(--bg-secondary);">
+                <span class="material-symbols-outlined" style="font-size:20px;color:${pdf ? '#dc2626' : '#2563eb'};">${pdf ? 'picture_as_pdf' : 'image'}</span>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.84rem;">${i + 1}. ${_esc(f.name || (pdf ? 'PDF' : '이미지'))}</span>
+                <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;" title="열기" onclick="ProdSubMaterialsModule.openSelectionStandardFile('${_esc(f.id)}')"><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-4px;">open_in_new</span></button>
+                <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;" title="위로" ${i === 0 ? 'disabled' : ''} onclick="ProdSubMaterialsModule.moveSelectionStandardFile(${i}, -1)"><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-4px;">arrow_upward</span></button>
+                <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;" title="아래로" ${i === last ? 'disabled' : ''} onclick="ProdSubMaterialsModule.moveSelectionStandardFile(${i}, 1)"><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-4px;">arrow_downward</span></button>
+                <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px;color:var(--accent-red);" title="삭제" onclick="ProdSubMaterialsModule.removeSelectionStandardFile(${i})"><span class="material-symbols-outlined" style="font-size:16px;vertical-align:-4px;">delete</span></button>
+            </div>`;
+        }).join('');
+    }
+
+    function _refreshSelectionStandardFileList() {
+        const el = document.getElementById('psmSelectionStandardFileList');
+        if (el) el.innerHTML = _selectionStandardFileListHtml();
+    }
+
+    // 메뉴 「선정 기준서」 버튼: 첨부 파일 전체 보기. 「편집」을 누르면 파일 추가 창으로 간다.
     function openSelectionStandardImageModal() {
-        UIUtils.showModal('부자재 및 예비품 선정 기준서 — IMG 등록', `
-            <div id="psmSelectionStandardZone" tabindex="0" onpaste="ProdSubMaterialsModule.pasteSelectionStandardImage(event)" style="border:2px dashed var(--accent-blue);border-radius:10px;padding:34px 18px;text-align:center;color:var(--text-muted);cursor:text;outline:none;">
-                <span class="material-symbols-outlined" style="font-size:36px;color:var(--accent-blue);display:block;margin-bottom:8px;">content_paste</span>
-                이 영역을 클릭한 뒤 Ctrl+V로 기준서 이미지를 붙여넣거나<br>아래에서 이미지 파일을 선택하세요.
-                <div style="margin-top:14px;"><input type="file" id="psmSelectionStandardFile" accept="image/*" onchange="ProdSubMaterialsModule.selectSelectionStandardImage(event)"></div>
-            </div>
-            ${_selectionStandardImage ? `<div style="margin-top:12px;text-align:center;"><img src="${_selectionStandardImage}" style="max-width:100%;max-height:240px;border:1px solid var(--border-color);border-radius:6px;"></div>` : ''}`, `
-            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');
-        setTimeout(() => document.getElementById('psmSelectionStandardZone')?.focus(), 0);
+        UIUtils.showModal('<span class="material-symbols-outlined" style="vertical-align:-5px;">fact_check</span> 부자재 및 예비품 선정 기준서', `
+            <div id="psmStdPreview" style="border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);padding:10px;max-height:78vh;overflow:auto;">${_selectionStandardPreviewAreaHtml()}</div>`, `
+            <button class="btn btn-outline" onclick="ProdSubMaterialsModule.openSelectionStandardEditModal()">
+                <span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px;">edit</span> 편집
+            </button>
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'xxl');
+        _renderSelectionStandardPdfPreviews();
     }
 
-    function _saveSelectionStandardImage(file) {
-        if (!file || !file.type || !file.type.startsWith('image/')) { UIUtils.toast('이미지 파일만 등록할 수 있습니다.', 'warning'); return; }
-        const reader = new FileReader();
-        reader.onload = async e => {
-            _selectionStandardImage = String(e.target.result || '');
-            await Storage.setConfigValue(SELECTION_STANDARD_IMAGE_KEY, _selectionStandardImage);
-            UIUtils.closeModal();
-            const el = document.getElementById('psmSelectionStandardCard');
-            if (el) el.outerHTML = _selectionStandardCardHtml();
-            UIUtils.toast('IMG 기준서가 저장되었습니다.', 'success');
-        };
-        reader.readAsDataURL(file);
+    // 편집: 파일 추가·순서·삭제와 공정/설비 기준표
+    function openSelectionStandardEditModal() {
+        const sectionTitle = (icon, text) => `<div style="display:flex;align-items:center;gap:6px;font-weight:700;font-size:.86rem;margin-bottom:8px;color:var(--text-secondary);"><span class="material-symbols-outlined" style="font-size:17px;">${icon}</span>${text}</div>`;
+        UIUtils.showModal('부자재 및 예비품 선정 기준서 — 편집', `
+                <div style="display:flex;flex-direction:column;gap:16px;">
+                    <div>
+                        ${sectionTitle('upload_file', '파일 추가')}
+                        <div id="psmSelectionStandardZone" tabindex="0" onpaste="ProdSubMaterialsModule.pasteSelectionStandardImage(event)" style="border:2px dashed var(--accent-blue);border-radius:10px;padding:16px 12px;text-align:center;color:var(--text-muted);font-size:.8rem;line-height:1.5;cursor:text;outline:none;">
+                            PDF 또는 이미지 파일 선택 (여러 개 가능, PDF 15MB 이하)<br>이 영역 클릭 후 Ctrl+V로 캡처 붙여넣기
+                            <div style="margin-top:10px;"><input type="file" id="psmSelectionStandardFile" multiple accept="application/pdf,.pdf,image/*" onchange="ProdSubMaterialsModule.selectSelectionStandardImage(event)" style="max-width:100%;"></div>
+                        </div>
+                    </div>
+                    <div>
+                        ${sectionTitle('format_list_numbered', '등록된 파일 (표시 순서)')}
+                        <div id="psmSelectionStandardFileList" style="display:flex;flex-direction:column;gap:6px;">${_selectionStandardFileListHtml()}</div>
+                    </div>
+                    <div>
+                        <div style="display:flex;align-items:center;gap:8px;">
+                            ${sectionTitle('account_tree', '공정/설비 및 분류 기준')}
+                            <button class="btn btn-outline btn-sm" style="margin-left:auto;margin-bottom:8px;white-space:nowrap;" onclick="ProdSubMaterialsModule.openProcessEquipmentModal()">
+                                <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">add</span> 공정/설비 추가
+                            </button>
+                        </div>
+                        <div class="data-table-wrapper" style="max-height:34vh;overflow:auto;"><table class="data-table" style="min-width:100%;font-size:.8rem;"><thead><tr><th style="width:44px;">No</th><th>공정/설비</th><th>분류</th></tr></thead><tbody id="psmStdProcessRows">${_selectionStandardRowsHtml()}</tbody></table></div>
+                    </div>
+                </div>`, `
+            <button class="btn btn-secondary" onclick="ProdSubMaterialsModule.openSelectionStandardImageModal()">
+                <span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px;">visibility</span> 보기로 돌아가기
+            </button>
+            <button class="btn btn-primary" onclick="UIUtils.closeModal()">완료</button>`, 'lg');
     }
 
-    function selectSelectionStandardImage(event) { _saveSelectionStandardImage(event.target.files?.[0]); }
+    async function _persistSelectionStandardFiles() {
+        await Storage.setConfigDoc(SELECTION_STANDARD_FILES_KEY, { files: _selectionStandardFiles, updatedAt: new Date().toISOString() });
+        _refreshSelectionStandardCard();
+    }
+
+    function _readSelectionStandardFile(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = e => resolve(String(e.target.result || ''));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+        });
+    }
+
+    async function _addSelectionStandardFiles(files) {
+        const added = [];
+        for (const file of files) {
+            const isPdf = UIUtils.isPdfFile(file.type, file.name);
+            if (!isPdf && !String(file.type || '').startsWith('image/')) {
+                UIUtils.toast(`${file.name || '파일'}: PDF 또는 이미지 파일만 등록할 수 있습니다.`, 'warning');
+                continue;
+            }
+            if (isPdf && file.size > SELECTION_STANDARD_PDF_MAX_BYTES) {
+                UIUtils.toast(`${file.name}: PDF 파일은 15MB 이하만 등록할 수 있습니다.`, 'warning');
+                continue;
+            }
+            let dataUrl = await _readSelectionStandardFile(file);
+            // 확장자만 .pdf 이고 type 이 비어 있으면 octet-stream 으로 읽히므로 PDF로 고정한다.
+            if (isPdf) dataUrl = dataUrl.replace(/^data:[^;,]*/, 'data:application/pdf');
+            added.push({ id: Storage.generateId(), name: file.name || (isPdf ? 'PDF' : '캡처 이미지'), dataUrl });
+        }
+        if (!added.length) return;
+        _selectionStandardFiles = _selectionStandardFiles.concat(added);
+        await _persistSelectionStandardFiles();
+        UIUtils.toast(`기준서 파일 ${added.length}개가 추가되었습니다.`, 'success');
+    }
+
+    async function selectSelectionStandardImage(event) {
+        const input = event.target;
+        const files = Array.from(input.files || []);
+        input.value = '';
+        if (files.length) await _addSelectionStandardFiles(files);
+    }
+
     function pasteSelectionStandardImage(event) {
-        const file = Array.from(event.clipboardData?.files || []).find(f => f.type && f.type.startsWith('image/'));
-        if (!file) return;
+        const files = Array.from(event.clipboardData?.files || []).filter(f => (f.type && f.type.startsWith('image/')) || UIUtils.isPdfFile(f.type, f.name));
+        if (!files.length) return;
         event.preventDefault();
-        _saveSelectionStandardImage(file);
+        _addSelectionStandardFiles(files);
+    }
+
+    async function moveSelectionStandardFile(index, dir) {
+        const to = index + dir;
+        if (to < 0 || to >= _selectionStandardFiles.length) return;
+        const list = _selectionStandardFiles.slice();
+        [list[index], list[to]] = [list[to], list[index]];
+        _selectionStandardFiles = list;
+        await _persistSelectionStandardFiles();
+    }
+
+    function removeSelectionStandardFile(index) {
+        const f = _selectionStandardFiles[index];
+        if (!f) return;
+        // 확인창이 파일 관리 모달을 대체하므로 끝나면 다시 연다.
+        UIUtils.confirm(`"${f.name || '파일'}"을(를) 기준서에서 삭제할까요?`, async () => {
+            _selectionStandardFiles = _selectionStandardFiles.filter(x => x.id !== f.id);
+            delete _selectionStandardPdfPages[f.id];
+            await _persistSelectionStandardFiles();
+            UIUtils.toast('기준서 파일이 삭제되었습니다.', 'success');
+            openSelectionStandardEditModal();
+        }, () => openSelectionStandardEditModal());
     }
 
     function _typePhotoSectionHtml() {
@@ -21501,6 +22072,17 @@ var ProdSubMaterialsModule = (function() {
                 '<span style="font-size:0.92rem;font-weight:700;">부자재 등록</span>' +
                 '<span style="font-size:0.73rem;color:var(--text-muted);">분류·안전재고 관리</span>' +
                 '</span></button>' +
+                '<button type="button" onclick="ProdSubMaterialsModule.openSelectionStandardImageModal()"' +
+                ' style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;' +
+                'border:1.5px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);' +
+                'cursor:pointer;min-width:160px;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.06);">' +
+                '<span style="display:inline-flex;align-items:center;justify-content:center;' +
+                'width:42px;height:42px;border-radius:10px;flex-shrink:0;background:var(--bg-secondary);">' +
+                '<span class="material-symbols-outlined" style="font-size:24px;color:var(--text-muted);">fact_check</span></span>' +
+                '<span style="display:flex;flex-direction:column;gap:2px;">' +
+                '<span style="font-size:0.92rem;font-weight:700;">선정 기준서</span>' +
+                '<span id="psmStdMenuSub" style="font-size:0.73rem;color:var(--text-muted);">' + _selectionStandardMenuSubText() + '</span>' +
+                '</span></button>' +
                 '</div>' +
                 '<div style="display:flex;gap:8px;flex-shrink:0;">' +
                 '<button class="btn btn-primary btn-sm" onclick="ProdSubMaterialsModule.openAddModal()"><span class="material-symbols-outlined">add_circle</span> 입출고 등록</button>' +
@@ -21535,7 +22117,6 @@ var ProdSubMaterialsModule = (function() {
         const filterBar = container.querySelector('.filter-bar');
         if (!filterBar) return;
         filterBar.insertAdjacentHTML('beforebegin', `
-            ${_selectionStandardCardHtml()}
             <div class="card" style="margin-bottom:16px;">
                 <div class="card-header">
                     <h4><span class="material-symbols-outlined">inventory_2</span> 부자재 등록 LIST</h4>
@@ -22110,6 +22691,10 @@ var ProdSubMaterialsModule = (function() {
         openSelectionStandardImageModal,
         selectSelectionStandardImage,
         pasteSelectionStandardImage,
+        openSelectionStandardEditModal,
+        openSelectionStandardFile,
+        moveSelectionStandardFile,
+        removeSelectionStandardFile,
         openHistory,
         openAddModal,
         saveNew,

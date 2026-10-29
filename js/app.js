@@ -81,7 +81,7 @@ const App = (function() {
                 ['prod-standards', 'prod-conditions', 'paint-mix', 'prod-sub-materials',
                  'prod-quality', 'quality-performance', 'limit-samples', 'prod-spc',
                  'spc-color', 'spc-film', 'spc-gloss', 'prod-equipment'],
-                'js/modules/production_mgmt_v91.js?v=337',
+                'js/modules/production_mgmt_v91.js?v=340',
                 function() {
                     Router.registerModule('prod-standards',
                         (typeof ProdStandardsModule !== 'undefined') ? ProdStandardsModule
@@ -299,6 +299,8 @@ const App = (function() {
     function registerModules() {
         Router.registerModule('dashboard', DashboardModule);
         Router.registerModule('status-monitor', StatusMonitorModule);
+        Router.registerModule('status-monitor-config', StatusMonitorConfigModule);
+        Router.registerModule('document-library', DocumentLibraryModule);
         Router.registerModule('board', BoardModule);
         Router.registerModule('production-plan', ProductionPlanModule);
         Router.registerModule('equipment-oee', EquipmentOeeModule);

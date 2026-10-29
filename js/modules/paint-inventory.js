@@ -399,16 +399,40 @@ const PaintInventoryModule = (function() {
         return insp ? (_toIsoDate(insp.expDate) || '') : '';
     }
 
-    /** 유효기한이 지난 LOT이면 만료일(YYYY-MM-DD), 아니면 ''. 만료 도료는 배합실로 출고할 수 없다. */
+    function _todayIso() {
+        return (UIUtils.today && UIUtils.today()) || new Date().toISOString().slice(0, 10);
+    }
+
+    /** 만료 LOT 특채(조건부 사용 승인) — LOT 입고 기록에 저장된 가장 최근 승인. 없으면 null. */
+    function _lotConcession(matId, lotKey) {
+        const key = String(lotKey || '').trim();
+        if (!matId || !key) return null;
+        let best = null;
+        (Storage.getAll(STORE) || []).forEach(function(r) {
+            if (!r || r.type === '출고' || r.materialId !== matId) return;
+            if (String(r.prodLot || r.lotNo || '').trim() !== key) return;
+            const c = r.expiryConcession;
+            if (c && c.until && (!best || String(c.approvedAt || '') > String(best.approvedAt || ''))) best = c;
+        });
+        return best;
+    }
+
+    /** 특채 승인이 오늘 기준 유효하면 승인 정보, 아니면 null */
+    function _activeConcession(matId, lotKey) {
+        const c = _lotConcession(matId, lotKey);
+        return c && String(c.until) >= _todayIso() ? c : null;
+    }
+
+    /** 유효기한이 지난 LOT이면 만료일(YYYY-MM-DD), 아니면 ''. 만료 도료는 배합실로 출고할 수 없다(유효한 특채 승인 시 허용). */
     function _expiredLotDate(matId, lotKey) {
         const exp = _lotExpDate(matId, lotKey);
         if (!exp) return '';
-        const todayIso = (UIUtils.today && UIUtils.today()) || new Date().toISOString().slice(0, 10);
-        return exp < todayIso ? exp : '';
+        if (exp >= _todayIso()) return '';
+        return _activeConcession(matId, lotKey) ? '' : exp;
     }
 
     function _toastExpiredBlocked(lotKey, exp) {
-        UIUtils.toast(`유효기한이 만료된 LOT(${lotKey}, 만료일 ${exp})은 배합실로 출고할 수 없습니다. 보관 LOT 표의 [폐기]로 폐기 처리하세요.`, 'error');
+        UIUtils.toast(`유효기한이 만료된 LOT(${lotKey}, 만료일 ${exp})은 배합실로 출고할 수 없습니다. 도료 상세의 보관 LOT 표에서 [폐기] 또는 [특채]로 처리하세요.`, 'error');
     }
 
     /** LOT 키에 연결된 수입검사 ID — 입고 스탬프 → LOT/제조일 매칭 */
@@ -1454,12 +1478,20 @@ const PaintInventoryModule = (function() {
             ? activeLots.map(l => {
                 let expHtml = '-';
                 let isExpired = false;
+                const concession = _lotConcession(matId, l.balanceKey || l.prodLot);
+                const concessionActive = !!(concession && String(concession.until) >= _todayIso());
                 if (l.expDate) {
                     const exp = new Date(l.expDate); exp.setHours(0, 0, 0, 0);
                     const diff = Math.round((exp - today) / 86400000);
                     isExpired = diff < 0;
                     const color = diff < 0 ? 'var(--accent-red)' : diff <= 30 ? 'var(--accent-orange,#f59e0b)' : 'var(--accent-green)';
                     expHtml = `<span style="color:${color};font-weight:600;">${l.expDate} (${diff < 0 ? '만료' : diff + '일 남음'})</span>`;
+                    if (isExpired && concession) {
+                        const cTitle = `특채 승인 ${concession.approvedBy || ''} · ${concession.approvedDate || ''} · ${concession.reason || ''}`.replace(/"/g, '&quot;');
+                        expHtml += concessionActive
+                            ? `<div title="${cTitle}" style="margin-top:2px;font-size:0.72rem;font-weight:700;color:#c2410c;">특채 ~${concession.until} 사용 가능</div>`
+                            : `<div title="${cTitle}" style="margin-top:2px;font-size:0.72rem;color:var(--text-muted);">특채 기한(${concession.until}) 경과</div>`;
+                    }
                 }
                 const prodLotEsc = (l.prodLot || '').replace(/'/g, "\\'");
                 const lotNoEsc   = (l.lotNo   || '').replace(/'/g, "\\'");
@@ -1474,9 +1506,11 @@ const PaintInventoryModule = (function() {
                 const outCol = asChild
                     ? `<td style="text-align:center;padding:4px 8px;white-space:nowrap;color:var(--text-muted);font-size:0.72rem;">조회</td>`
                     : `<td style="text-align:center;padding:4px 8px;white-space:nowrap;">
-                            ${isExpired && canEditStock ? `<button type="button" title="유효기한이 만료된 도료 — 폐기 처리"
+                            ${isExpired ? `<button type="button" title="유효기한이 만료된 도료 — 폐기 처리"
                                 onclick="event.stopPropagation(); PaintInventoryModule._openDetailDispose('${matId}','${outKeyEsc}','${lotNoEsc}',${l.qty},'${outLabelEsc}')"
-                                style="font-size:0.7rem;border:1px solid #b91c1c;border-radius:4px;padding:2px 6px;margin-right:4px;background:#b91c1c;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap;">폐기</button>` : ''}${adjustBtn}<span style="font-size:0.7rem;background:#fee2e2;color:#dc2626;border-radius:4px;padding:2px 6px;white-space:nowrap;">출고</span>
+                                style="font-size:0.7rem;border:1px solid #b91c1c;border-radius:4px;padding:2px 6px;margin-right:4px;background:#b91c1c;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap;">폐기</button>` : ''}${isExpired && !concessionActive ? `<button type="button" title="유효기한이 만료된 도료 — 품질 확인 후 기한을 정해 조건부 사용 승인"
+                                onclick="event.stopPropagation(); PaintInventoryModule._openExpiryConcession('${matId}','${outKeyEsc}','${lotNoEsc}',${l.qty},'${outLabelEsc}')"
+                                style="font-size:0.7rem;border:1px solid #d97706;border-radius:4px;padding:2px 6px;margin-right:4px;background:#d97706;color:#fff;font-weight:700;cursor:pointer;white-space:nowrap;">특채</button>` : ''}${adjustBtn}<span style="font-size:0.7rem;background:#fee2e2;color:#dc2626;border-radius:4px;padding:2px 6px;white-space:nowrap;">출고</span>
                         </td>`;
                 return `
                     <tr${asChild ? '' : ` style="cursor:pointer;" title="클릭하여 출고 목록에 추가"
@@ -1703,7 +1737,7 @@ const PaintInventoryModule = (function() {
         if (!mat) { UIUtils.toast('도료 정보를 찾을 수 없습니다.', 'error'); return; }
 
         const expiredOn = _expiredLotDate(matId, prodLot || lotNo);
-        if (expiredOn) { _toastExpiredBlocked(displayLot || prodLot || lotNo, expiredOn); return; }
+        if (expiredOn) { _openExpiredLotAction(matId, prodLot, lotNo, currentQty, displayLot, expiredOn); return; }
 
         const todayStr = UIUtils.today();
         const qtyMax   = Number(currentQty) || 0;
@@ -1813,10 +1847,120 @@ const PaintInventoryModule = (function() {
         loadData();
     }
 
+    // ── 유효기한 만료 LOT 처리 선택 (폐기 / 특채) ───────────────────────────
+    // 만료 LOT 행을 클릭하면 출고 대신 처리 방법을 고르게 한다.
+    function _openExpiredLotAction(matId, prodLot, lotNo, currentQty, displayLot, expiredOn) {
+        const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === matId);
+        const lotLabel = displayLot || prodLot || lotNo || '-';
+        const esc = v => String(v || '').replace(/'/g, "\\'");
+        const args = `'${matId}','${esc(prodLot)}','${esc(lotNo)}',${Number(currentQty) || 0},'${esc(lotLabel)}'`;
+        const last = _lotConcession(matId, prodLot || lotNo);
+        const canEdit = _canEditPaintStock();
+        UIUtils.showModal(
+            `<span class="material-symbols-outlined" style="vertical-align:middle;color:#b91c1c;">event_busy</span> 유효기한 만료 LOT 처리`,
+            `<div style="margin-bottom:12px;padding:10px 14px;background:rgba(185,28,28,0.08);border:1px solid #fca5a5;border-radius:8px;font-size:0.85rem;color:#7f1d1d;">
+                <strong>${mat ? mat.name : ''}</strong> · 제조 LOT <strong style="font-family:monospace;">${lotLabel}</strong> · 만료일 <strong>${expiredOn}</strong>
+                <div style="margin-top:4px;font-size:0.78rem;">만료 LOT은 그대로 배합실·외주처로 출고할 수 없습니다. 아래 중 하나로 처리하세요.</div>
+                ${last ? `<div style="margin-top:4px;font-size:0.78rem;">이전 특채: ~${last.until} (${last.approvedBy || '-'}) — 기한 경과</div>` : ''}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:0.85rem;">
+                <div><strong style="color:#b91c1c;">폐기</strong> — 재고에서 차감하고 폐기 사유를 입출고 이력에 남깁니다.</div>
+                <div><strong style="color:#d97706;">특채 (조건부 사용 승인)</strong> — 품질 확인(점도·도막 시험 등) 결과를 근거로 사용 기한을 정해 승인하면, 그 기한까지 출고할 수 있습니다.</div>
+            </div>
+            ${canEdit ? '' : `<div style="margin-top:12px;padding:8px 12px;background:var(--bg-secondary);border-radius:8px;font-size:0.8rem;color:var(--text-secondary);">
+                폐기·특채는 <strong>도료 창고 입력 권한</strong>이 있는 사용자(관리자 등)만 처리할 수 있습니다. 권한자에게 처리를 요청하세요.</div>`}`,
+            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>
+             ${canEdit ? `<button class="btn btn-primary" style="background:#d97706;border-color:#d97706;" onclick="UIUtils.closeModal(); PaintInventoryModule._openExpiryConcession(${args})">특채 승인</button>
+             <button class="btn btn-primary" style="background:#b91c1c;border-color:#b91c1c;" onclick="UIUtils.closeModal(); PaintInventoryModule._openDetailDispose(${args})">폐기</button>` : ''}`
+        );
+    }
+
+    // ── 유효기한 만료 도료 특채 (조건부 사용 승인) ──────────────────────────
+    // 승인 정보는 해당 LOT 입고 기록(expiryConcession)에 남긴다. 재고 수량은 바뀌지 않는다.
+    // 승인 기한까지는 _expiredLotDate()가 만료로 보지 않아 출고 리스트업·출고 완료가 허용된다.
+    function _openExpiryConcession(matId, prodLot, lotNo, currentQty, displayLot) {
+        if (!_canEditPaintStock()) { UIUtils.toast('특채 승인은 도료 창고 입력 권한이 있는 사용자(관리자 등)만 할 수 있습니다.', 'warning'); return; }
+        const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === matId);
+        if (!mat) { UIUtils.toast('도료 정보를 찾을 수 없습니다.', 'error'); return; }
+        const key = prodLot || lotNo || '';
+        const exp = _lotExpDate(matId, key) || '-';
+        const today = _todayIso();
+        const d = new Date(today); d.setDate(d.getDate() + 30);
+        const defUntil = d.toISOString().slice(0, 10);
+        const loginUser = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? (AuthModule.getCurrentUser() || {}) : {};
+        UIUtils.showModal(
+            `<span class="material-symbols-outlined" style="vertical-align:middle;color:#d97706;">verified</span> 만료 도료 특채 승인`,
+            `<div style="margin-bottom:12px;padding:10px 14px;background:rgba(217,119,6,0.08);border:1px solid #fcd34d;border-radius:8px;font-size:0.85rem;color:#7c2d12;">
+                <strong>${mat.name}</strong> · 제조 LOT <strong style="font-family:monospace;">${displayLot || key || '-'}</strong> · 현재 재고 <strong>${UIUtils.formatNumber(Number(currentQty) || 0)} 개</strong> · 원 유효기한 <strong>${exp}</strong>
+                <div style="margin-top:4px;font-size:0.78rem;">품질 확인 결과 사용 가능한 경우에만 승인하세요. 승인 기한이 지나면 다시 출고가 막힙니다.</div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">승인 일자 <span style="color:var(--accent-red)">*</span></label>
+                    <input type="date" class="form-input" id="concessionDate" value="${today}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">특채 사용 기한 <span style="color:var(--accent-red)">*</span></label>
+                    <input type="date" class="form-input" id="concessionUntil" value="${defUntil}" min="${today}">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">승인자</label>
+                    <input type="text" class="form-input" id="concessionBy" value="${(loginUser.displayName || loginUser.username || '').replace(/"/g, '&quot;')}">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">사용 조건 (선택)</label>
+                    <input type="text" class="form-input" id="concessionCond" placeholder="예: 하도 전용, 신규 LOT과 혼합 금지">
+                </div>
+            </div>
+            <div class="form-group">
+                <label class="form-label">품질 확인 내용 / 특채 사유 <span style="color:var(--accent-red)">*</span></label>
+                <input type="text" class="form-input" id="concessionReason" placeholder="예: 점도·도막 외관·밀착 시험 이상 없음, 공급사 사용 가능 회신">
+            </div>`,
+            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+             <button class="btn btn-primary" style="background:#d97706;border-color:#d97706;" onclick="PaintInventoryModule._saveExpiryConcession('${matId}','${String(key).replace(/'/g, "\\'")}')">특채 승인</button>`
+        );
+    }
+
+    async function _saveExpiryConcession(matId, lotKey) {
+        if (!_canEditPaintStock()) { UIUtils.toast('특채 승인은 도료 창고 입력 권한이 있는 사용자(관리자 등)만 할 수 있습니다.', 'warning'); return; }
+        const val = id => ((document.getElementById(id) || {}).value || '').trim();
+        const approvedDate = val('concessionDate');
+        const until = val('concessionUntil');
+        const reason = val('concessionReason');
+        const approvedBy = val('concessionBy');
+        const condition = val('concessionCond');
+        if (!approvedDate || !until) { UIUtils.toast('승인 일자와 특채 사용 기한을 입력하세요.', 'warning'); return; }
+        if (until < _todayIso()) { UIUtils.toast('특채 사용 기한은 오늘 이후여야 합니다.', 'warning'); return; }
+        if (!reason) { UIUtils.toast('품질 확인 내용 / 특채 사유를 입력하세요.', 'warning'); return; }
+        const key = String(lotKey || '').trim();
+        const targets = (Storage.getAll(STORE) || []).filter(r => r && r.type !== '출고' && r.materialId === matId
+            && String(r.prodLot || r.lotNo || '').trim() === key);
+        if (!targets.length) { UIUtils.toast('이 LOT의 입고 기록을 찾을 수 없어 특채를 저장할 수 없습니다.', 'error'); return; }
+        const concession = {
+            until, approvedDate, approvedBy, reason, condition,
+            originalExpDate: _lotExpDate(matId, key) || '',
+            approvedAt: new Date().toISOString()
+        };
+        await Storage.executeTransaction(targets.map(r => {
+            const prev = Array.isArray(r.expiryConcessionHistory) ? r.expiryConcessionHistory : [];
+            return {
+                store: STORE, op: 'update', id: r.id,
+                data: { expiryConcession: concession, expiryConcessionHistory: prev.concat([concession]) }
+            };
+        }));
+        UIUtils.toast(`특채 승인 — ${until}까지 출고할 수 있습니다.`, 'success');
+        UIUtils.closeModal(); // 특채 모달
+        UIUtils.closeModal(); // 상세 팝업
+        loadData();
+        setTimeout(() => showPaintDetail(matId), 150);
+    }
+
     // ── 유효기한 만료 도료 폐기 ─────────────────────────────────────────────
     // 폐기 수량만큼 출고(adjust·disposal) 기록을 남겨 재고에서 차감하고 사유를 이력에 보존한다.
     function _openDetailDispose(matId, prodLot, lotNo, currentQty, displayLot) {
-        if (!_canEditPaintStock()) { UIUtils.toast('도료 창고 입력 권한이 있는 사용자만 폐기 처리할 수 있습니다.', 'warning'); return; }
+        if (!_canEditPaintStock()) { UIUtils.toast('폐기 처리는 도료 창고 입력 권한이 있는 사용자(관리자 등)만 할 수 있습니다. 권한자에게 요청하세요.', 'warning'); return; }
         const mat = (Storage.getAll(MATERIALS_STORE) || []).find(m => m.id === matId);
         if (!mat) { UIUtils.toast('도료 정보를 찾을 수 없습니다.', 'error'); return; }
         const qtyNow = Number(currentQty) || 0;
@@ -2542,6 +2686,10 @@ const PaintInventoryModule = (function() {
             });
             const isOutsourcing = item.destination === OUTSOURCING_DEST && !!item.outsourcingName;
             const recId = Storage.generateId();
+            // 만료 LOT을 특채로 출고하면 이력에 특채 근거를 남긴다
+            const lotExp = _lotExpDate(item.materialId, item.prodLot);
+            const concession = lotExp && lotExp < _todayIso() ? _activeConcession(item.materialId, item.prodLot) : null;
+            const concessionMemo = concession ? `[특채 ~${concession.until}] ${concession.reason || ''}`.trim() : '';
             txOps.push({
                 store: STORE,
                 op: 'add',
@@ -2550,7 +2698,8 @@ const PaintInventoryModule = (function() {
                     date,
                     destination: isOutsourcing ? OUTSOURCING_DEST : undefined,
                     outsourcingName: isOutsourcing ? item.outsourcingName : undefined,
-                    memo: item.memo || undefined,
+                    memo: [concessionMemo, item.memo].filter(Boolean).join(' · ') || undefined,
+                    expiryConcession: concession || undefined,
                     type: '출고',
                     materialId: item.materialId,
                     lotNo: item.prodLot,
@@ -5887,6 +6036,8 @@ const PaintInventoryModule = (function() {
         _openDetailOutgoing,
         _openDetailDispose,
         _saveDetailDispose,
+        _openExpiryConcession,
+        _saveExpiryConcession,
         _saveDetailOutgoing,
         _onDetailOutDestChange,
         _openDetailAdjust,

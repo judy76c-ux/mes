@@ -167,6 +167,11 @@ var JigLayoutModule = (function () {
                   padding:3px 10px;border-radius:20px;white-space:nowrap;">
               ● 저장되지 않음
             </span>
+            <button class="btn btn-outline btn-sm" onclick="JigLayoutModule.printLayout()"
+                    style="color:#0891b2;border-color:#0891b2;"
+                    title="현장 게시용 A3 인쇄">
+              <span class="material-symbols-outlined" style="font-size:15px;">print</span> 인쇄
+            </button>
             <button class="btn btn-primary btn-sm" onclick="JigLayoutModule.saveLayout()">
               <span class="material-symbols-outlined">save</span> 저장
             </button>
@@ -972,8 +977,215 @@ var JigLayoutModule = (function () {
     }
 
     /* ══════════════════════════════════════
+       현장 게시용 인쇄 (A3 가로)
+       다른 창고 레이아웃(사출·도료)과 같은 인쇄 양식을 쓴다 —
+       공용 테두리/로고(PrintDesign) + 상단 제목 + 배치도 비율 축소.
+    ══════════════════════════════════════ */
+    function printLayout() {
+        const pw = window.open('', '_blank', 'width=1000,height=800');
+        if (!pw) {
+            alert('팝업이 차단되었습니다.\n브라우저 팝업 허용 후 다시 시도하세요.');
+            return;
+        }
+
+        /* 저장된 제목 박스는 배치도에서 빼고 용지 상단 제목으로 올린다. */
+        const layoutBoxes = _boxes.filter(b => b.id !== 'title');
+        const titleBox = _getBox('title');
+        const printTitle = _esc(titleBox ? titleBox.label : DEFAULT_BOXES[0].label);
+        const titleFont = Number(titleBox && titleBox.fontSize) || 17;
+        const titleBold = titleBox ? titleBox.bold !== false : true;
+
+        const boxesHtml = layoutBoxes.map(b => {
+            const border = (b.borderColor === 'transparent')
+                ? 'none'
+                : `2px solid ${b.borderColor || BOX_BORDER}`;
+            const labelHtml = _esc(b.label).replace(/\n/g, '<br>');
+            return `<div style="
+                position:absolute;
+                left:${b.x}px; top:${b.y}px;
+                width:${b.w}px; height:${b.h}px;
+                background:${b.color || BOX_COLOR};
+                border:${border};
+                border-radius:4px;
+                display:flex; align-items:center; justify-content:center;
+                box-sizing:border-box;
+                overflow:hidden;">
+              <span style="
+                color:${b.textColor || BOX_TEXT};
+                font-size:${b.fontSize || 13}px;
+                font-weight:${b.bold ? '700' : '500'};
+                text-align:center;
+                padding:2px 4px;
+                white-space:pre-line;
+                line-height:1.3;
+                word-break:break-word;">${labelHtml}</span>
+            </div>`;
+        }).join('');
+
+        /* 브라우저의 "배경 그래픽" 설정이 꺼져 있어도 칸 색이 나오도록 SVG로 한 번 더 깔아준다. */
+        const paintSvg = `<svg aria-hidden="true" style="position:absolute;top:0;left:0;
+            width:${CANVAS_W}px;height:${CANVAS_H}px;overflow:visible;pointer-events:none;">
+            ${layoutBoxes.map(b => {
+                const fill = b.color || BOX_COLOR;
+                const stroke = b.borderColor === 'transparent' ? 'none' : (b.borderColor || BOX_BORDER);
+                return `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="4"
+                    fill="${fill}" stroke="${stroke}" stroke-width="2"/>`;
+            }).join('')}
+        </svg>`;
+
+        /* A3 가로(420×297mm, 96dpi)에 맞춘 축소 비율.
+           세로는 제목(아래 끝 11%)과 하단 로고(위 끝 88%) 사이만 쓴다 — 넘으면 맨 아래 칸이 로고에 가린다. */
+        const PRINT_SCALE = Math.min(420 / 25.4 * 96 * 0.88 / CANVAS_W,
+                                     297 / 25.4 * 96 * 0.74 / CANVAS_H).toFixed(4);
+
+        const today = new Date().toLocaleDateString('ko-KR',
+            { year:'numeric', month:'2-digit', day:'2-digit' });
+
+        pw.document.write(`<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>지그보관창고 레이아웃 — 현장 게시용</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body, #canvasInner, #canvasInner * {
+    -webkit-print-color-adjust:exact !important;
+    print-color-adjust:exact !important;
+  }
+  body {
+    font-family:'맑은 고딕','Malgun Gothic','Apple SD Gothic Neo',sans-serif;
+    background:#f1f5f9;
+    display:flex; flex-direction:column; align-items:center;
+    padding:10px 12px 16px;
+    min-height:100vh;
+  }
+  /* A3 가로 한 장에 테두리까지 맞춘다. 다른 용지를 골라도 같은 비율로 축소된다. */
+  @page { size:A3 landscape; margin:0; }
+  .print-paper {
+    position:relative;
+    width:min(96vw, calc((100vh - 110px) * 420 / 297), 1587px);
+    aspect-ratio:420 / 297;
+    container-type:inline-size;
+    background:#fff;
+    overflow:hidden;
+    box-shadow:0 4px 20px rgba(0,0,0,0.15);
+  }
+  .mes-print-frame-svg {
+    position:absolute; inset:0; width:100%; height:100%;
+    pointer-events:none; z-index:0;
+  }
+  .mes-print-logo {
+    position:absolute; left:35%; bottom:3.8%; width:30%; height:8%;
+    display:flex; align-items:center; justify-content:center;
+    background:#fff; overflow:hidden; z-index:11;
+  }
+  .mes-print-logo img { display:block; position:relative; top:25%; width:100%; height:100%; object-fit:contain; }
+  .print-title {
+    position:absolute; left:15%; top:5.2%; width:70%; height:5.8%;
+    display:flex; align-items:center; justify-content:center;
+    color:${titleBox ? titleBox.textColor || '#0f172a' : '#0f172a'};
+    font-size:${Math.round(titleFont * 22 / 17)}px; font-size:${(titleFont * 2 / 17).toFixed(3)}cqw;
+    font-weight:${titleBold ? 700 : 500}; text-align:center;
+    white-space:nowrap; overflow:hidden; letter-spacing:0.02em;
+    background:#fff; border:1px solid #d8dee7; border-radius:7px;
+    z-index:2;
+  }
+  #scaleWrap {
+    position:absolute; left:50%; top:49.5%;
+    width:${CANVAS_W}px; height:${CANVAS_H}px;
+    transform-origin:center center;
+    overflow:hidden; z-index:1;
+  }
+  #canvasInner {
+    position:absolute; top:0; left:0;
+    width:${CANVAS_W}px; height:${CANVAS_H}px;
+    background:#fff;
+  }
+  .top-bar {
+    width:100%; max-width:${CANVAS_W}px;
+    display:flex; justify-content:space-between; align-items:center;
+    margin-bottom:8px;
+    font-size:12px; color:#64748b;
+    background:#fff; border:1px solid #e2e8f0; border-radius:6px;
+    padding:6px 12px;
+  }
+  .footer-bar {
+    width:100%; max-width:${CANVAS_W}px;
+    display:flex; justify-content:space-between; align-items:center;
+    margin-top:10px;
+    font-size:11px; color:#94a3b8;
+  }
+  .btn-print {
+    padding:9px 32px;
+    background:#0891b2; color:#fff; border:none; border-radius:6px;
+    font-size:14px; font-weight:700; cursor:pointer;
+    box-shadow:0 2px 8px rgba(8,145,178,0.3);
+    letter-spacing:0.3px;
+  }
+  .btn-print:hover { background:#0e7490; }
+  @media print {
+    html, body { width:420mm; height:297mm; background:#fff !important; overflow:hidden; }
+    body { padding:0; display:block; min-height:0; zoom:1 !important; }
+    .no-print { display:none !important; }
+    .print-paper {
+      width:420mm !important; height:297mm !important;
+      min-width:420mm !important; min-height:297mm !important;
+      box-shadow:none !important; page-break-after:avoid; break-after:avoid;
+    }
+    #scaleWrap {
+      width:${CANVAS_W}px !important; height:${CANVAS_H}px !important;
+      transform:translate(-50%,-50%) scale(${PRINT_SCALE}) !important;
+    }
+    #canvasInner { transform:none !important; background:#fff !important; }
+  }
+</style>
+</head>
+<body>
+
+  <div class="top-bar no-print">
+    <span>🖨&nbsp; 인쇄 버튼을 누르거나 <kbd>Ctrl+P</kbd> 를 사용하세요</span>
+    <span>${today} 출력</span>
+  </div>
+
+  <div class="print-paper" data-mes-print-design="manual">
+    ${PrintDesign.frameMarkup(true)}
+    <div class="print-title">${printTitle}</div>
+    <div id="scaleWrap">
+      <div id="canvasInner">${paintSvg}${boxesHtml}</div>
+    </div>
+    ${PrintDesign.logoMarkup()}
+  </div>
+
+  <div class="footer-bar no-print">
+    <span>지그보관창고 &nbsp;LAY-OUT</span>
+    <button class="btn-print" onclick="window.print()">
+      🖨 &nbsp;인쇄 / PDF 저장
+    </button>
+    <span>출력일: ${today}</span>
+  </div>
+
+<script>
+(function() {
+  var CW = ${CANVAS_W}, CH = ${CANVAS_H};
+  function applyScale() {
+    var paper = document.querySelector('.print-paper');
+    var scale = Math.min(paper.clientWidth * 0.88 / CW,
+                         paper.clientHeight * 0.74 / CH, 1);
+    document.getElementById('scaleWrap').style.transform =
+      'translate(-50%,-50%) scale(' + scale + ')';
+  }
+  applyScale();
+  window.addEventListener('resize', applyScale);
+})();
+<\/script>
+</body>
+</html>`);
+        pw.document.close();
+    }
+
+    /* ══════════════════════════════════════
        공개 API
     ══════════════════════════════════════ */
-    return { init, render, addBox, dupBox, delBox, saveLayout, resetLayout, goBack, _propChange, toggleSnap };
+    return { init, render, addBox, dupBox, delBox, saveLayout, resetLayout, goBack, printLayout, _propChange, toggleSnap };
 
 })();

@@ -697,6 +697,17 @@ const DashboardModule = (function() {
        현황 모니터(TV) 슬라이드 — 내용이 있는 화면만 자동으로 순환
     ══════════════════════════════════════════════════════════ */
     const TV_SLIDE_SEC = 12;          // 화면당 노출 시간(초)
+    const TV_MONITOR_SLIDES = [
+        { id:'shipping-production', label:'출하 · 생산' },
+        { id:'quality-results', label:'품질 실적' },
+        { id:'jig-life', label:'지그 수명 현황' },
+        { id:'incoming-inspection', label:'금일 수입검사' },
+        { id:'warehouse-moves', label:'금일 창고 입출고' },
+        { id:'alerts', label:'경보 · 미입력' },
+        { id:'fifo', label:'선입선출 위반' },
+        { id:'notifications', label:'알림 발송 현황' },
+        { id:'improvements', label:'개선활동 · 우수사원' }
+    ];
     let _tvTimer = null, _tvClock = null, _tvIndex = 0, _tvSlides = [], _tvElapsed = 0;
 
     function _tvHasContent(slide) {
@@ -1183,12 +1194,13 @@ const DashboardModule = (function() {
 
     function _initTvSlides() {
         const stage = document.getElementById('dashTvStage'); if (!stage) return;
+        const embedded = !!stage.closest('#smRunStage');
         _renderTvContent();
         _syncFullscreenBtn();
         document.addEventListener('fullscreenchange', _syncFullscreenBtn);
         const all = Array.from(stage.querySelectorAll('.dash-tv-slide'));
         all.forEach(function(sl) { sl.classList.toggle('is-empty', !_tvHasContent(sl)); });
-        _tvSlides = all.filter(function(sl) { return !sl.classList.contains('is-empty'); });
+        _tvSlides = embedded ? all : all.filter(function(sl) { return !sl.classList.contains('is-empty'); });
         if (!_tvSlides.length) _tvSlides = all.slice(0, 1);
 
         const dots = document.getElementById('dashTvDots');
@@ -1200,10 +1212,12 @@ const DashboardModule = (function() {
                 d.addEventListener('click', function() { _tvShow(i); });
             });
         }
-        _tvShow(0);
+        const requested = embedded ? stage.closest('#smRunStage').dataset.monitorSlideId : '';
+        const selectedIndex = requested ? _tvSlides.findIndex(sl => sl.dataset.monitorSlide === requested) : -1;
+        _tvShow(selectedIndex >= 0 ? selectedIndex : 0);
 
         if (_tvTimer) clearInterval(_tvTimer);
-        _tvTimer = setInterval(function() {
+        _tvTimer = embedded ? null : setInterval(function() {
             if (!document.body.classList.contains('monitor-mode')) { clearInterval(_tvTimer); _tvTimer = null; return; }
             if (document.body.classList.contains('dash-tv-paused')) return;
             _tvElapsed += 0.2;
@@ -1221,8 +1235,10 @@ const DashboardModule = (function() {
         _tvClock = setInterval(paintClock, 10000);
 
         // 조작: 클릭 = 일시정지 / 방향키·PageUp·PageDown = 페이지 이동
-        stage.onclick = function() { document.body.classList.toggle('dash-tv-paused'); };
-        _bindTvKeysOnce();
+        if (!embedded) {
+            stage.onclick = function() { document.body.classList.toggle('dash-tv-paused'); };
+            _bindTvKeysOnce();
+        }
     }
 
     let _tvKeysBound = false;
@@ -1231,7 +1247,8 @@ const DashboardModule = (function() {
         _tvKeysBound = true;
         document.addEventListener('keydown', function(e) {
             // 현황 모니터 화면이 떠 있을 때만, 입력 중에는 동작하지 않음
-            if (!document.getElementById('dashTvStage')) return;
+            const stage = document.getElementById('dashTvStage');
+            if (!stage || stage.closest('#smRunStage')) return;
             const tag = (e.target && e.target.tagName) || '';
             if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || (e.target && e.target.isContentEditable)) return;
             switch (e.key) {
@@ -1314,7 +1331,7 @@ const DashboardModule = (function() {
             </header>
 
             <div class="dash-tv-stage" id="dashTvStage">
-                <section class="dash-tv-slide" data-slide="출하 · 생산">
+                <section class="dash-tv-slide" data-slide="출하 · 생산" data-monitor-slide="shipping-production">
                     <div id="dashExecutiveSummary" class="dash-executive-summary"></div>
                     <div class="dash-monitor-grid dash-pair-grid">
                         <div class="dash-monitor-panel"><div class="dash-section-heading compact"><div><span class="dash-section-kicker">01 / SHIPPING</span><h2>금일 출하 계획</h2></div></div><div id="dashShippingSummary"></div></div>
@@ -1322,7 +1339,7 @@ const DashboardModule = (function() {
                     </div>
                 </section>
 
-                <section class="dash-tv-slide" data-slide="품질 실적" data-keep="1">
+                <section class="dash-tv-slide" data-slide="품질 실적" data-monitor-slide="quality-results" data-keep="1">
                     <div id="dashTvQualityKpi" class="dash-executive-summary"></div>
                     <div class="dash-tv-chart-wrap">
                         <div class="dash-monitor-section dash-tv-chart">
@@ -1340,7 +1357,7 @@ const DashboardModule = (function() {
                     </div>
                 </section>
 
-                <section class="dash-tv-slide" data-slide="지그 수명 현황" data-keep="1">
+                <section class="dash-tv-slide" data-slide="지그 수명 현황" data-monitor-slide="jig-life" data-keep="1">
                     <div class="dash-tv-chart-wrap">
                         <div class="dash-monitor-section dash-tv-chart">
                             <div class="dash-section-heading compact"><div><span class="dash-section-kicker">CHART 5 / TODAY JIG</span><h2>금일 생산 품목 지그 수명</h2></div><span class="dash-section-note">도장-A · 도장-B</span></div>
@@ -1353,11 +1370,11 @@ const DashboardModule = (function() {
                     </div>
                 </section>
 
-                <section class="dash-tv-slide" data-slide="금일 수입검사">
+                <section class="dash-tv-slide" data-slide="금일 수입검사" data-monitor-slide="incoming-inspection">
                     <div class="dash-monitor-panel"><div class="dash-section-heading compact"><div><span class="dash-section-kicker">03 / INCOMING</span><h2>금일 수입검사 현황</h2></div></div><div id="dashTvIncomingTable" class="dash-tv-table-wrap"></div></div>
                 </section>
 
-                <section class="dash-tv-slide" data-slide="금일 창고 입출고">
+                <section class="dash-tv-slide" data-slide="금일 창고 입출고" data-monitor-slide="warehouse-moves">
                     <div class="dash-monitor-grid dash-pair-grid">
                         <div class="dash-monitor-panel"><div class="dash-section-heading compact"><div><span class="dash-section-kicker">04A / INJECTION</span><h2>사출 자재 입출고</h2></div></div><div id="dashTvInjMoves" class="dash-tv-table-wrap"></div></div>
                         <div class="dash-monitor-panel"><div class="dash-section-heading compact"><div><span class="dash-section-kicker">04B / PAINT</span><h2>도료 입고</h2></div></div><div id="dashTvPaintMoves" class="dash-tv-table-wrap"></div></div>
@@ -1372,19 +1389,19 @@ const DashboardModule = (function() {
                     <div id="dashWarehouseSummary" class="dash-warehouse-grid"></div>
                 </div>
 
-                <section class="dash-tv-slide" data-slide="경보 · 미입력">
+                <section class="dash-tv-slide" data-slide="경보 · 미입력" data-monitor-slide="alerts">
                     <div id="dashAlertRow" style="display:none;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;"></div>
                 </section>
 
-                <section class="dash-tv-slide" data-slide="선입선출 위반">
+                <section class="dash-tv-slide" data-slide="선입선출 위반" data-monitor-slide="fifo">
                     <section class="dash-monitor-section"><div class="dash-section-heading compact"><div><span class="dash-section-kicker">08 / FIFO</span><h2>선입선출 위반 (사출 · 도료)</h2></div><span class="dash-section-note">구 LOT 잔량 · 신 LOT 선소진</span></div><div id="dashTvFifo" class="dash-tv-table-wrap"></div></section>
                 </section>
 
-                <section class="dash-tv-slide dash-tv-notify" data-slide="알림 발송 현황">
+                <section class="dash-tv-slide dash-tv-notify" data-slide="알림 발송 현황" data-monitor-slide="notifications">
                     <section class="dash-monitor-section dash-notification-section"><div class="dash-section-heading compact"><div><span class="dash-section-kicker">07 / NOTIFICATIONS</span><h2>알림 발송 현황</h2></div><span class="dash-section-note">대상 · 사유 · 발송시각</span></div><div id="dashNotificationSummary"></div></section>
                 </section>
 
-                <section class="dash-tv-slide" data-slide="개선활동 · 우수사원">
+                <section class="dash-tv-slide" data-slide="개선활동 · 우수사원" data-monitor-slide="improvements">
                     <div id="dashImprovementTiles"></div>
                 </section>
 
@@ -3102,6 +3119,7 @@ const DashboardModule = (function() {
 
     return {
         render,
+        getMonitorSlides: function() { return TV_MONITOR_SLIDES.map(slide => ({...slide})); },
         resetLayout,
         autoArrangeLayout,
         toggleFullscreen,

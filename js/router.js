@@ -119,6 +119,8 @@ const Router = (function() {
     const PAGE_TITLES = {
         'dashboard': '대시보드',
         'status-monitor': '현황 모니터',
+        'status-monitor-config': '현황 모니터 구성',
+        'document-library': '문서 자료함',
         'production-plan': '생산 계획 지시서',
         'equipment-oee': '설비종합효율(OEE)',
         'injection-incoming': '사출 입고',
@@ -544,7 +546,7 @@ const Router = (function() {
             // 현황 모니터 버튼은 대시보드(및 모니터 화면 자체)에서만 노출
             monitorBtn.style.display = (monitorPage || pageName === 'dashboard') ? '' : 'none';
             monitorBtn.classList.toggle('active', monitorPage);
-            monitorBtn.title = monitorPage ? '대시보드로 돌아가기' : '현황 모니터 보기';
+            monitorBtn.title = monitorPage ? '대시보드로 돌아가기' : '현황 모니터 구성';
             const monitorLabel = monitorBtn.querySelector('.status-monitor-label');
             const monitorIcon = monitorBtn.querySelector('.material-symbols-outlined');
             if (monitorLabel) monitorLabel.textContent = monitorPage ? '대시보드' : '현황 모니터';
@@ -629,6 +631,24 @@ const Router = (function() {
             return;
         }
         _renderModuleNow(pageName, contentArea);
+    }
+
+    // 현황 모니터처럼 현재 페이지를 바꾸지 않고 다른 모듈을 별도 영역에
+    // 표시해야 하는 화면에서 사용하는 렌더러.
+    async function renderPageInto(pageName, target) {
+        if (!target) return false;
+        if (_lazyPageMap[pageName]) await _ensureBundleLoaded(_lazyPageMap[pageName]);
+        if (!modules[pageName] || typeof modules[pageName].render !== 'function') {
+            target.innerHTML = '<div class="empty-state"><h4>페이지를 불러올 수 없습니다.</h4><p>' + (PAGE_TITLES[pageName] || pageName) + '</p></div>';
+            return false;
+        }
+        target.innerHTML = '';
+        try { await modules[pageName].render(target); return true; }
+        catch (err) {
+            console.error(`[${pageName}] embedded render error:`, err);
+            target.innerHTML = '<div class="empty-state"><span class="material-symbols-outlined">error</span><h4>페이지 표시 오류</h4><p>' + String(err.message || err) + '</p></div>';
+            return false;
+        }
     }
 
     function _photoStoresForPage(pageName) {
@@ -884,9 +904,7 @@ const Router = (function() {
                     setHidden(false);
                     if (typeof Router !== 'undefined' && Router.navigate) Router.navigate('dashboard');
                 } else {
-                    document.body.classList.add('monitor-mode');
-                    setHidden(true);
-                    if (typeof Router !== 'undefined' && Router.navigate) Router.navigate('status-monitor');
+                    if (typeof Router !== 'undefined' && Router.navigate) Router.navigate('status-monitor-config');
                 }
             });
         }
@@ -1036,6 +1054,7 @@ const Router = (function() {
     return {
         init: init,
         registerModule: registerModule,
+        renderPageInto: renderPageInto,
         registerLazy: registerLazy,
         ensureLazyLoaded: ensureLazyLoaded,
         navigate: navigate,

@@ -70,6 +70,8 @@ const AuthModule = (function () {
     const ALL_PAGES = [
         { id:'dashboard',                label:'대시보드',          group:'공용' },
         { id:'status-monitor',           label:'현황 모니터',        group:'공용' },
+        { id:'status-monitor-config',    label:'현황 모니터 구성',    group:'공용' },
+        { id:'document-library',          label:'문서 자료함',        group:'공정품질' },
         { id:'board',                    label:'게시판',            group:'공용' },
         { id:'incoming-overview',         label:'수입검사 현황',      group:'수입검사' },
         { id:'injection-incoming',        label:'사출 입고',          group:'수입검사' },
@@ -594,7 +596,7 @@ const AuthModule = (function () {
 
     /* 역할 × 페이지 접근 허용 여부 */
     function isPageAccessGranted(roleKey, pageId) {
-        if (pageId === 'dashboard' || pageId === 'status-monitor') return true;
+        if (pageId === 'dashboard' || pageId === 'status-monitor' || pageId === 'status-monitor-config' || pageId === 'document-library') return true;
         // 구 도장작업 페이지 → A/B 중 하나라도 있으면 허용
         if (pageId === 'painting-work') {
             return isPageAccessGranted(roleKey, 'painting-work-a') || isPageAccessGranted(roleKey, 'painting-work-b');
