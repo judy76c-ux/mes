@@ -33,7 +33,7 @@ const AuthModule = (function () {
         'missing_inbound_a', 'missing_inbound_b',
         'unentered_work_a', 'unentered_work_b',
         'overdue_inbound_a', 'overdue_inbound_b',
-        'laser_inbound', 'paint_out',
+        'laser_inbound', 'paint_out', 'paint_concession', 'paint_concession_req',
         'paint_mix_a', 'paint_mix_b',
         'quality_cs', 'laser_jig'
     ];
@@ -1600,6 +1600,8 @@ const AuthModule = (function () {
         if (kind === 'laser_inbound') return 'laser_inbound';
         if (kind === 'laser_jig' || kind === 'laser_jig_life') return 'laser_jig';
         if (kind === 'paint_out') return 'paint_out';
+        if (kind === 'paint_concession') return 'paint_concession';
+        if (kind === 'paint_concession_req') return 'paint_concession_req';
         if (kind === 'paint_mix_b') return 'paint_mix_b';
         if (kind === 'paint_mix_a' || kind === 'paint_mix' || kind === 'paint_mix_missing') return 'paint_mix_a';
         if (kind === 'quality_cs' || kind === 'pq_data' || kind === 'prod_quality') return 'quality_cs';
@@ -1623,6 +1625,8 @@ const AuthModule = (function () {
         if (key === 'laser_inbound') return '레이져 입고 확인 대기';
         if (key === 'laser_jig') return '도장 지그 조치 (레이져 품목)';
         if (key === 'paint_out') return '도료 창고 출고';
+        if (key === 'paint_concession') return '만료 도료 특채 승인';
+        if (key === 'paint_concession_req') return '만료 도료 특채 승인 요청';
         if (key === 'paint_mix_b') return '도료 사용 미등록 (도장-B)';
         if (key === 'paint_mix_a') return '도료 사용 미등록 (도장-A)';
         if (key === 'quality_cs') return '초중종물 DATA 미입력';
@@ -1656,6 +1660,10 @@ const AuthModule = (function () {
             text = '레이져 공정 품목에 쓰는 도장 지그가 수명 90%에 도달하거나 초과하면 지정한 사용자에게 알림이 갑니다. 도장 지그 수명관리의 「조치 필요」와 같습니다.';
         } else if (key === 'paint_out') {
             text = '도료 창고에서 출고 완료하면 지정한 사용자에게 알림이 갑니다.';
+        } else if (key === 'paint_concession_req') {
+            text = '유효기한이 만료된 도료 LOT의 특채(조건부 사용) 승인 요청이 등록되면 지정한 품질 담당자에게 알림이 갑니다. 지정하지 않으면 품질 관리자 역할 전체에게 갑니다.';
+        } else if (key === 'paint_concession') {
+            text = '유효기한이 만료된 도료 LOT을 특채(조건부 사용) 승인하면 지정한 사용자에게 알림이 갑니다. 특채 사용 기한·사용 조건·품질 확인 내용이 함께 전달됩니다.';
         } else if (key === 'paint_mix_a' || key === 'paint_mix_b') {
             const line = key === 'paint_mix_b' ? '도장-B' : '도장-A';
             text = line + ' 도장 작업 실적이 등록되면 도료사용등록이 필요한 건으로 지정한 사용자에게 알림이 갑니다. 도장-A / 도장-B 수신자는 따로 지정합니다.';
