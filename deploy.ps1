@@ -87,6 +87,7 @@ $RemoteBackup = "$BackupRoot/$Stamp"
 $FrontendItems = @(
     "index.html",
     "404.html",
+    "assets/equipment",
     "assets/print-design",
     "css",
     "js",
@@ -181,6 +182,9 @@ fi
 if [ -d "$WEB_ROOT/assets/print-design" ]; then
   cp -a "$WEB_ROOT/assets/print-design" "$REMOTE_BACKUP/web/assets/"
 fi
+if [ -d "$WEB_ROOT/assets/equipment" ]; then
+  cp -a "$WEB_ROOT/assets/equipment" "$REMOTE_BACKUP/web/assets/"
+fi
 
 if [ -d "$APP_ROOT/api-server" ]; then
   for item in server.js package.json Dockerfile; do
@@ -202,6 +206,10 @@ done
 if [ -d "$PWD/assets/print-design" ]; then
   mkdir -p "$WEB_ROOT/assets/print-design"
   cp -a "$PWD/assets/print-design/." "$WEB_ROOT/assets/print-design/"
+fi
+if [ -d "$PWD/assets/equipment" ]; then
+  mkdir -p "$WEB_ROOT/assets/equipment"
+  cp -a "$PWD/assets/equipment/." "$WEB_ROOT/assets/equipment/"
 fi
 
 if [ -d "$PWD/api-server" ]; then

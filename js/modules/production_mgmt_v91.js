@@ -35158,6 +35158,29 @@ var ProdEquipmentModule = (function() {
                     </div>
                     <div style="margin-top:10px;font-size:.75rem;color:var(--text-muted);">P: 체인 피치(38.10 mm) · Z: 스프로킷 이수(20T) · Dp: 피치원 지름 · Rp: 피치원 반지름</div>
                 </div>
+                <div style="margin-top:14px;padding:16px;border:1px solid var(--border-color);border-radius:10px;background:var(--bg-primary);">
+                    <h5 style="margin:0 0 12px;font-size:.95rem;display:flex;align-items:center;gap:6px;">
+                        <span class="material-symbols-outlined" style="font-size:19px;color:var(--accent-blue);">architecture</span>
+                        구동부 모터–감속기 풀리 및 스프로킷 CAD 도면
+                    </h5>
+                    <div style="display:grid;grid-template-columns:minmax(300px,1.15fr) minmax(240px,.85fr);gap:14px;align-items:center;">
+                        <div style="border:1px solid #334155;border-radius:8px;overflow:hidden;background:#050505;text-align:center;">
+                            <img src="assets/equipment/conveyor-drive-cad.png?v=1" alt="컨베이어 구동부 모터, 감속기 풀리 및 스프로킷 CAD 도면 캡처"
+                                style="display:block;width:100%;max-height:560px;object-fit:contain;margin:auto;">
+                        </div>
+                        <div style="font-size:.8rem;line-height:1.75;">
+                            <div style="font-weight:850;margin-bottom:7px;">도면 확인 항목</div>
+                            <div>• 모터측 풀리 유효지름: <b>97 mm</b></div>
+                            <div>• 감속기측 풀리 유효지름: <b>197 mm</b></div>
+                            <div>• 동력풀리 비율: <b>97 ÷ 197 = 0.49</b></div>
+                            <div>• 감속기 감속비: <b>60 : 1</b></div>
+                            <div>• 스프로킷: <b>20T, 체인 피치 38.10 mm</b></div>
+                            <div>• 피치원 지름: <b>243.55 mm</b></div>
+                            <div>• 피치원 반지름: <b>121.78 mm ≒ 도면 122 mm</b></div>
+                            <div style="margin-top:10px;padding:9px;border-radius:7px;background:var(--bg-secondary);color:var(--text-muted);">CAD 캡처를 통해 모터–감속기 구동부 배치, 풀리 결합 위치 및 스프로킷 치수를 확인합니다.</div>
+                        </div>
+                    </div>
+                </div>
                 <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
                     <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorFormulaStandard()">
                         <span class="material-symbols-outlined">save</span>기준서 저장
