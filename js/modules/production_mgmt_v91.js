@@ -1,4 +1,4 @@
-﻿﻿/**
+/**
  * 생산 관리 모듈 (작업조건 관리, 초중종물 관리, 설비관리)
  */
 
@@ -30934,9 +30934,12 @@ var ProdEquipmentModule = (function() {
     };
 
     const CONVEYOR_LINE_DEFAULTS = {
-        '도장A라인': { rpm: 370, jigInterval: 150 },
-        '도장B라인': { rpm: 320, jigInterval: 900 }
+        '도장A라인': { rpm: 600, jigInterval: 150 },
+        '도장B라인': { rpm: 330, jigInterval: 900 }
     };
+    const CONVEYOR_DATA_REVISION = 2;
+    const CONVEYOR_SECTIONS_CONFIG_KEY = 'conveyor_sections_v1';
+    let _conveyorSectionsLoaded = false;
     const CONVEYOR_LINES = Object.keys(CONVEYOR_LINE_DEFAULTS);
     const CONVEYOR_COMBINED = 'A·B 통합';
     const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v3';
@@ -30960,61 +30963,107 @@ var ProdEquipmentModule = (function() {
         pi: 3.14,
         pulleyRatio: 197 / 97,
         reducerRatio: 60,
-        shaftRatio: 1.628
+        shaftRatio: 1.668
     };
 
     const CONVEYOR_SECTIONS = {
         '도장A라인': [
             { group:'투입/전처리', name:'로딩', distance:4321 },
             { group:'투입/전처리', name:'제전 #1', distance:1800 },
-            { group:'투입/전처리', name:'-', distance:508 },
+            { group:'투입/전처리', name:'Setting', distance:508 },
             { group:'Booth #1', name:'robot #1', distance:2250 },
             { group:'Booth #1', name:'robot #2', distance:2250 },
-            { group:'Setting IR #1', name:'F/Time', distance:6595 },
+            { group:'Setting IR #1', name:'IR #1', distance:6593 },
             { group:'Booth #2', name:'robot #3', distance:2400 },
-            { group:'Booth #2', name:'-', distance:1258 },
+            { group:'Booth #2', name:'Setting', distance:1258 },
             { group:'Booth #3', name:'robot #4', distance:2400 },
-            { group:'Setting IR #2', name:'Flash Off Time', distance:20756 },
-            { group:'투입/전처리', name:'제전 #2', distance:1800 },
-            { group:'투입/전처리', name:'Setting', distance:543 },
+            { group:'Setting IR #2', name:'IR #2-1', distance:20756 },
+            { group:'Setting IR #2', name:'제전 #2', distance:1800 },
+            { group:'Setting IR #2', name:'IR #2-2', distance:643 },
             { group:'Booth #4', name:'robot #5', distance:2400 },
-            { group:'Booth #4', name:'setting', distance:1258 },
+            { group:'Booth #4', name:'IR #2', distance:1258 },
             { group:'Booth #5', name:'robot #6', distance:2400 },
-            { group:'Setting IR #3', name:'Setting Time', distance:4895 },
-            { group:'UV', name:'UV', distance:3520 },
+            { group:'Setting IR #3', name:'setting #1', distance:2325 },
+            { group:'Setting IR #3', name:'IR #3', distance:1600 },
+            { group:'Setting IR #3', name:'setting #2', distance:1112 },
+            { group:'UV', name:'UV', distance:2700 },
             { group:'Main 건조로 IR', name:'#4', distance:5570 },
             { group:'Main 건조로 IR', name:'#5', distance:8501 },
             { group:'Main 건조로 IR', name:'#6', distance:15253 },
             { group:'Main 건조로 IR', name:'#7', distance:29136 },
             { group:'Main 건조로 IR', name:'#8', distance:24546 },
-            { group:'배출', name:'냉각', distance:19115 },
+            { group:'배출', name:'냉각', distance:14887 },
             { group:'배출', name:'언로딩', distance:1831 },
             { group:'배출', name:'구동부', distance:3302 }
         ],
         '도장B라인': [
             { group:'투입/전처리', name:'로딩', distance:5418 },
             { group:'투입/전처리', name:'제전 #1', distance:1800 },
+            { group:'투입/전처리', name:'Setting', distance:643 },
             { group:'Booth #1', name:'robot #1', distance:2400 },
-            { group:'Booth #1', name:'-', distance:1258 },
+            { group:'Booth #1', name:'Setting', distance:1258 },
             { group:'Booth #2', name:'robot #2', distance:2400 },
-            { group:'Setting IR #1', name:'F.O.T', distance:7461 },
-            { group:'Booth', name:'신규', distance:4500 },
-            { group:'Setting IR #1', name:'F.O.T', distance:9097 },
-            { group:'Booth #3', name:'robot #3', distance:2400 },
-            { group:'Setting IR #2', name:'F.O.T', distance:6415 },
-            { group:'Booth #4', name:'robot #4', distance:2400 },
-            { group:'Setting IR #3', name:'Setting Time', distance:15188 },
+            { group:'Setting IR #1', name:'IR #1', distance:8335 },
+            { group:'Booth 신규', name:'부스 신규', distance:4500 },
+            { group:'Setting IR #1', name:'IR #1-2', distance:9096 },
+            { group:'Booth #3', name:'robot #2', distance:2400 },
+            { group:'Setting IR #2', name:'IR #2', distance:6415 },
+            { group:'Booth #4', name:'robot #3', distance:2400 },
+            { group:'Setting IR #3', name:'setting #1', distance:2930 },
+            { group:'Setting IR #3', name:'IR #3', distance:12675 },
+            { group:'Setting IR #3', name:'setting #2', distance:2511 },
             { group:'UV', name:'UV', distance:3433 },
-            { group:'Main 건조로 IR', name:'#4', distance:13450 },
-            { group:'Main 건조로 IR', name:'#5', distance:10950 },
-            { group:'Main 건조로 IR', name:'#6', distance:19545 },
-            { group:'Main 건조로 IR', name:'#7', distance:12925 },
-            { group:'Main 건조로 IR', name:'#8', distance:16903 },
-            { group:'배출', name:'냉각', distance:19060 },
-            { group:'배출', name:'언로딩', distance:2075 },
-            { group:'배출', name:'구동부', distance:3258 }
+            { group:'UV', name:'cool', distance:1450 },
+            { group:'Main 건조로 IR', name:'#4', distance:8519 },
+            { group:'Main 건조로 IR', name:'#5', distance:10937 },
+            { group:'Main 건조로 IR', name:'#6', distance:14376 },
+            { group:'Main 건조로 IR', name:'#7', distance:12936 },
+            { group:'Main 건조로 IR', name:'#8', distance:16927 },
+            { group:'배출', name:'냉각', distance:9608 },
+            { group:'배출', name:'언로딩', distance:1831 },
+            { group:'배출', name:'구동부', distance:3302 }
         ]
     };
+
+    async function _loadConveyorSectionOverrides() {
+        if (_conveyorSectionsLoaded) return;
+        try {
+            const saved = await Storage.getConfigValue(CONVEYOR_SECTIONS_CONFIG_KEY);
+            CONVEYOR_LINES.forEach(line => {
+                const source = Array.isArray(saved?.[line]) ? saved[line] : [];
+                source.forEach((item, index) => {
+                    if (!CONVEYOR_SECTIONS[line]?.[index]) return;
+                    if (String(item.group || '').trim()) CONVEYOR_SECTIONS[line][index].group = String(item.group).trim();
+                    if (String(item.name || '').trim()) CONVEYOR_SECTIONS[line][index].name = String(item.name).trim();
+                });
+            });
+        } catch (e) {
+            console.warn('[Conveyor] 공정명 설정 불러오기 실패:', e);
+        } finally {
+            _conveyorSectionsLoaded = true;
+        }
+    }
+
+    async function renameConveyorSection(line, index, field, value, count = 1) {
+        line = _normalizeConveyorLine(line);
+        const clean = String(value || '').replace(/\s+/g, ' ').trim();
+        if (!clean || !['group','name'].includes(field)) {
+            _renderConveyor();
+            return;
+        }
+        const limit = field === 'group' ? Math.max(1, Number(count) || 1) : 1;
+        for (let i = 0; i < limit; i++) {
+            const row = CONVEYOR_SECTIONS[line]?.[Number(index) + i];
+            if (row) row[field] = clean;
+        }
+        const payload = {};
+        CONVEYOR_LINES.forEach(key => {
+            payload[key] = (CONVEYOR_SECTIONS[key] || []).map(row => ({ group:row.group, name:row.name }));
+        });
+        await Storage.setConfigValue(CONVEYOR_SECTIONS_CONFIG_KEY, payload);
+        UIUtils.toast('컨베이어 공정명이 저장되었습니다.', 'success');
+        _renderConveyor();
+    }
 
     const SQ_CATS = [
         { k:'oven',        icon:'local_fire_department', label:'건조오븐 조건' }
@@ -31167,6 +31216,7 @@ var ProdEquipmentModule = (function() {
 
     async function render(container) {
         await _migrateLegacyLaserProcess();
+        await _loadConveyorSectionOverrides();
         try {
             const pendingMode = sessionStorage.getItem('prodEquipmentMode');
             const validModes = _EQUIP_TABS.map(function(t) { return t.key; });
@@ -31539,6 +31589,29 @@ var ProdEquipmentModule = (function() {
         {key:'_배합',     line:'',          proc:'배합',     left:6,   top:129, w:70,  h:140,color:'#334155'},
     ];
     const _LAYOUT_TILES_KEY = 'equipLayoutTilePos_v2';
+    const _LAYOUT_SCALE_KEY = 'equipLayoutScale_v1';
+    function _loadLayoutScale() {
+        const value = Number(localStorage.getItem(_LAYOUT_SCALE_KEY));
+        return Number.isFinite(value) && value >= 50 && value <= 160 ? value : 100;
+    }
+    function setLayoutScale(value) {
+        const scale = Math.min(160, Math.max(50, Number(value) || 100));
+        localStorage.setItem(_LAYOUT_SCALE_KEY, String(scale));
+        const viewport = document.getElementById('plantLayoutViewport');
+        const canvas = document.getElementById('plantLayoutCanvas');
+        const output = document.getElementById('plantLayoutScaleValue');
+        if (viewport) {
+            viewport.style.width = Math.round(840 * scale / 100) + 'px';
+            viewport.style.height = Math.round(314 * scale / 100) + 'px';
+        }
+        if (canvas) canvas.style.transform = `scale(${scale / 100})`;
+        if (output) output.textContent = scale + '%';
+    }
+    function resetLayoutScale() {
+        const slider = document.getElementById('plantLayoutScaleRange');
+        if (slider) slider.value = '100';
+        setLayoutScale(100);
+    }
     function _loadTilePos() {
         try { return JSON.parse(localStorage.getItem(_LAYOUT_TILES_KEY) || '{}'); } catch(e) { return {}; }
     }
@@ -31568,24 +31641,29 @@ var ProdEquipmentModule = (function() {
         if (!tile || !container) return;
         tile.style.zIndex = '20';
         const cr = container.getBoundingClientRect();
+        const scale = cr.width > 0 ? cr.width / 840 : 1;
         const sx = e.clientX, sy = e.clientY;
         const sl = parseInt(tile.style.left)||0, st2 = parseInt(tile.style.top)||0;
         const tw = parseInt(tile.style.width)||60, th = parseInt(tile.style.height)||28;
         const onMove = (me) => {
-            tile.style.left = Math.max(0, Math.min(cr.width-tw,  sl + me.clientX - sx)) + 'px';
-            tile.style.top  = Math.max(0, Math.min(cr.height-th, st2 + me.clientY - sy)) + 'px';
+            tile.style.left = Math.max(0, Math.min(840-tw, sl + (me.clientX - sx) / scale)) + 'px';
+            tile.style.top  = Math.max(0, Math.min(314-th, st2 + (me.clientY - sy) / scale)) + 'px';
         };
         const onUp = () => { tile.style.zIndex='5'; document.removeEventListener('mousemove',onMove); document.removeEventListener('mouseup',onUp); };
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
     }
 
-    function _renderPlantLayout() {
+    function _renderPlantLayout(staticMode = false) {
         if (_line !== '도장A라인' && _line !== '도장B라인') return '';
         const aActive = _line === '도장A라인';
         const bActive = _line === '도장B라인';
-        const isAdmin = _isAdmin();
+        const isAdmin = !staticMode && _isAdmin();
         const savedPos = _loadTilePos();
+        // 컨베이어 페이지(staticMode)에는 크기 슬라이더가 없으므로 설비관리에서 저장한 배율을 따르지 않고 100%로 둔다.
+        const layoutScale = staticMode ? 100 : _loadLayoutScale();
+        const layoutWidth = Math.round(840 * layoutScale / 100);
+        const layoutHeight = Math.round(314 * layoutScale / 100);
         const tileHtml = _LAYOUT_TILE_DEFAULTS.map(t => {
             const p = savedPos[t.key] || {};
             const l = p.left ?? t.left;
@@ -31627,6 +31705,7 @@ var ProdEquipmentModule = (function() {
             </button>`;
         return `
             <div class="card" style="margin-bottom:16px;overflow:hidden;">
+                ${staticMode ? '' : `
                 <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border-color);background:var(--bg-primary);">
                     <div style="display:flex;align-items:center;gap:8px;">
                         <span class="material-symbols-outlined" style="font-size:20px;color:var(--accent-blue);">map</span>
@@ -31636,7 +31715,17 @@ var ProdEquipmentModule = (function() {
                         </div>
                         ${_layoutEditMode ? '<span style="font-size:0.75rem;background:#fef9c3;color:#854d0e;padding:2px 8px;border-radius:10px;border:1px solid #fde047;margin-left:4px;white-space:nowrap;">편집 중 — 드래그로 이동</span>' : ''}
                     </div>
-                    <div style="display:flex;gap:8px;align-items:center;">
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+                        <div class="plant-layout-size-control" style="display:flex;align-items:center;gap:6px;padding:3px 7px;border:1px solid var(--border-color);border-radius:7px;background:var(--bg-secondary);font-size:.72rem;color:var(--text-muted);white-space:nowrap;pointer-events:auto;">
+                            <span class="material-symbols-outlined" style="font-size:15px;">aspect_ratio</span>
+                            크기
+                            <input id="plantLayoutScaleRange" type="range" min="50" max="160" step="5" value="${layoutScale}"
+                                   oninput="ProdEquipmentModule.setLayoutScale(this.value)"
+                                   style="width:105px;height:18px;cursor:pointer;">
+                            <output id="plantLayoutScaleValue" style="width:34px;text-align:right;font-weight:800;color:var(--text-primary);">${layoutScale}%</output>
+                            <button type="button" onclick="ProdEquipmentModule.resetLayoutScale()" title="100%로 초기화"
+                                    style="border:0;background:transparent;padding:0 2px;color:var(--accent-blue);cursor:pointer;font-size:.7rem;font-weight:800;">초기화</button>
+                        </div>
                         <span style="display:flex;gap:8px;align-items:center;font-size:0.74rem;color:var(--text-muted);">
                             <span style="display:flex;align-items:center;gap:4px;"><i style="width:12px;height:8px;background:#93c5fd;border-radius:2px;display:inline-block;"></i>Booth</span>
                             <span style="display:flex;align-items:center;gap:4px;"><i style="width:12px;height:8px;background:#f9a8d4;border-radius:2px;display:inline-block;"></i>IR</span>
@@ -31653,8 +31742,10 @@ var ProdEquipmentModule = (function() {
                         `) : ''}
                     </div>
                 </div>
+`}
                 <div style="padding:14px 16px;background:#f8fafc;overflow-x:auto;">
-                    <div style="position:relative;width:840px;height:314px;margin:0;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.6);">
+                    <div id="plantLayoutViewport" style="position:relative;width:${layoutWidth}px;height:${layoutHeight}px;margin:0;transition:width .12s ease,height .12s ease;">
+                    <div id="plantLayoutCanvas" style="position:absolute;left:0;top:0;width:840px;height:314px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.6);transform:scale(${layoutScale / 100});transform-origin:top left;transition:transform .12s ease;">
                         <svg viewBox="0 0 1500 560" width="840" height="314" role="img" aria-label="KC 케미칼 생산 현장 레이아웃" style="display:block;">
                             <defs>
                                 <filter id="equipShadow" x="-20%" y="-20%" width="140%" height="140%">
@@ -31799,6 +31890,7 @@ var ProdEquipmentModule = (function() {
                         ${lineOverlay('도장B라인', bActive, 50, 37, 487, 103)}
                         ${lineOverlay('도장A라인', aActive, 54, 163, 524, 90)}
                         ${tileHtml}
+                    </div>
                     </div>
                 </div>
             </div>`;
@@ -34952,9 +35044,9 @@ var ProdEquipmentModule = (function() {
                                     <th style="width:130px;">공정 구분</th>
                                     <th style="width:150px;">구간</th>
                                     <th style="width:110px;">거리(mm)</th>
-                                    <th style="width:110px;">소요시간(sec)</th>
-                                    <th style="width:110px;">소요시간(min)</th>
-                                    <th style="width:110px;">누적시간(min)</th>
+                                    <th style="width:100px;">거리(M)</th>
+                                    <th style="width:110px;">시간(sec)</th>
+                                    <th style="width:110px;">시간(min)</th>
                                     <th>비고</th>
                                 </tr>
                             </thead>
@@ -34986,7 +35078,8 @@ var ProdEquipmentModule = (function() {
     function _conveyorSetting(line) {
         line = _normalizeConveyorLine(line);
         const saved = (Storage.getAll(ST_CONVEYOR) || []).find(r => r._docKind === 'standard' && r.line === line);
-        const merged = { ...CONVEYOR_DEFAULTS, ...(CONVEYOR_LINE_DEFAULTS[line] || {}), ...(saved || {}), line };
+        const currentSaved = Number(saved?.dataRevision) === CONVEYOR_DATA_REVISION ? saved : null;
+        const merged = { ...CONVEYOR_DEFAULTS, ...(CONVEYOR_LINE_DEFAULTS[line] || {}), ...(currentSaved || {}), line };
         merged.jigInterval = Number(merged.jigInterval ?? merged.pitch) || CONVEYOR_DEFAULTS.jigInterval;
         return merged;
     }
@@ -34995,6 +35088,7 @@ var ProdEquipmentModule = (function() {
         const n = id => Number(document.getElementById(id)?.value) || 0;
         return {
             _docKind: 'standard',
+            dataRevision: CONVEYOR_DATA_REVISION,
             line: _convLine,
             title: CONVEYOR_DEFAULTS.title,
             rpm: n('convRpm'),
@@ -35055,9 +35149,9 @@ var ProdEquipmentModule = (function() {
                 <td style="font-weight:700;">${_esc(r.group)}</td>
                 <td>${_esc(r.name)}</td>
                 <td style="text-align:right;">${_fmtNum(r.distance, 0)}</td>
+                <td style="text-align:right;">${_fmtNum(r.distance / 1000, 1)}</td>
                 <td style="text-align:right;">${_fmtNum(r.sec, 2)}</td>
                 <td style="text-align:right;font-weight:700;">${_fmtNum(r.min, 2)}</td>
-                <td style="text-align:right;">${_fmtNum(r.accMin, 2)}</td>
                 <td style="color:var(--text-muted);">RPM ${_fmtNum(setting.rpm, 2)} / JIG 간격 ${_fmtNum(setting.jigInterval, 0)} mm</td>
             </tr>`).join('');
     }
@@ -35249,8 +35343,8 @@ var ProdEquipmentModule = (function() {
 
     // ── A·B 라인 통합 시트 ──────────────────────────────────────
     // 도장부(Setting IR #3 진입 전)는 라인마다 부스 구성이 달라 순서대로 나란히 두고,
-    // Setting IR #3 이후(UV·Main 건조로·배출)는 같은 구간끼리 한 행에 맞춰 비교한다.
-    const CONVEYOR_COMMON_GROUPS = ['Setting IR #3', 'UV', 'Main 건조로 IR', '배출'];
+    // Main 건조로 이후(#4~#8·배출)는 같은 구간끼리 한 행에 맞춰 비교한다.
+    const CONVEYOR_COMMON_GROUPS = ['Main 건조로 IR', '배출'];
 
     function _conveyorCombinedSettings() {
         return CONVEYOR_LINES.map((line, i) => {
@@ -35301,8 +35395,10 @@ var ProdEquipmentModule = (function() {
             ['속도', ca.mMin, cb.mMin, 2, 'M/min'],
             ['PITCH C/T', ca.pitchCtSec, cb.pitchCtSec, 2, 'sec'],
             ['JIG 횟수', jigHr(ca), jigHr(cb), 1, 'ea/hr'],
-            ['총 거리', ca.totalDistance / 1000, cb.totalDistance / 1000, 2, 'M'],
-            ['총 소요시간', ca.totalMin, cb.totalMin, 2, 'min']
+            ['총 거리', ca.totalDistance, cb.totalDistance, 0, 'mm'],
+            ['총 거리', ca.totalDistance / 1000, cb.totalDistance / 1000, 1, 'M'],
+            ['총 소요시간', ca.totalSec, cb.totalSec, 0, 'sec'],
+            ['총 소요시간', ca.totalMin, cb.totalMin, 1, 'min']
         ];
         const diff = (x, y, d) => {
             const v = Number(y) - Number(x);
@@ -35335,16 +35431,16 @@ var ProdEquipmentModule = (function() {
             <td class="conv-a-start" style="font-weight:700;white-space:nowrap;color:${color};">${_esc(r.group)}</td>
             <td style="white-space:nowrap;">${_esc(r.name)}</td>
             <td style="text-align:right;">${_fmtNum(r.distance, 0)}</td>
+            <td style="text-align:right;">${_fmtNum(r.distance / 1000, 1)}</td>
             <td style="text-align:right;">${_fmtNum(r.sec, 1)}</td>
-            <td style="text-align:right;font-weight:700;">${_fmtNum(r.min, 2)}</td>
-            <td style="text-align:right;">${_fmtNum(r.accMin, 2)}</td>`
+            <td style="text-align:right;font-weight:700;">${_fmtNum(r.min, 1)}</td>`
             : `<td class="conv-a-start" colspan="6" style="text-align:center;color:var(--text-muted);">-</td>`;
         const sumCells = s => `
             <td class="conv-a-start" colspan="2"></td>
             <td style="text-align:right;">${_fmtNum(s.distance, 0)}</td>
+            <td style="text-align:right;">${_fmtNum(s.distance / 1000, 1)}</td>
             <td style="text-align:right;">${_fmtNum(s.sec, 1)}</td>
-            <td style="text-align:right;">${_fmtNum(s.sec / 60, 2)}</td>
-            <td></td>`;
+            <td style="text-align:right;">${_fmtNum(s.sec / 60, 1)}</td>`;
         const subtotal = (label, sums) => `
             <tr class="conv-subtotal" style="background:#f1f5f9;font-weight:800;">
                 <td style="white-space:nowrap;">${label}</td>${sumCells(sums[0])}${sumCells(sums[1])}
@@ -35370,10 +35466,10 @@ var ProdEquipmentModule = (function() {
         const colHead = `
             <th class="conv-a-start" style="white-space:nowrap;">공정 구분</th>
             <th style="white-space:nowrap;">구간</th>
-            <th style="text-align:right;white-space:nowrap;">거리(mm)</th>
+            <th style="text-align:right;white-space:nowrap;">길이(mm)</th>
+            <th style="text-align:right;white-space:nowrap;">길이(M)</th>
             <th style="text-align:right;white-space:nowrap;">시간(sec)</th>
-            <th style="text-align:right;white-space:nowrap;">시간(min)</th>
-            <th style="text-align:right;white-space:nowrap;">누적(min)</th>`;
+            <th style="text-align:right;white-space:nowrap;">시간(min)</th>`;
         return `
         <table class="data-table conv-cmp-table" style="font-size:.76rem;">
             <thead>
@@ -35385,29 +35481,104 @@ var ProdEquipmentModule = (function() {
         </table>`;
     }
 
+    function _conveyorHorizontalGroupStyle(group) {
+        const g = String(group || '');
+        if (g.includes('Main 건조로')) return { bg:'#e9b8b8', color:'#7f1d1d' };
+        if (g.includes('Booth') || g.includes('부스')) return { bg:'#8db5df', color:'#102a43' };
+        if (g.includes('IR') || g.includes('Setting')) return { bg:'#f3c4d1', color:'#7a1f3d' };
+        if (g.includes('UV')) return { bg:'#9fd8df', color:'#164e63' };
+        if (g.includes('배출')) return { bg:'#a9c5e3', color:'#1e3a5f' };
+        return { bg:'#b8dbe7', color:'#164e63' };
+    }
+
+    function _conveyorHorizontalLineTableHtml(setting, calc, lineIndex) {
+        const rows = calc.rows || [];
+        const runs = [];
+        rows.forEach((r, index) => {
+            const last = runs[runs.length - 1];
+            if (last && last.group === r.group) last.count += 1;
+            else runs.push({ group:r.group, count:1, start:index });
+        });
+        const lineColor = lineIndex === 0 ? '#1d4ed8' : '#c2410c';
+        const lineBg = lineIndex === 0 ? '#dbeafe' : '#ffedd5';
+        const processWidth = rows.length ? 76 / rows.length : 0;
+        const cells = (getter, digits, bold = false) => rows.map(r => `
+            <td style="text-align:center;white-space:nowrap;font-weight:${bold ? '800' : '600'};padding:3px 1px;">${_fmtNum(getter(r), digits)}</td>`).join('');
+        return `
+        <section style="margin-top:${lineIndex ? '16px' : '0'};border:1px solid var(--border-color);border-radius:10px;overflow:hidden;background:var(--bg-primary);">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:${lineBg};border-bottom:1px solid var(--border-color);">
+                <strong style="color:${lineColor};">${_esc(setting.line.replace('도장', '도장 '))} 구간별 길이·소요시간</strong>
+                <span style="font-size:.68rem;color:var(--text-muted);">공정명은 제목을 클릭하여 수정 · 총 ${_fmtNum(calc.totalDistance,0)} mm / ${_fmtNum(calc.totalDistance/1000,1)} M</span>
+            </div>
+            <div style="overflow:hidden;width:100%;">
+                <table class="data-table conv-horizontal-table" style="width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;font-size:clamp(.52rem,calc(.76rem * var(--mes-fit-scale,1)),.76rem);line-height:1.18;">
+                    <colgroup>
+                        <col style="width:4.5%"><col style="width:4.5%"><col style="width:4.5%"><col style="width:4.5%">
+                        ${rows.map(() => `<col style="width:${processWidth.toFixed(4)}%">`).join('')}
+                        <col style="width:6%">
+                    </colgroup>
+                    <thead>
+                        <tr>
+                            <th rowspan="2" style="background:#b8dbe7;text-align:center;padding:3px 1px;">RPM<br><small>입력</small></th>
+                            <th rowspan="2" style="background:#b8dbe7;text-align:center;padding:3px 1px;">PITCH<br><small>mm 입력</small></th>
+                            <th colspan="2" style="background:#b8dbe7;text-align:center;padding:3px 1px;">속도</th>
+                            ${runs.map(run => { const c = _conveyorHorizontalGroupStyle(run.group); return `<th colspan="${run.count}" style="background:${c.bg};color:${c.color};text-align:center;padding:3px 1px;overflow-wrap:anywhere;"><span contenteditable="true" spellcheck="false" title="클릭하여 공정 그룹명 수정" style="display:block;outline:none;cursor:text;" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="ProdEquipmentModule.renameConveyorSection('${_js(setting.line)}',${run.start},'group',this.textContent,${run.count})">${_esc(run.group)}</span></th>`; }).join('')}
+                            <th rowspan="2" style="background:#8db5df;text-align:center;padding:3px 1px;">total</th>
+                        </tr>
+                        <tr>
+                            <th style="background:#d8edf3;text-align:center;padding:3px 1px;">mm/sec</th>
+                            <th style="background:#d8edf3;text-align:center;padding:3px 1px;">M/min</th>
+                            ${rows.map((r, index) => { const c = _conveyorHorizontalGroupStyle(r.group); return `<th style="background:${c.bg}88;color:${c.color};text-align:center;padding:3px 1px;overflow-wrap:anywhere;"><span contenteditable="true" spellcheck="false" title="클릭하여 구간명 수정" style="display:block;outline:none;cursor:text;" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" onblur="ProdEquipmentModule.renameConveyorSection('${_js(setting.line)}',${index},'name',this.textContent,1)">${_esc(r.name)}</span></th>`; }).join('')}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td style="text-align:center;background:#fffbd1;padding:2px;"><input type="number" step="1" min="0" id="convRpm_${lineIndex}" value="${setting.rpm}" title="RPM 입력 후 Enter 또는 바깥쪽 클릭" onchange="ProdEquipmentModule.recalcConveyorCombined()" style="width:100%;min-width:0;border:1px solid #eab308;border-radius:4px;padding:3px 1px;text-align:center;font:inherit;font-weight:900;background:#fffef0;"></td>
+                            <td style="text-align:center;background:#fffbd1;padding:2px;"><input type="number" step="1" min="0" id="convJig_${lineIndex}" value="${setting.jigInterval}" title="PITCH(mm) 입력 후 Enter 또는 바깥쪽 클릭" onchange="ProdEquipmentModule.recalcConveyorCombined()" style="width:100%;min-width:0;border:1px solid #eab308;border-radius:4px;padding:3px 1px;text-align:center;font:inherit;font-weight:900;background:#fffef0;"></td>
+                            <td style="text-align:center;font-weight:800;padding:3px 1px;">${_fmtNum(calc.mmSec,1)}</td>
+                            <td style="text-align:center;font-weight:800;padding:3px 1px;">${_fmtNum(calc.mMin,1)}</td>
+                            ${cells(r => r.distance, 0)}
+                            <td style="text-align:center;font-weight:900;">${_fmtNum(calc.totalDistance,0)}<br><small>mm</small></td>
+                        </tr>
+                        <tr style="background:#fff4e8;">
+                            <th colspan="4" style="text-align:center;">구간 길이(M)</th>
+                            ${cells(r => r.distance / 1000, 1)}
+                            <td style="text-align:center;font-weight:900;">${_fmtNum(calc.totalDistance/1000,1)}<br><small>M</small></td>
+                        </tr>
+                        <tr>
+                            <th colspan="4" style="text-align:center;">소요시간(sec)</th>
+                            ${cells(r => r.sec, 0)}
+                            <td style="text-align:center;font-weight:900;">${_fmtNum(calc.totalSec,0)}<br><small>sec</small></td>
+                        </tr>
+                        <tr>
+                            <th colspan="4" style="text-align:center;">소요시간(min)</th>
+                            ${cells(r => r.min, 1, true)}
+                            <td style="text-align:center;font-weight:900;">${_fmtNum(calc.totalMin,1)}<br><small>min</small></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>`;
+    }
+
+    function _conveyorHorizontalTablesHtml(settings, data) {
+        return settings.map((setting, i) => _conveyorHorizontalLineTableHtml(setting, data.calcs[i], i)).join('');
+    }
+
     function _renderConveyorCombined(el) {
         const settings = CONVEYOR_LINES.map(line => _conveyorSetting(line));
         const data = _conveyorCombinedData(settings);
-        const inputs = settings.map((s, i) => `
-            <div style="padding:10px 12px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);">
-                <div style="font-size:.82rem;font-weight:800;margin-bottom:6px;color:${i === 0 ? '#1d4ed8' : '#c2410c'};">${_esc(s.line.replace('도장', '도장 '))}</div>
-                <div style="display:flex;gap:8px;">
-                    <div class="form-group" style="margin:0;flex:1;">
-                        <label class="form-label" style="white-space:nowrap;">RPM</label>
-                        <input type="number" step="0.01" min="0" class="form-input" id="convRpm_${i}" value="${s.rpm}"
-                               oninput="ProdEquipmentModule.recalcConveyorCombined()">
-                    </div>
-                    <div class="form-group" style="margin:0;flex:1;">
-                        <label class="form-label" style="white-space:nowrap;">JIG 간격 (mm)</label>
-                        <input type="number" step="0.01" min="0" class="form-input" id="convJig_${i}" value="${s.jigInterval}"
-                               oninput="ProdEquipmentModule.recalcConveyorCombined()">
-                    </div>
-                </div>
-            </div>`).join('');
+        const plantLayout = _renderPlantLayout(true);
         el.innerHTML = `
         <style>
             .conv-cmp-table th, .conv-cmp-table td { padding:5px 7px; }
             .conv-cmp-table .conv-a-start { border-left:2px solid #94a3b8; }
+            .conv-static-plant { pointer-events:none; }
+            .conv-static-plant button { cursor:default !important; }
+            .conv-static-plant .plant-layout-size-control,
+            .conv-static-plant .plant-layout-size-control * { pointer-events:auto; }
+            .conv-static-plant .plant-layout-size-control button { cursor:pointer !important; }
+            .conv-static-plant .card { box-shadow:none; }
         </style>
         <div class="card" style="overflow:hidden;">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
@@ -35418,17 +35589,19 @@ var ProdEquipmentModule = (function() {
                         컨베이어 규정 속도 — 도장 A·B라인 통합
                     </h4>
                     <p style="margin:5px 0 0;color:var(--text-muted);font-size:.78rem;">
-                        두 라인의 속도·PITCH C/T·구간별 소요시간을 한 장에서 비교합니다. Setting IR #3 이후 공통 구간은 같은 행에 맞춰 표시합니다.
+                        두 라인의 구간별 길이(mm·M)와 소요시간(sec·min)을 한 장에서 비교합니다. Main 건조로 이후 공통 구간은 같은 행에 맞춰 표시합니다.
                     </p>
                 </div>
                 ${_conveyorLineTabsHtml()}
             </div>
             <div style="padding:16px;">
-                <div style="display:grid;grid-template-columns:minmax(260px,360px) minmax(0,1fr);gap:14px;align-items:start;margin-bottom:14px;">
-                    <div style="display:flex;flex-direction:column;gap:10px;">${inputs}</div>
-                    <div id="convCmpSummary" class="data-table-wrapper" style="overflow:auto;">${_conveyorCombinedSummaryHtml(settings, data)}</div>
+                <div class="conv-static-plant" style="margin-bottom:14px;">
+                    ${plantLayout}
+                    <div style="margin-top:-8px;padding:8px 12px;border-radius:7px;background:var(--bg-secondary);font-size:.75rem;color:var(--text-muted);">
+                        구간별 계산표는 현장 레이아웃의 공정 진행 방향을 기준으로 배열했습니다. A라인과 B라인의 각 구간 길이(mm·M) 및 통과시간(sec·min)을 아래에서 비교할 수 있습니다.
+                    </div>
                 </div>
-                <div id="convCmpTableWrap" class="data-table-wrapper" style="overflow:auto;max-height:620px;">${_conveyorCombinedTableHtml(settings, data)}</div>
+                <div id="convCmpTableWrap">${_conveyorHorizontalTablesHtml(settings, data)}</div>
                 <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap;">
                     <button class="btn btn-outline" onclick="ProdEquipmentModule.printConveyorCombined()">
                         <span class="material-symbols-outlined">print</span>인쇄 (A3 1장)
@@ -35447,10 +35620,8 @@ var ProdEquipmentModule = (function() {
     function recalcConveyorCombined() {
         const settings = _conveyorCombinedSettings();
         const data = _conveyorCombinedData(settings);
-        const summary = document.getElementById('convCmpSummary');
         const wrap = document.getElementById('convCmpTableWrap');
-        if (summary) summary.innerHTML = _conveyorCombinedSummaryHtml(settings, data);
-        if (wrap) wrap.innerHTML = _conveyorCombinedTableHtml(settings, data);
+        if (wrap) wrap.innerHTML = _conveyorHorizontalTablesHtml(settings, data);
     }
 
     async function saveConveyorCombined() {
@@ -35461,7 +35632,7 @@ var ProdEquipmentModule = (function() {
         }
         const now = new Date().toISOString();
         for (const s of settings) {
-            const data = { _docKind: 'standard', line: s.line, title: CONVEYOR_DEFAULTS.title,
+            const data = { _docKind: 'standard', dataRevision: CONVEYOR_DATA_REVISION, line: s.line, title: CONVEYOR_DEFAULTS.title,
                 rpm: s.rpm, jigInterval: s.jigInterval, updatedAt: now };
             const existing = (Storage.getAll(ST_CONVEYOR) || []).find(r => r._docKind === 'standard' && r.line === s.line);
             if (existing) await Storage.update(ST_CONVEYOR, existing.id, data);
@@ -35474,9 +35645,9 @@ var ProdEquipmentModule = (function() {
     function exportConveyorCombined() {
         const settings = _conveyorCombinedSettings();
         const data = _conveyorCombinedData(settings);
-        const side = r => r ? [r.group, r.name, r.distance, r.sec.toFixed(2), r.min.toFixed(2), r.accMin.toFixed(2)] : ['', '', '', '', '', ''];
+        const side = r => r ? [r.group, r.name, r.distance, (r.distance / 1000).toFixed(1), r.sec.toFixed(2), r.min.toFixed(2)] : ['', '', '', '', '', ''];
         const rows = data.pairs.map((p, i) => [i + 1].concat(side(p.a), side(p.b)));
-        const head = ['공정구분', '구간', '거리(mm)', '소요시간(sec)', '소요시간(min)', '누적시간(min)'];
+        const head = ['공정구분', '구간', '길이(mm)', '길이(M)', '시간(sec)', '시간(min)'];
         Storage.exportToCSV(['No'].concat(head.map(h => 'A ' + h), head.map(h => 'B ' + h)), rows,
             `컨베이어_규정속도_AB통합_A${settings[0].rpm}rpm_B${settings[1].rpm}rpm`);
     }
@@ -35501,13 +35672,15 @@ var ProdEquipmentModule = (function() {
                 th { background:#f1f5f9; }
                 .conv-cmp-summary { width:auto; min-width:40vw; }
                 .conv-a-start { border-left:2px solid #334155 !important; }
+                .conv-horizontal-table { min-width:0 !important; width:100% !important; font-size:clamp(.52rem,calc(.76rem * var(--mes-fit-scale,1)),.76rem) !important; }
+                .conv-horizontal-table th, .conv-horizontal-table td { padding:0.12vw 0.18vw !important; }
                 tr { break-inside:avoid; }
                 span { color:inherit; }
             </style></head><body>
             <h1>컨베이어 규정 속도 — 도장 A·B라인 통합</h1>
-            <div class="sub">출력일 ${UIUtils.today()} · 구간별 소요시간 = 거리 ÷ 속도(mm/sec) · Setting IR #3 이후 공통 구간은 같은 행에 표시</div>
+            <div class="sub">출력일 ${UIUtils.today()} · 구간별 소요시간 = 길이(mm) ÷ 속도(mm/sec) · Main 건조로 이후 공통 구간은 같은 행에 표시</div>
             <div class="top">${_conveyorCombinedSummaryHtml(settings, data)}</div>
-            ${_conveyorCombinedTableHtml(settings, data)}
+            ${_conveyorHorizontalTablesHtml(settings, data)}
             </body></html>`);
         win.document.close();
         win.focus();
@@ -35540,9 +35713,9 @@ var ProdEquipmentModule = (function() {
         const setting = _collectConveyorSetting();
         const rows = _conveyorCalc(setting, _convLine).rows.map(r => [
             _convLine, setting.rpm, setting.jigInterval, r.group, r.name, r.distance,
-            r.sec.toFixed(2), r.min.toFixed(2), r.accMin.toFixed(2)
+            (r.distance / 1000).toFixed(1), r.sec.toFixed(2), r.min.toFixed(2)
         ]);
-        Storage.exportToCSV(['라인','RPM','JIG간격(mm)','공정구분','구간','거리(mm)','소요시간(sec)','소요시간(min)','누적시간(min)'], rows, `컨베이어_규정속도_${_convLine}`);
+        Storage.exportToCSV(['라인','RPM','JIG간격(mm)','공정구분','구간','길이(mm)','길이(M)','시간(sec)','시간(min)'], rows, `컨베이어_규정속도_${_convLine}`);
     }
 
     function _renderTemperatureProfile() {
@@ -37620,6 +37793,7 @@ var ProdEquipmentModule = (function() {
         openConveyorFormulaStandard,
         recalcConveyorFormulaStandard,
         saveConveyorFormulaStandard,
+        renameConveyorSection,
         recalcConveyor,
         recalcConveyorCombined,
         saveConveyorCombined,
@@ -37682,6 +37856,8 @@ var ProdEquipmentModule = (function() {
         saveLayoutTiles,
         cancelLayoutEdit,
         resetLayoutTiles,
+        setLayoutScale,
+        resetLayoutScale,
         _startDragTile,
         switchSubTab,
         openEquipAddModal,

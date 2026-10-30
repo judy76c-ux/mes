@@ -5516,3 +5516,29 @@ body.monitor-mode .dash-notification-list.is-tv { max-height:none !important;hei
 /* 품목별 기준 — 사진 붙여넣기 대상 행 표시 */
 .pq-spec-item-row.pq-photo-target td:has(.pqs-photo-wrap) { outline: 2px dashed var(--accent-blue, #2563eb); background: rgba(37, 99, 235, 0.05); }
 .pq-spec-item-row td[tabindex]:focus { outline: 2px dashed var(--accent-blue, #2563eb); }
+
+/* 컨베이어 A/B 가로 비교표 — 고정된 초소형 글꼴 대신 화면 폭에 따라 읽기 쉬운 크기 적용 */
+.conv-horizontal-table {
+    font-size: clamp(0.52rem, calc(0.76rem * var(--mes-fit-scale, 1)), 0.76rem) !important;
+    line-height: 1.18 !important;
+}
+.conv-horizontal-table th,
+.conv-horizontal-table td {
+    overflow-wrap: anywhere;
+}
+.conv-horizontal-table thead th {
+    white-space: normal !important;
+    word-break: keep-all;
+    line-height: 1.12 !important;
+}
+.conv-horizontal-table thead th span[contenteditable="true"] {
+    display: -webkit-box !important;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    line-height: 1.08 !important;
+}
+@media (max-width: 700px) {
+    .conv-horizontal-table { font-size: clamp(0.52rem, calc(0.76rem * var(--mes-fit-scale, 1)), 0.76rem) !important; }
+}
