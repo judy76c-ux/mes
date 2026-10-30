@@ -3072,6 +3072,37 @@ var InjectionWarehouseModule = (function() {
     }
 
     // 차종 카드 HTML 생성
+    /**
+     * 품명 정렬 키 — 같은 계열(사양만 다른 품명)이 붙어 보이도록 한다.
+     * 예) `OTR LH` / `OTR CAP LH(CAPTAIN)`, `TBU ASSY-2ND LH` / `TBU 2ND LH(CAPTAIN)`이 인접.
+     * 괄호·대괄호 안(사양)과 CAP·ASSY·BEZEL 같은 군더더기, LH/RH를 뺀 이름이 계열 키가 된다.
+     */
+    function _partSortKey(name) {
+        const raw = String(name || '').trim();
+        const spec = (raw.match(/[(\[][^)\]]*[)\]]/g) || []).join('');
+        const base = raw.replace(/[(\[][^)\]]*[)\]]/g, ' ').toUpperCase()
+            .replace(/[-–\/]/g, ' ')
+            .replace(/\b(CAP|ASSY|BEZEL)\b/g, ' ')
+            .replace(/\s+/g, ' ').trim();
+        const sideMatch = base.match(/\b(LH|RH)\b/);
+        const family = base.replace(/\b(LH|RH)\b/g, ' ').replace(/\s+/g, ' ').trim();
+        return {
+            head: family.split(' ')[0] || '',
+            family: family,
+            side: sideMatch ? (sideMatch[1] === 'LH' ? 0 : 1) : 2,
+            hasSpec: spec ? 1 : 0,
+            spec: spec,
+            raw: raw
+        };
+    }
+
+    function _comparePartNames(a, b) {
+        const ka = _partSortKey(a), kb = _partSortKey(b);
+        const cmp = (x, y) => String(x).localeCompare(String(y), 'ko', { numeric: true });
+        return cmp(ka.head, kb.head) || cmp(ka.family, kb.family) || (ka.side - kb.side)
+            || (ka.hasSpec - kb.hasSpec) || cmp(ka.spec, kb.spec) || cmp(ka.raw, kb.raw);
+    }
+
     function _buildCarCard(carModel, items) {
         const totalCarStock = items.reduce((s, i) => s + i.stock, 0);
         const unmatchedCount = items.filter(function(i) { return (Number(i.unmatched) || 0) > 0; }).length;
@@ -3080,7 +3111,7 @@ var InjectionWarehouseModule = (function() {
         const _products = Storage.getAll(DB.STORES.PRODUCTS) || [];
         const _itemTypeLabel = _getCarItemTypeLabel(carModel, items, _allMats, _products);
         const rows = items
-            .sort((a, b) => a.partName.localeCompare(b.partName))
+            .sort((a, b) => _comparePartNames(a.partName, b.partName))
             .map(item => {
                 // 생산 계획 예약 수량 조회
                 const r = (typeof ProductionPlanModule !== 'undefined' && ProductionPlanModule._calcInjPlanReserved)
@@ -3196,11 +3227,11 @@ var InjectionWarehouseModule = (function() {
                     style="cursor:pointer;"
                     onmouseover="this.style.background='var(--bg-secondary)'"
                     onmouseout="this.style.background=''">
-                    <td style="padding:5px 8px; font-size:0.82rem; font-weight:600;
+                    <td style="padding:5px 8px; font-size:0.82rem; font-weight:600; white-space:nowrap;
                                border-bottom:1px solid var(--border-color);">
                         ${item.partName}${_noMappingBadge}
                     </td>
-                    <td style="padding:5px 8px; font-size:0.82rem; color:var(--text-muted);
+                    <td style="padding:5px 8px; font-size:0.82rem; color:var(--text-muted); white-space:nowrap;
                                border-bottom:1px solid var(--border-color);">
                         ${item.color || '-'}
                         ${_isOrphanAlias ? `<span style="margin-left:4px;font-size:0.58rem;color:#b45309;font-weight:700;" title="마스터 컬러(${_resolvedColor})와 다른 별칭 표기">⚠ 별칭</span>` : ''}
@@ -3368,7 +3399,9 @@ var InjectionWarehouseModule = (function() {
         const _renderCols = list => {
             if (!list.length) return '';
             const total = list.length;
-            const COLS = total <= 2 ? total : total <= 6 ? 3 : 4;
+            // 품명을 한 줄로 보이게 하려면 카드 폭이 필요하다 — 카드 최소 폭 520px 기준으로 열 수를 정한다(최대 3열).
+            const wide = tilesEl.clientWidth || 1560;
+            const COLS = Math.max(1, Math.min(total, 3, Math.floor(wide / 520)));
             const cols = Array.from({ length: COLS }, () => []);
             const heights = Array(COLS).fill(0);
             for (const [carModel, items] of list) {

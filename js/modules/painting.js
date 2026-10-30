@@ -9385,6 +9385,9 @@ const PaintingWorkModule = (function() {
                 rows.forEach(function (l) {
                     var n = String((l && l.lotNo) || '').trim();
                     if (!n || !inbound[n]) return;   // 이 입고분 LOT이 아니면 무관한 반납이므로 제외
+            // 이 입고분보다 먼저 일어난 반납은 앞 배치(같은 LOT번호 재사용)의 반납이다 — 날짜만 같으면 시각이 입고보다
+            // 앞서도 이 입고분 잔량에서 빼던 오류가 있었다(전날 690 입고·480 사용·210 반납 → 다음 날 같은 LOT 240 입고에서 210이 또 빠짐).
+                    if (String(r.date || '').length >= 16 && inbound[n].date && String(r.date).slice(0, 16) < String(inbound[n].date).slice(0, 16)) return;
                     returnedByLot[n] = (returnedByLot[n] || 0) + (Number(l.qty) || 0);
                 });
             });
@@ -10422,6 +10425,7 @@ const PaintingWorkModule = (function() {
 
         var receivedQtyByLot = {};
         var receivedPartByLot = {};
+        var receivedStampByLot = {};
         var seenInboundOut = {};
         (Storage.getAll(DB.STORES.PAINTING_INPUT_INVENTORY) || []).forEach(function (r) {
             if (String(r.type || '') !== '입고') return;
@@ -10440,6 +10444,8 @@ const PaintingWorkModule = (function() {
                 var qty = Number(l && l.qty) || 0;
                 if (!lotNo || qty <= 0) return;
                 receivedQtyByLot[lotNo] = (receivedQtyByLot[lotNo] || 0) + qty;
+                var rStamp = _resolveInboundStamp(r);
+                if (rStamp && (!receivedStampByLot[lotNo] || rStamp < receivedStampByLot[lotNo])) receivedStampByLot[lotNo] = rStamp;
                 if (rPart && !receivedPartByLot[lotNo]) receivedPartByLot[lotNo] = rPart;
             });
         });
@@ -10486,6 +10492,9 @@ const PaintingWorkModule = (function() {
             rLots.forEach(function (l) {
                 var lotNo = String((l && l.lotNo) || '').trim();
                 if (!lotNo || !receivedQtyByLot[lotNo]) return;   // 이 입고분 LOT이 아니면 제외
+            // 이 입고분보다 먼저 일어난 반납은 앞 배치(같은 LOT번호 재사용)의 반납이다 — 날짜만 같으면 시각이 입고보다
+            // 앞서도 이 입고분 잔량에서 빼던 오류가 있었다(전날 690 입고·480 사용·210 반납 → 다음 날 같은 LOT 240 입고에서 210이 또 빠짐).
+                if (String(r.date || '').length >= 16 && receivedStampByLot[lotNo] && String(r.date).slice(0, 16) < String(receivedStampByLot[lotNo]).slice(0, 16)) return;
                 returnedQtyByLot[lotNo] = (returnedQtyByLot[lotNo] || 0) + (Number(l.qty) || 0);
             });
         });

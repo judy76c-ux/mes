@@ -3098,6 +3098,16 @@ var PaintingInputModule = (function () {
             : 0;
         const useLotMatch = hasLots && siblingCount > 0;
 
+        // 이 작업일의 첫 현장 입고 시각 — 그보다 먼저 일어난 반납은 앞 배치(같은 LOT번호 재사용)의 반납이다.
+        let firstInboundStamp = '';
+        (_recordsForLine(want) || []).forEach(function (r) {
+            if (!r || String(r.type || '') !== '입고') return;
+            const st = String(r.shipDate || r.date || '');
+            if (st.slice(0, 10) !== day) return;
+            if (injPart && String(r.partName || '').trim() && String(r.partName || '').trim() !== injPart) return;
+            if (!firstInboundStamp || st < firstInboundStamp) firstInboundStamp = st;
+        });
+
         let total = 0;
         (_recordsForLine(want) || []).forEach(function (r) {
             if (!r || String(r.type || '') === '입고') return;
@@ -3112,6 +3122,8 @@ var PaintingInputModule = (function () {
                 return;
             }
             if (r.refWorkId) return;   // 다른 실적이 만든 반납은 LOT매칭 폴백에서도 제외
+            if (firstInboundStamp.length >= 16 && String(r.date || '').length >= 16
+                && String(r.date).slice(0, 16) < firstInboundStamp.slice(0, 16)) return;
 
             // LOT번호(YYMMDD)는 이 작업일과 무관한 예전 배치에서도 재사용될 수 있다. 이 작업일보다
             // 앞선 반납은 이 작업이 투입한 물량과 무관한 과거 배치의 반납이므로(반납은 사용/작업보다
