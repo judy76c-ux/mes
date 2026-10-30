@@ -346,6 +346,9 @@ var LaserWorkModule = (function() {
             .some(_isLaserProcessName);
     }
 
+    // 제품 기초에 레이저 C.TIME 구성이 없을 때 쓰는 지그 로딩/언로딩 기본값(초) — settings.js와 동일
+    const LASER_DEFAULT_JIG_SEC = 15;
+
     function _getLaserProcessSpec(prod) {
         if (!prod) return null;
         for (let i = 1; i <= 4; i++) {
@@ -353,7 +356,27 @@ var LaserWorkModule = (function() {
             if (_isLaserProcessName(proc)) {
                 const ct = _firstFilled(prod, [`ct${i}`, `cTime${i}`, `ctime${i}`, `cycleTime${i}`, `cycle${i}`, `C_TIME${i}`]);
                 const cvt = _firstFilled(prod, [`cvt${i}`, `CVT${i}`, `Cvt${i}`]);
-                return { ct, cvt, cycleSec: ct || cvt || '', processIndex: i };
+                // C.TIME(ct) = 총 CT(각인기 CT + 지그 로딩/언로딩). 구성값이 없는 기존 제품은 C.TIME 전체를 각인기 CT로 본다.
+                const totalCt = Number(String(ct || '').replace(/[^0-9.]/g, '')) || 0;
+                const engRaw = String(prod[`engraveCt${i}`] == null ? '' : prod[`engraveCt${i}`]).trim();
+                const jigRaw = String(prod[`jigCt${i}`] == null ? '' : prod[`jigCt${i}`]).trim();
+                const jigCt = Number(jigRaw.replace(/[^0-9.]/g, '')) || 0;
+                let engraveCt = Number(engRaw.replace(/[^0-9.]/g, '')) || 0;
+                let jigSec = jigCt;
+                if (!engRaw && jigRaw) engraveCt = Math.max(0, totalCt - jigCt);
+                if (!engRaw && !jigRaw) {
+                    // 구성 미입력 제품: 지그 기본 15초, 각인기 CT = C.TIME − 15 (C.TIME이 15초 이하면 전체를 각인기 CT로)
+                    if (totalCt > LASER_DEFAULT_JIG_SEC) { jigSec = LASER_DEFAULT_JIG_SEC; engraveCt = totalCt - LASER_DEFAULT_JIG_SEC; }
+                    else { jigSec = 0; engraveCt = totalCt; }
+                }
+                return {
+                    ct, cvt, processIndex: i,
+                    engraveCt: engraveCt || '',
+                    jigCt: jigSec,
+                    // 각인 시간 기본값 = 기본 정보의 각인기 CT.
+                    // 예전에는 각인기 CT가 없으면 CVT로 떨어졌는데, CVT는 개수라 초로 쓰면 엉뚱한 값이 찍혔다.
+                    cycleSec: engraveCt || ''
+                };
             }
         }
         return null;
@@ -464,21 +487,28 @@ var LaserWorkModule = (function() {
         return `${Math.round(n)} min`;
     }
 
-    // 완료시간 예상치는 제품기초 CT가 아니라, 실제 입력된 각인 시간(프로그램 기록값)을 CT로 사용한다.
+    // 완료시간 예상치의 각인 시간은 실제 입력된 각인 시간(프로그램 기록값)을 쓰고, 없으면 제품기초 각인기 CT를 쓴다.
     function _effectiveEngravingCt(spec) {
         const liveInput = document.getElementById('lwEngravingTime');
         const live = liveInput ? Number(liveInput.value) || 0 : 0;
-        return live > 0 ? live : (Number(spec && spec.ct) || 0);
+        return live > 0 ? live : (Number(spec && spec.engraveCt) || 0);
+    }
+
+    // 1사이클 = 각인 시간 + 제품기초 지그 로딩/언로딩 시간
+    function _laserCycleSeconds(spec) {
+        const engrave = _effectiveEngravingCt(spec);
+        if (engrave <= 0) return 0;
+        return engrave + (Number(spec && spec.jigCt) || 0);
     }
 
     function _laserEstimateMinutes(spec) {
-        const ct = _effectiveEngravingCt(spec);
+        const cycle = _laserCycleSeconds(spec);
         const cvt = Number(spec && spec.cvt) || 0;
         const qtyInput = document.getElementById('lwQuantity');
         const qtyValue = qtyInput && String(qtyInput.value || '').trim() !== '' ? Number(qtyInput.value) : 0;
         const qty = qtyValue || _selectedLotQtyTotal();
-        if (ct <= 0 || cvt <= 0 || qty <= 0) return 0;
-        return (qty / cvt) * ct / 60;
+        if (cycle <= 0 || cvt <= 0 || qty <= 0) return 0;
+        return (qty / cvt) * cycle / 60;
     }
 
     function _timeToMinutes(value) {
@@ -655,16 +685,21 @@ var LaserWorkModule = (function() {
         const detail = document.getElementById('lwLaserCycleDetail');
         if (!detail || !spec) return;
         const ct = _effectiveEngravingCt(spec);
+        const jig = Number(spec.jigCt) || 0;
+        const cycle = _laserCycleSeconds(spec);
+        const baseEngrave = Number(spec.engraveCt) || 0;
         const cvt = Number(spec.cvt) || 0;
         const qtyInput = document.getElementById('lwQuantity');
         const qtyValue = qtyInput && String(qtyInput.value || '').trim() !== '' ? Number(qtyInput.value) : 0;
         const qty = qtyValue || _selectedLotQtyTotal();
         updatePackUnitDisplay();
         if (ct > 0 && cvt > 0) {
-            const totalSec = (qty / cvt) * ct;
-            detail.innerHTML = `각인 시간(CT) <strong>${UIUtils.formatNumber(ct)} sec</strong> / CVT <strong>${UIUtils.formatNumber(cvt)}개</strong> /
+            const totalSec = (qty / cvt) * cycle;
+            const baseNote = baseEngrave > 0 && baseEngrave !== ct
+                ? ` <span style="color:var(--accent-orange, #d97706);">(표준 각인기 CT ${UIUtils.formatNumber(baseEngrave)} sec)</span>` : '';
+            detail.innerHTML = `CT: 각인 <strong>${UIUtils.formatNumber(ct)}</strong> + 지그 <strong>${UIUtils.formatNumber(jig)}</strong> = <strong>${UIUtils.formatNumber(cycle)} sec</strong>${baseNote} / CVT <strong>${UIUtils.formatNumber(cvt)}개</strong> /
                 예상 작업 소요시간 <strong style="color:var(--accent-blue);">${_fmtLaserMinutes(totalSec / 60)}</strong>
-                <span style="color:var(--text-muted);">(${UIUtils.formatNumber(qty)} / ${UIUtils.formatNumber(cvt)} × ${UIUtils.formatNumber(ct)} sec)</span>`;
+                <span style="color:var(--text-muted);">(${UIUtils.formatNumber(qty)} / ${UIUtils.formatNumber(cvt)} × ${UIUtils.formatNumber(cycle)} sec)</span>`;
             updateStandardEndTime(false);
             return;
         }
@@ -680,7 +715,18 @@ var LaserWorkModule = (function() {
         const input = document.getElementById('lwEngravingTime');
         const sec = spec.cycleSec || '';
         if (label) label.textContent = `1cycle = ${sec || '00'} sec`;
-        if (input && (forceValue || !input.value) && sec) input.value = sec;
+        const jigEl = document.getElementById('lwJigTime');
+        if (jigEl) jigEl.value = spec.foundProcess ? String(Number(spec.jigCt) || 0) : '';
+        // 각인 시간은 기본 정보의 각인기 CT를 기본값으로 보여 준다.
+        // 사람이 직접 고친 값은 건드리지 않고, 자동으로 채워 둔 값(dataset.autoCt)만 품목이 바뀔 때 다시 채운다.
+        if (input && sec) {
+            const cur = String(input.value).trim();
+            const isAuto = input.dataset.autoCt != null && cur === String(input.dataset.autoCt);
+            if (forceValue || !cur || isAuto) {
+                input.value = sec;
+                input.dataset.autoCt = String(sec);
+            }
+        }
         _updateLaserCycleEstimate(spec);
         _updateManualPaintLotVisibility(_selectedCarModel, _selectedPartName, _selectedColor);
     }
@@ -698,8 +744,56 @@ var LaserWorkModule = (function() {
 
     // 각인 시간(실제 입력값) 변경 시 완료시간 예상치/표준완료시간을 다시 계산
     function onEngravingTimeInput() {
+        const input = document.getElementById('lwEngravingTime');
+        // 직접 고친 값은 품목 정보를 다시 읽어도 덮어쓰지 않는다.
+        if (input && input.dataset.autoCt != null && String(input.value).trim() !== String(input.dataset.autoCt)) {
+            delete input.dataset.autoCt;
+        }
         const spec = _getLaserCycleSpec(_selectedCarModel, _selectedPartName, _selectedColor);
         _updateLaserCycleEstimate(spec);
+    }
+
+    /**
+     * 저장된 작업일지 중 각인 시간이 비어 있는(0) 건에만 제품 기본 정보의 각인기 CT를 채운다.
+     * 사람이 실제로 기록해 둔 각인 시간은 그대로 둔다 — 각인기 프로그램의 실측값이라 덮어쓰면 안 된다.
+     */
+    async function fillMissingEngravingTime() {
+        const rows = Storage.getAll(DB.STORES.LASER_WORK_LOG) || [];
+        const targets = [];
+        const skipped = [];
+        rows.forEach(w => {
+            if (!w || !w.id) return;
+            if ((Number(w.engravingTime) || 0) > 0) return;   // 이미 적힌 값은 건드리지 않는다
+            const spec = _getLaserCycleSpec(w.carModel, w.partName, w.color);
+            const ct = Number(spec && spec.engraveCt) || 0;
+            const label = `${w.date || '-'} ${w.carModel || '-'} / ${w.partName || '-'}${w.color ? ' / ' + w.color : ''}`;
+            if (ct > 0) targets.push({ id: w.id, ct, label });
+            else skipped.push(label);
+        });
+
+        if (!targets.length) {
+            UIUtils.toast(skipped.length
+                ? `채울 수 있는 건이 없습니다 (각인기 CT 미등록 ${skipped.length}건)`
+                : '각인 시간이 비어 있는 작업일지가 없습니다.', 'info');
+            if (skipped.length) alert('제품 기본 정보에 각인기 CT가 없어 채우지 못한 작업일지:\n' + skipped.slice(0, 50).join('\n')
+                + (skipped.length > 50 ? `\n… 외 ${skipped.length - 50}건` : ''));
+            return;
+        }
+
+        const preview = targets.slice(0, 20).map(t => `· ${t.label} → ${t.ct} sec`).join('\n');
+        const msg = `각인 시간이 비어 있는 작업일지 ${targets.length}건에 제품 기본 정보의 각인기 CT를 채웁니다.\n`
+            + `이미 각인 시간이 적힌 건은 그대로 둡니다.\n\n${preview}`
+            + (targets.length > 20 ? `\n… 외 ${targets.length - 20}건` : '')
+            + (skipped.length ? `\n\n제외(각인기 CT 미등록) ${skipped.length}건` : '');
+        if (!confirm(msg)) return;
+
+        let done = 0;
+        for (const t of targets) {
+            try { await Storage.update(DB.STORES.LASER_WORK_LOG, t.id, { engravingTime: t.ct }); done++; }
+            catch (e) { console.warn('[LaserWork] 각인 시간 채우기 실패:', t.id, e); }
+        }
+        UIUtils.toast(`각인 시간 ${done}건을 각인기 CT로 채웠습니다.${skipped.length ? ` (제외 ${skipped.length}건)` : ''}`, 'success');
+        if (typeof search === 'function') search();
     }
 
     function _getLaserRelatedProducts() {
@@ -958,6 +1052,10 @@ var LaserWorkModule = (function() {
         container.innerHTML = `
             <div class="fade-in-up">
                 ${LaserProcessUI.renderSection('laser-work', '', '',
+                    '<button class="btn btn-secondary btn-sm" onclick="LaserWorkModule.fillMissingEngravingTime()" ' +
+                    'style="border-color:#7c3aed;color:#7c3aed;" ' +
+                    'title="각인 시간이 비어 있는(0) 저장된 작업일지에 제품 기본 정보의 각인기 CT를 채웁니다. 이미 적힌 값은 건드리지 않습니다.">' +
+                    '<span class="material-symbols-outlined">timer</span> 각인시간 일괄채움</button> ' +
                     '<button class="btn btn-primary btn-sm" onclick="LaserWorkModule.openAddModal()"><span class="material-symbols-outlined">add</span> 작업 등록</button>')}
 
                 <div class="filter-bar" style="flex-wrap:wrap; gap:10px;">
@@ -1470,9 +1568,15 @@ var LaserWorkModule = (function() {
                     <input type="hidden" id="lwLensHeight" value="${d.lensHeight || ''}">
                 </div>
                 <div class="form-group" style="margin:0;">
-                    <label class="form-label">각인 시간은 프로그램의 시간을 기록(sec) <span style="color:var(--accent-red)">*</span></label>
-                    <input type="number" class="form-input" id="lwEngravingTime" value="${d.engravingTime || ''}" placeholder="0.0" oninput="LaserWorkModule.onEngravingTimeInput()">
-                    <div id="lwLaserCycleDetail" style="font-size:0.86rem;line-height:1.45;color:var(--text-muted);margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+                    <label class="form-label">각인 시간은 각인기 프로그램의 시간을 기록(sec) <span style="color:var(--accent-red)">*</span></label>
+                    <div style="display:flex;align-items:center;gap:8px;">
+                        <input type="number" class="form-input" id="lwEngravingTime" value="${d.engravingTime || ''}" placeholder="0.0" oninput="LaserWorkModule.onEngravingTimeInput()" style="flex:1;min-width:0;">
+                        <span style="color:var(--text-muted);font-weight:700;">+</span>
+                        <span style="font-size:0.82rem;color:var(--text-secondary);white-space:nowrap;">지그 로딩/언로딩</span>
+                        <input type="text" class="form-input" id="lwJigTime" value="" readonly tabindex="-1" title="제품 기본 정보의 지그 로딩/언로딩 시간 (변경 불가)" style="width:70px;text-align:right;background:var(--bg-secondary);color:var(--text-secondary);cursor:not-allowed;">
+                        <span style="font-size:0.82rem;color:var(--text-muted);">sec</span>
+                    </div>
+                    <div id="lwLaserCycleDetail" style="font-size:0.86rem;line-height:1.45;color:var(--text-muted);margin-top:5px;"></div>
                 </div>
                 <div class="form-group" style="margin:0;grid-column:1 / -1;">
                     <div style="min-height:40px;display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;background:var(--bg-primary);">
@@ -2326,6 +2430,7 @@ var LaserWorkModule = (function() {
             paintLots: mergedLots.map(l => ({ paintDate: l.paintDate, lotNo: l.lotNo, qty: Number(l.qty) || 0, manual: !!l.manual })),
             manualInput: manualEnabled && _selectedLots.length === 0,
             engravingTime: Number(document.getElementById('lwEngravingTime').value) || 0,
+            jigTime: Number(_cycleSpec.jigCt) || 0,
             quantity: selectedLotQty > 0 ? selectedLotQty : (Number(document.getElementById('lwQuantity').value) || 0),
             paintLot: [...new Set(mergedLots.map(l => l.lotNo).filter(Boolean))].join(', '),
             programName: document.getElementById('lwProgramName').value.trim(),
@@ -3037,6 +3142,7 @@ var LaserWorkModule = (function() {
         toggleManualSection,
         refreshLaserCycleSpec,
         onEngravingTimeInput,
+        fillMissingEngravingTime,
         updateLaserGuideChecks,
         updateStandardEndTime,
         markEndTimeManual,

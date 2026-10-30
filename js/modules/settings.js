@@ -926,6 +926,11 @@ const SettingsModule = (function() {
                             title="'선택 안함' 공정 행 및 고아 CVT/CT 데이터 일괄 정리">
                             <span class="material-symbols-outlined">auto_fix_high</span> 공정 행 정리
                         </button>
+                        <button class="btn btn-secondary" onclick="SettingsModule.applyLaserCtDefaults()"
+                            style="border-color:#7c3aed;color:#7c3aed;"
+                            title="각인기 CT·지그 시간이 비어 있는 레이저 제품에 지그 15초 / 각인기 CT = C.TIME − 15초 일괄 저장">
+                            <span class="material-symbols-outlined">timer</span> 레이저 CT 구성 적용
+                        </button>
                         <button class="btn btn-secondary" onclick="SettingsModule.migrateInspectionTypes()"
                             style="border-color:#7c3aed;color:#7c3aed;"
                             title="레이저 마지막 공정 → 외관+각인검사, 도장-B → 외관검사 일괄 적용">
@@ -1253,6 +1258,38 @@ const SettingsModule = (function() {
         const _procVals = [v('process1'), v('process2'), v('process3'), v('process4')];
         // 대체 라인: 앞 공정과 둘 중 한 라인에서 작업하는 도장 칸 — 단계 수·2색 판단에서 뺀다
         const _altPossible = n => n >= 2 && _isAltPaintPair(_procVals[n - 2], _procVals[n - 1]);
+        // 레이저 공정: C.TIME(총 CT) = 각인기 CT + 지그 로딩/언로딩 시간. 기존 C.TIME만 있는 제품은 총 CT로 그대로 둔다.
+        // 구성값이 비어 있는 기존 레이저 제품은 지그 15초 기본값(각인기 CT = C.TIME − 15)을 미리 채워 보여 준다.
+        const _laserSplitVals = n => {
+            const eng = String(v(`engraveCt${n}`)).trim();
+            const jig = String(v(`jigCt${n}`)).trim();
+            if (eng !== '' || jig !== '' || !_isLaserProc(_procVals[n - 1])) return { eng, jig, isDefault: false };
+            const d = _laserCtDefaults(v(`ct${n}`));
+            return d ? { eng: String(d.engraveCt), jig: String(d.jigCt), isDefault: true } : { eng, jig, isDefault: false };
+        };
+        const _laserSplitRow = n => {
+            const sv = _laserSplitVals(n);
+            const hasSplit = sv.eng !== '' || sv.jig !== '';
+            const hint = sv.isDefault ? `지그 기본값 ${LASER_DEFAULT_JIG_SEC}초 적용 — 저장하면 반영됩니다` : (hasSplit ? '' : '미입력 시 기존 C.TIME을 총 CT·각인기 CT로 사용');
+            return `
+                <div id="${idPrefix}LaserCtRow${n}" style="display:${_isLaserProc(_procVals[n - 1]) ? 'flex' : 'none'};flex-wrap:wrap;align-items:center;gap:10px;margin:-4px 0 8px;padding:8px 10px;border-radius:8px;background:rgba(124,58,237,0.06);border:1px dashed rgba(124,58,237,0.35);font-size:0.82rem;">
+                    <span style="font-weight:700;color:#7c3aed;white-space:nowrap;">제조공정-${n} 레이저 C.TIME 구성</span>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                        <label class="form-label" style="white-space:nowrap;margin-bottom:0;">각인기 CT</label>
+                        <input type="text" class="form-input" id="${idPrefix}EngraveCt${n}" placeholder="예: 35" value="${sv.eng}" style="margin-top:0;width:80px;" oninput="SettingsModule.onLaserCtSplitInput('${idPrefix}', ${n})">
+                        <span style="color:var(--text-muted);white-space:nowrap;">sec</span>
+                    </div>
+                    <span style="color:var(--text-muted);">+</span>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                        <label class="form-label" style="white-space:nowrap;margin-bottom:0;">지그 로딩/언로딩</label>
+                        <input type="text" class="form-input" id="${idPrefix}JigCt${n}" placeholder="예: 15" value="${sv.jig}" style="margin-top:0;width:80px;" oninput="SettingsModule.onLaserCtSplitInput('${idPrefix}', ${n})">
+                        <span style="color:var(--text-muted);white-space:nowrap;">sec</span>
+                    </div>
+                    <span style="color:var(--text-muted);">=</span>
+                    <span style="white-space:nowrap;">총 CT(C.TIME) <strong id="${idPrefix}LaserTotalCt${n}" style="color:var(--accent-blue);">${v(`ct${n}`) || '-'}</strong> sec</span>
+                    <span id="${idPrefix}LaserCtHint${n}" style="color:var(--text-muted);white-space:nowrap;">${hint}</span>
+                </div>`;
+        };
         const _seqProcVals = _procVals.filter((proc, i) => !(_altPossible(i + 1) && p['processAlt' + (i + 1)]));
         const _showPaintColorRow = _seqProcVals.includes('도장-A') && _seqProcVals.includes('도장-B');
         const _paintCounts = _seqProcVals.reduce((counts, proc) => {
@@ -1596,7 +1633,7 @@ const SettingsModule = (function() {
                     </div>
                     <div style="display:flex; align-items:center; gap:4px; flex: 0 0 220px;">
                         <label class="form-label" style="white-space:nowrap; margin-bottom:0;">C.TIME</label>
-                        <input type="text" class="form-input" id="${idPrefix}Ct1" placeholder="예: 60" value="${v('ct1')}" style="margin-top:0;">
+                        <input type="text" class="form-input" id="${idPrefix}Ct1" placeholder="예: 60" value="${v('ct1')}" style="margin-top:0;" ${(_laserSplitVals(1).eng || _laserSplitVals(1).jig) ? 'readonly title="각인기 CT + 지그 로딩/언로딩 시간으로 자동 계산"' : ''} oninput="SettingsModule.onLaserCtSplitInput('${idPrefix}', 1)">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">sec</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; flex: 0 0 160px;">
@@ -1608,6 +1645,8 @@ const SettingsModule = (function() {
                         <span class="material-symbols-outlined" style="font-size:18px;">add</span>
                     </button>
                 </div>
+
+                ${_laserSplitRow(1)}
 
                 <!-- 제조공정 Row 2 (동적 노출 - 데이터가 있을 때만 flex) -->
                 <div id="${idPrefix}Row2" style="background:var(--bg-secondary); padding:10px; border-radius:8px; margin-bottom:8px; display:${v('process2') ? 'flex' : 'none'} !important; flex-wrap:nowrap; align-items:center; gap:12px;">
@@ -1621,7 +1660,7 @@ const SettingsModule = (function() {
                     </div>
                     <div style="display:flex; align-items:center; gap:4px; flex: 0 0 220px;">
                         <label class="form-label" style="white-space:nowrap; margin-bottom:0;">C.TIME</label>
-                        <input type="text" class="form-input" id="${idPrefix}Ct2" placeholder="예: 60" value="${v('ct2')}" style="margin-top:0;">
+                        <input type="text" class="form-input" id="${idPrefix}Ct2" placeholder="예: 60" value="${v('ct2')}" style="margin-top:0;" ${(_laserSplitVals(2).eng || _laserSplitVals(2).jig) ? 'readonly title="각인기 CT + 지그 로딩/언로딩 시간으로 자동 계산"' : ''} oninput="SettingsModule.onLaserCtSplitInput('${idPrefix}', 2)">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">sec</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; flex: 0 0 160px;">
@@ -1643,6 +1682,8 @@ const SettingsModule = (function() {
                     </div>
                 </div>
 
+                ${_laserSplitRow(2)}
+
                 <!-- 제조공정 Row 3 (동적 노출 - 데이터가 있을 때만 flex) -->
                 <div id="${idPrefix}Row3" style="background:var(--bg-secondary); padding:10px; border-radius:8px; margin-bottom:8px; display:${v('process3') ? 'flex' : 'none'} !important; flex-wrap:nowrap; align-items:center; gap:12px;">
                     <div style="display:flex; align-items:center; gap:8px; flex: 0 0 380px;">
@@ -1655,7 +1696,7 @@ const SettingsModule = (function() {
                     </div>
                     <div style="display:flex; align-items:center; gap:4px; flex: 0 0 220px;">
                         <label class="form-label" style="white-space:nowrap; margin-bottom:0;">C.TIME</label>
-                        <input type="text" class="form-input" id="${idPrefix}Ct3" placeholder="예: 60" value="${v('ct3')}" style="margin-top:0;">
+                        <input type="text" class="form-input" id="${idPrefix}Ct3" placeholder="예: 60" value="${v('ct3')}" style="margin-top:0;" ${(_laserSplitVals(3).eng || _laserSplitVals(3).jig) ? 'readonly title="각인기 CT + 지그 로딩/언로딩 시간으로 자동 계산"' : ''} oninput="SettingsModule.onLaserCtSplitInput('${idPrefix}', 3)">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">sec</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; flex: 0 0 160px;">
@@ -1677,6 +1718,8 @@ const SettingsModule = (function() {
                     </div>
                 </div>
 
+                ${_laserSplitRow(3)}
+
                 <!-- 제조공정 Row 4 (동적 노출 - 데이터가 있을 때만 flex) -->
                 <div id="${idPrefix}Row4" style="background:var(--bg-secondary); padding:10px; border-radius:8px; margin-bottom:8px; display:${v('process4') ? 'flex' : 'none'} !important; flex-wrap:nowrap; align-items:center; gap:12px;">
                     <div style="display:flex; align-items:center; gap:8px; flex: 0 0 380px;">
@@ -1689,7 +1732,7 @@ const SettingsModule = (function() {
                     </div>
                     <div style="display:flex; align-items:center; gap:4px; flex: 0 0 220px;">
                         <label class="form-label" style="white-space:nowrap; margin-bottom:0;">C.TIME</label>
-                        <input type="text" class="form-input" id="${idPrefix}Ct4" placeholder="예: 60" value="${v('ct4')}" style="margin-top:0;">
+                        <input type="text" class="form-input" id="${idPrefix}Ct4" placeholder="예: 60" value="${v('ct4')}" style="margin-top:0;" ${(_laserSplitVals(4).eng || _laserSplitVals(4).jig) ? 'readonly title="각인기 CT + 지그 로딩/언로딩 시간으로 자동 계산"' : ''} oninput="SettingsModule.onLaserCtSplitInput('${idPrefix}', 4)">
                         <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">sec</span>
                     </div>
                     <div style="display:flex; align-items:center; gap:6px; flex: 0 0 160px;">
@@ -1705,6 +1748,7 @@ const SettingsModule = (function() {
                         <span class="material-symbols-outlined" style="font-size:18px;">remove</span>
                     </button>
                 </div>
+                ${_laserSplitRow(4)}
             </div>
 
             <div style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.22);border-radius:8px;padding:10px;margin:8px 0 12px;">
@@ -2742,6 +2786,12 @@ const SettingsModule = (function() {
             if (proc === '도장-A' || proc === '도장-B') counts[proc] = (counts[proc] || 0) + 1;
             return counts;
         }, {});
+        // 레이저 공정 행만 각인기 CT / 지그 시간 입력 줄을 보인다
+        [1,2,3,4].forEach(n => {
+            const splitRow = document.getElementById(`${prefix}LaserCtRow${n}`);
+            if (splitRow) splitRow.style.display = _isLaserProc(allProcs[n - 1]) ? 'flex' : 'none';
+            onLaserCtSplitInput(prefix, n);
+        });
         // 작업 인원 자동 기입 (빈 칸만)
         [1,2,3,4].forEach(n => {
             const proc = g(`${prefix}Process${n}`);
@@ -2769,6 +2819,82 @@ const SettingsModule = (function() {
         }
     }
 
+    // 레이저 C.TIME 구성이 없는 제품의 지그 로딩/언로딩 기본값(초)
+    const LASER_DEFAULT_JIG_SEC = 15;
+
+    /* 기존 C.TIME(총 CT) → { engraveCt, jigCt } 기본 구성. C.TIME이 없거나 지그 기본값 이하면 null */
+    function _laserCtDefaults(totalCt) {
+        const total = _ctNum(totalCt);
+        if (!(total > LASER_DEFAULT_JIG_SEC)) return null;
+        return { engraveCt: Math.round((total - LASER_DEFAULT_JIG_SEC) * 10) / 10, jigCt: LASER_DEFAULT_JIG_SEC };
+    }
+
+    /* 레이저 공정 제품 중 각인기 CT·지그 시간이 비어 있는 제품에 기본 구성(지그 15초) 일괄 저장 */
+    async function applyLaserCtDefaults() {
+        const products = Storage.getAll(PRODUCTS_STORE) || [];
+        const targets = [];
+        const exceptions = [];
+        products.forEach(p => {
+            const u = {};
+            [1, 2, 3, 4].forEach(n => {
+                if (!_isLaserProc(p[`process${n}`])) return;
+                if (String(p[`engraveCt${n}`] || '').trim() || String(p[`jigCt${n}`] || '').trim()) return;
+                const d = _laserCtDefaults(p[`ct${n}`]);
+                if (!d) { exceptions.push(`${p.carModel || '-'} / ${p.partName || '-'} (공정-${n} C.TIME: ${p[`ct${n}`] || '없음'})`); return; }
+                u[`engraveCt${n}`] = String(d.engraveCt);
+                u[`jigCt${n}`] = String(d.jigCt);
+            });
+            if (Object.keys(u).length) targets.push({ p, u });
+        });
+        if (!targets.length) {
+            UIUtils.toast(exceptions.length ? `적용 대상 없음 (C.TIME 확인 필요 ${exceptions.length}건)` : '적용할 레이저 제품이 없습니다.', 'info');
+            if (exceptions.length) alert('C.TIME이 없거나 ' + LASER_DEFAULT_JIG_SEC + '초 이하라 직접 입력이 필요한 제품:\n' + exceptions.join('\n'));
+            return;
+        }
+        const msg = `레이저 제품 ${targets.length}개에 지그 로딩/언로딩 ${LASER_DEFAULT_JIG_SEC}초, 각인기 CT = C.TIME − ${LASER_DEFAULT_JIG_SEC}초를 저장합니다.\n(C.TIME 총 CT는 그대로 유지)`
+            + (exceptions.length ? `\n\n제외(직접 입력 필요) ${exceptions.length}건:\n${exceptions.join('\n')}` : '');
+        if (!confirm(msg)) return;
+        for (const t of targets) await Storage.update(PRODUCTS_STORE, t.p.id, { ...t.p, ...t.u });
+        UIUtils.toast(`레이저 CT 구성 적용 완료: ${targets.length}개 제품${exceptions.length ? ` (제외 ${exceptions.length}건)` : ''}`, 'success');
+        SettingsModule.switchTab('products');
+    }
+
+    function _isLaserProc(proc) {
+        const s = String(proc || '');
+        return s.includes('레이저') || s.includes('레이져');
+    }
+
+    function _ctNum(val) {
+        const n = parseFloat(String(val == null ? '' : val).replace(/[^0-9.]/g, ''));
+        return isNaN(n) ? 0 : n;
+    }
+
+    /* 레이저 C.TIME 구성 입력 시 총 CT(= 각인기 CT + 지그 시간)를 C.TIME 칸에 반영 */
+    function onLaserCtSplitInput(prefix, n) {
+        const ctEl = document.getElementById(`${prefix}Ct${n}`);
+        const engEl = document.getElementById(`${prefix}EngraveCt${n}`);
+        const jigEl = document.getElementById(`${prefix}JigCt${n}`);
+        const totalEl = document.getElementById(`${prefix}LaserTotalCt${n}`);
+        const hintEl = document.getElementById(`${prefix}LaserCtHint${n}`);
+        if (!ctEl) return;
+        const procEl = document.getElementById(`${prefix}Process${n}`);
+        const isLaser = _isLaserProc(procEl && procEl.value);
+        const engRaw = engEl ? engEl.value.trim() : '';
+        const jigRaw = jigEl ? jigEl.value.trim() : '';
+        const hasSplit = isLaser && (engRaw !== '' || jigRaw !== '');
+        if (hasSplit) {
+            const total = Math.round((_ctNum(engRaw) + _ctNum(jigRaw)) * 10) / 10;
+            ctEl.value = total ? String(total) : '';
+            ctEl.readOnly = true;
+            ctEl.title = '각인기 CT + 지그 로딩/언로딩 시간으로 자동 계산';
+        } else {
+            ctEl.readOnly = false;
+            ctEl.title = '';
+        }
+        if (totalEl) totalEl.textContent = ctEl.value || '-';
+        if (hintEl) hintEl.textContent = hasSplit ? '' : '미입력 시 기존 C.TIME을 총 CT·각인기 CT로 사용';
+    }
+
     /* '선택 안함' 또는 빈 공정값 정규화 — 저장 시 빈 문자열로 통일 */
     function _normalizeProcess(val) {
         return (val === '선택 안함' || val === undefined || val === null) ? '' : val;
@@ -2788,7 +2914,7 @@ const SettingsModule = (function() {
                 const proc = (normalized && validProcs.has(normalized)) ? normalized : '';
                 if (proc !== (raw || '') || (!proc && (updated[`cvt${n}`] || updated[`ct${n}`]))) {
                     updated[`process${n}`] = proc;
-                    if (!proc) { updated[`cvt${n}`] = ''; updated[`ct${n}`] = ''; }
+                    if (!proc) { updated[`cvt${n}`] = ''; updated[`ct${n}`] = ''; updated[`engraveCt${n}`] = ''; updated[`jigCt${n}`] = ''; }
                     changed = true;
                 }
             }
@@ -2813,6 +2939,7 @@ const SettingsModule = (function() {
             for (const n of [1, 2, 3, 4]) {
                 if (u[`process${n}`] && inspSet.has(u[`process${n}`])) {
                     u[`process${n}`] = ''; u[`cvt${n}`] = ''; u[`ct${n}`] = ''; u[`worker${n}`] = '';
+                    u[`engraveCt${n}`] = ''; u[`jigCt${n}`] = '';
                     changed = true;
                 }
             }
@@ -2854,6 +2981,10 @@ const SettingsModule = (function() {
             if (sel) sel.value = '';
             if (cvt) cvt.value = '';
             if (ct)  ct.value = '';
+            ['EngraveCt', 'JigCt'].forEach(k => {
+                const el = document.getElementById(`${prefix}${k}${i}`);
+                if (el) el.value = '';
+            });
             const alt = document.getElementById(`${prefix}Alt${i}`);
             if (alt) alt.checked = false;
             const row = document.getElementById(`${prefix}Row${i}`);
@@ -2866,6 +2997,19 @@ const SettingsModule = (function() {
 
     function _collectProductForm(prefix) {
         const g = id => (document.getElementById(id) || {}).value || '';
+        // 레이저 행의 각인기 CT / 지그 시간 (레이저가 아닌 행은 비움). 입력이 있으면 C.TIME = 두 값의 합.
+        const laserSplit = {};
+        [1, 2, 3, 4].forEach(n => {
+            const proc = _normalizeProcess(g(`${prefix}Process${n}`).trim());
+            const eng = _isLaserProc(proc) ? g(`${prefix}EngraveCt${n}`).trim() : '';
+            const jig = _isLaserProc(proc) ? g(`${prefix}JigCt${n}`).trim() : '';
+            laserSplit[`engraveCt${n}`] = eng;
+            laserSplit[`jigCt${n}`] = jig;
+            if (eng !== '' || jig !== '') {
+                const total = Math.round((_ctNum(eng) + _ctNum(jig)) * 10) / 10;
+                laserSplit[`ct${n}`] = total ? String(total) : '';
+            }
+        });
         return {
             carModel: g(`${prefix}CarModel`).trim(),
             partName: g(`${prefix}PartName`).trim(),
@@ -2907,7 +3051,8 @@ const SettingsModule = (function() {
             appearanceInspType: (() => { const r = document.querySelector(`input[name="${prefix}AppearanceInspType"]:checked`); return r ? r.value : '외관 검사'; })(),
             code: g(`${prefix}Code`).trim(),
             linkedProductId: g(`${prefix}LinkedProductId`).trim() || null,
-            paintMaterials: _getCurrentPaintRows(prefix).filter(r => r.paintSpec || r.mainId || r.hardId || r.thinnerId)
+            paintMaterials: _getCurrentPaintRows(prefix).filter(r => r.paintSpec || r.mainId || r.hardId || r.thinnerId),
+            ...laserSplit
         };
     }
 
@@ -3273,8 +3418,10 @@ const SettingsModule = (function() {
             if (!proc) return '';
             const cvt = p['cvt' + n] || '-';
             const ct = p['ct' + n] || '-';
+            const splitTxt = _isLaserProc(proc) && (String(p['engraveCt' + n] || '').trim() || String(p['jigCt' + n] || '').trim())
+                ? ` <span style="opacity:0.75;">(각인 ${esc(p['engraveCt' + n] || '0')} + 지그 ${esc(p['jigCt' + n] || '0')})</span>` : '';
             const orTag = _isProductAltSlot(p, n) ? '<span style="color:#7c3aed;font-weight:700;font-size:0.75rem;margin-right:4px;">또는</span>' : '';
-            return `${orTag}<span class="badge badge-info" style="margin:0 4px 4px 0;white-space:nowrap;">${esc(proc)} <span style="opacity:0.75;">${esc(cvt)}|${esc(ct)}</span></span>`;
+            return `${orTag}<span class="badge badge-info" style="margin:0 4px 4px 0;white-space:nowrap;">${esc(proc)} <span style="opacity:0.75;">${esc(cvt)}|${esc(ct)}</span>${splitTxt}</span>`;
         }).filter(Boolean).join('');
         const paintHtml = (Array.isArray(p.paintMaterials) ? p.paintMaterials : []).length
             ? (p.paintMaterials || []).map(row => {
@@ -14094,9 +14241,11 @@ const SettingsModule = (function() {
         editProduct,
         updateProduct,
         onProductProcessChange,
+        onLaserCtSplitInput,
         removeProcessRow,
         cleanupEmptyProcessRows,
         migrateInspectionTypes,
+        applyLaserCtDefaults,
         removeProduct,
         addProductPaintRow,
         removeProductPaintRow,
