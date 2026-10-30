@@ -5901,7 +5901,7 @@ var ProdStandardsModule = (function() {
 
     // 색차/광택값 기준서 문서 머리글(문서번호·제정일·제목) — 표 위에 표시하고 인쇄물에도 같은 값을 쓴다.
     const COLOR_GLOSS_DOC_KEY = 'color_gloss_std_doc';
-    const COLOR_GLOSS_DOC_DEFAULT = { docNo: 'KC-P-작업-23', date: '2026.08.14', title: '작업기준표', subtitle: '색차 / 광택값 기준서' };
+    const COLOR_GLOSS_DOC_DEFAULT = { docNo: 'KC-P-작업-23', date: '2026.08.14', title: '작업기준표', subtitle: '색차 / 광택값 기준서', writer: '', reviewer: '', approver: '' };
     let _cgDoc = { ...COLOR_GLOSS_DOC_DEFAULT };
     let _cgPrintTableHtml = '';
 
@@ -5910,6 +5910,34 @@ var ProdStandardsModule = (function() {
         _cgDoc = { ..._cgDoc, [field]: String(value || '').trim() };
         try { await Storage.setConfigValue(COLOR_GLOSS_DOC_KEY, _cgDoc); }
         catch (e) { UIUtils.toast('문서 제목 저장에 실패했습니다.', 'error'); }
+    }
+
+    // 결재칸: 사용자 이름을 고르면 사용자 마스터에 등록된 서명(날인) 이미지가 나온다.
+    function _cgSignInner(name) {
+        const n = String(name || '').trim();
+        if (!n) return '';
+        const seal = (typeof ApprovalUtils !== 'undefined') ? ApprovalUtils.resolveSeal(n, '') : '';
+        return seal
+            ? `<img src="${_esc(seal)}" alt="${_esc(n)}" style="max-width:90%;max-height:46px;object-fit:contain;display:block;margin:0 auto;"><div style="font-size:.66rem;color:#475569;">${_esc(n)}</div>`
+            : `<div style="font-weight:800;">${_esc(n)}</div>`;
+    }
+
+    function _saveColorGlossSign(role, value) {
+        const raw = String(value || '').trim();
+        let name = raw;
+        if (raw && typeof ApprovalUtils !== 'undefined') {
+            const u = ApprovalUtils.findUserByName(raw);
+            if (u) name = String(u.displayName || u.name || u.username || raw);
+            else UIUtils.toast(`'${raw}' 사용자를 찾을 수 없습니다. 목록에서 선택하세요.`, 'warning');
+        }
+        const box = document.getElementById('cgSign_' + role);
+        if (box) {
+            const inp = box.querySelector('input');
+            if (inp) inp.value = name;
+            const seal = box.querySelector('.cg-seal');
+            if (seal) seal.innerHTML = _cgSignInner(name);
+        }
+        return _saveColorGlossDoc(role, name);
     }
 
     // editable=true: 화면용 입력칸, false: 인쇄용 글자
@@ -5933,9 +5961,12 @@ var ProdStandardsModule = (function() {
                 <td style="${cell}font-weight:800;font-size:1.05rem;">제정일</td>
                 <td style="${cell}font-weight:800;">${field('date')}</td>
                 <td style="${cell}font-weight:800;font-size:1.15rem;">${field('subtitle', 'font-size:1.05rem;font-weight:800;')}</td>
-                <td style="${cell}"></td><td style="${cell}"></td><td style="${cell}"></td>
+                ${['writer', 'reviewer', 'approver'].map(role => `<td style="${cell}padding:2px;" ${editable ? `id="cgSign_${role}"` : ''}>
+                    ${editable ? `<input type="text" list="cgSignUserList" value="${_esc(doc[role])}" placeholder="이름 선택" onchange="ProdStandardsModule._saveColorGlossSign('${role}',this.value)" style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:2px 4px;text-align:center;font-size:.78rem;margin-bottom:2px;">` : ''}
+                    <div class="cg-seal" style="min-height:${editable ? 40 : 52}px;display:flex;flex-direction:column;align-items:center;justify-content:center;">${_cgSignInner(doc[role])}</div>
+                </td>`).join('')}
             </tr>
-        </table>`;
+        </table>${editable && typeof ApprovalUtils !== 'undefined' ? ApprovalUtils.userDatalistHtml('cgSignUserList') : ''}`;
     }
 
     function printColorGlossStandard() {
@@ -5948,20 +5979,21 @@ var ProdStandardsModule = (function() {
                 @page { size: A3 landscape; margin: 8mm; }
                 * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
                 html,body { margin:0; padding:0; background:#fff; }
-                body { font-family:'Malgun Gothic','Inter',sans-serif; color:#111; padding:2.2vh 1.6vw 6vh; }
+                body { font-family:'Malgun Gothic','Inter',sans-serif; color:#111; padding:2.2vh 1.6vw 7.5vh; height:100vh; display:flex; flex-direction:column; }
+                .cg-wrap { flex:1; min-height:0; }
                 .cg-head { margin-bottom:2.2vh; font-size:1.05vw; }
-                .cg-tbl { width:100%; border-collapse:collapse; table-layout:auto; font-size:1.05vw; }
-                .cg-tbl th, .cg-tbl td { border:1px solid #475569; padding:.55vh .6vw; text-align:center; vertical-align:middle; }
+                .cg-tbl { width:100%; height:100%; border-collapse:collapse; table-layout:auto; font-size:1.05vw; }
+                .cg-tbl th, .cg-tbl td { border:1px solid #475569; padding:.3vh .6vw; height:2.9vh; text-align:center; vertical-align:middle; }
                 .cg-tbl th { background:#e2e8f0; font-weight:800; }
                 .cg-tbl td.l { text-align:left; }
                 .cg-tbl td.car { background:#f1f5f9; font-weight:800; text-align:left; }
                 .cg-tbl td.parts { font-size:.82vw; color:#334155; max-width:30vw; }
                 .cg-tbl thead { display:table-header-group; }
                 .cg-tbl tr { break-inside:avoid; page-break-inside:avoid; }
-                .cg-note { margin-top:1.4vh; font-size:.8vw; color:#475569; }
+                .cg-note { margin-top:.8vh; font-size:.8vw; color:#475569; }
             </style></head><body>
             <div class="cg-head">${_colorGlossDocHeaderHtml(_cgDoc, false)}</div>
-            ${_cgPrintTableHtml}
+            <div class="cg-wrap">${_cgPrintTableHtml}</div>
             <div class="cg-note">△L/△a/△b: 표준색 대비 허용 공차(+상한 / −하한, 기준값 포함), 광택: 기준값 ± 허용오차 · 출력일 ${UIUtils.today()}</div>
             </body></html>`);
         win.document.close();
@@ -6077,13 +6109,12 @@ var ProdStandardsModule = (function() {
 
         // 현장 기준서 인쇄용 표(상태 열 제외, 적용 품명은 줄바꿈 표시)
         _cgPrintTableHtml = `<table class="cg-tbl"><thead><tr>
-            <th>차종</th><th>컬러</th>${FIELDS.map(f => `<th>${f.id === 'gloss' ? '광택' : '색차 ' + f.label}</th>`).join('')}<th>적용 품명</th>
+            <th>차종</th><th>컬러</th>${FIELDS.map(f => `<th>${f.id === 'gloss' ? '광택' : '색차 ' + f.label}</th>`).join('')}<th style="width:22%">비고</th>
         </tr></thead><tbody>${carGroupsOrdered.map(({ car, rows: carRows }) => carRows.map((r, idx) => {
-            const names = [...new Set(r.parts.map(p => p.partName + (String(p.itemType || '').startsWith('A') ? ' [A/S]' : '')))];
-            return `<tr>${idx === 0 ? `<td class="car" rowspan="${carRows.length}">${_esc(car)}</td>` : ''}
+                        return `<tr>${idx === 0 ? `<td class="car" rowspan="${carRows.length}">${_esc(car)}${(() => { const ts = new Set(carRows.flatMap(x => x.itemTypes || [])); const as = [...ts].some(t => String(t).startsWith('A')); const mp = ts.has('양산품'); return as ? `<span style="font-weight:700;font-size:.85em;"> (${mp ? '양산·A/S' : 'A/S'})</span>` : ''; })()}</td>` : ''}
                 <td class="l"><b>${_esc(r.color)}</b></td>
                 ${FIELDS.map(f => `<td>${r.values[f.id] ? _esc(r.values[f.id]) : '-'}</td>`).join('')}
-                <td class="l parts">${_esc(names.join(', '))}</td></tr>`;
+                <td class="l parts"></td></tr>`;
         }).join('')).join('')}</tbody></table>`;
 
         const conflictRows = rows.filter(r => Object.keys(r.conflicts).length);
@@ -6156,7 +6187,34 @@ var ProdStandardsModule = (function() {
             ${historyHtml}`;
     }
 
+    function _renderFilmThicknessDbPage(el) {
+        const rows = (window.ProdQualityModule && typeof ProdQualityModule.getFilmThicknessStandardRows === 'function')
+            ? ProdQualityModule.getFilmThicknessStandardRows() : [];
+        const badge = type => type === '양산품' ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #6ee7b7;border-radius:9px;background:#ecfdf5;color:#059669;font-size:.68rem;">양산</span>'
+            : String(type || '').startsWith('A') ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #fcd34d;border-radius:9px;background:#fffbeb;color:#b45309;font-size:.68rem;">A/S</span>'
+            : type === '개발품' ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #93c5fd;border-radius:9px;background:#eff6ff;color:#2563eb;font-size:.68rem;">개발</span>' : '';
+        const typeOrder = types => (types || []).some(t => t === '양산품') ? 0 : (types || []).some(t => String(t).startsWith('A')) ? 1 : 2;
+        rows.sort((a,b) => typeOrder(a.itemTypes) - typeOrder(b.itemTypes) || a.carModel.localeCompare(b.carModel, 'ko') || a.color.localeCompare(b.color, 'ko'));
+        if (!rows.length) {
+            el.innerHTML = `<div style="text-align:center;padding:48px 20px;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;"><span class="material-symbols-outlined" style="font-size:36px;display:block;margin-bottom:8px;">format_paint</span><div style="font-size:.85rem;">초중종물 관리 &gt; 품목별 기준에 도막두께(하도/상도) 항목이 설정된 제품이 없습니다.</div></div>`;
+            return;
+        }
+        const cars = [];
+        rows.forEach(r => { const last = cars[cars.length - 1]; if (last && last.carModel === r.carModel) last.rows.push(r); else cars.push({ carModel:r.carModel, rows:[r] }); });
+        const cell = (value, conflict) => `<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;white-space:nowrap;"${conflict ? ` title="품명별 기준값 불일치: ${_esc(conflict.join(' | '))}"` : ''}>${value ? _esc(value) : '<span style="color:#cbd5e1;">-</span>'}${conflict ? '<span style="margin-left:4px;color:#dc2626;font-size:.7rem;font-weight:800;">⚠</span>' : ''}</td>`;
+        const body = cars.map(g => g.rows.map((r,i) => {
+            const types = [...new Set(r.itemTypes || [])].map(badge).join('');
+            const parts = [...new Set(r.parts.map(p => p.partName + (String(p.itemType || '').startsWith('A') ? ' [A/S]' : '')))].join(', ');
+            const state = Object.keys(r.conflicts || {}).length ? '<span style="padding:1px 6px;border-radius:6px;background:#fee2e2;color:#b91c1c;font-size:.7rem;font-weight:800;">불일치</span>' : (r.values.under || r.values.top) ? '<span style="padding:1px 6px;border-radius:6px;background:#dcfce7;color:#15803d;font-size:.7rem;font-weight:800;">완료</span>' : '-';
+            return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" style="padding:7px 12px;border:1px solid #e2e8f0;background:#f1f5f9;font-weight:800;vertical-align:middle;white-space:nowrap;">${_esc(g.carModel)}${types}</td>` : ''}<td style="padding:7px 12px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">${_esc(r.color)}</td>${cell(r.values.under, r.conflicts.under)}${cell(r.values.top, r.conflicts.top)}${cell(r.values.total, null)}<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;">${state}</td><td style="padding:7px 12px;border:1px solid #e2e8f0;max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.74rem;color:#64748b;" title="${_esc(parts)}">${r.parts.length}종 · ${_esc(parts)}</td></tr>`;
+        }).join('')).join('');
+        const filled = rows.filter(r => r.values.under || r.values.top).length;
+        el.innerHTML = `<div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:12px;"><span class="material-symbols-outlined" style="font-size:14px;">link</span>데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 도막두께(하도/상도)<span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filled}건</span></div><div style="overflow-x:auto;"><table class="data-table data-table--content" style="width:max-content;border-collapse:collapse;"><thead><tr><th style="padding:7px 12px;">차종</th><th style="padding:7px 12px;">컬러</th><th style="padding:7px 12px;">하도 도막두께</th><th style="padding:7px 12px;">상도 도막두께</th><th style="padding:7px 12px;">합계</th><th style="padding:7px 12px;">상태</th><th style="padding:7px 12px;">적용 품명</th></tr></thead><tbody>${body}</tbody></table></div><div style="margin-top:8px;font-size:.72rem;color:#94a3b8;">하도·상도·합계는 품목별 기준에 입력된 규격을 표시합니다. ⚠ 표시는 동일 차종·컬러 내 품명별 기준값이 서로 다른 경우입니다.</div>`;
+    }
+
     async function _renderFilmThicknessPage(el) {
+        _renderFilmThicknessDbPage(el);
+        return;
         const TEMPLATE_KIND = 'quality_template';
         const all = Storage.getAll(DB.STORES.PROD_QUALITY_CHECK) || [];
         const templates = all.filter(d => d._docKind === TEMPLATE_KIND);
@@ -14702,6 +14760,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _openCustomWebStdEditor,
         _confirmColorGlossStdUpdate,
         _saveColorGlossDoc,
+        _saveColorGlossSign,
         printColorGlossStandard,
         _webStdAddSection,
         _newStdSelectKind,
@@ -27653,6 +27712,60 @@ var ProdQualityModule = (function() {
         });
     }
 
+    /** 초중종물 품목별 기준 — 도막두께(하도/상도) 기준서를 차종·컬러 단위로 집계한다. */
+    function getFilmThicknessStandardRows() {
+        const FIELDS = [
+            { id:'under', key:'film_under', label:'하도' },
+            { id:'top', key:'film_top', label:'상도' }
+        ];
+        const pick = (items, f) => (items || []).find(i => String(i.key || '') === f.key)
+            || (items || []).find(i => new RegExp(f.id === 'under' ? '하도|under|primer' : '상도|top|coat', 'i').test(`${i.key || ''} ${i.label || ''}`));
+        const value = item => {
+            if (!item || item.notApplicable === true) return { text:'', lo:null, hi:null };
+            const text = _composeRangeSpec(item) || '';
+            const lo = Number(item.lowerSpec), hi = Number(item.upperSpec);
+            return { text, lo:Number.isFinite(lo) ? lo : null, hi:Number.isFinite(hi) ? hi : null };
+        };
+        const sum = (a, b) => {
+            if (a.lo != null && a.hi != null && b.lo != null && b.hi != null) {
+                const fmt = n => n % 1 === 0 ? String(n) : String(Math.round(n * 10) / 10);
+                return `${fmt(a.lo + b.lo)} ~ ${fmt(a.hi + b.hi)}`;
+            }
+            return '';
+        };
+        const groups = new Map();
+        _paintProcessProductRows('').forEach(p => {
+            if (!p.color) return;
+            const items = _productSpecItems(p.carModel, p.partName, p.color, {
+                fallbackToMaster:false, paintProcess:p.paintProcess || '', fallbackColors:p.fallbackColors || []
+            }) || [];
+            const under = value(pick(items, FIELDS[0]));
+            const top = value(pick(items, FIELDS[1]));
+            if (!under.text && !top.text) return;
+            const key = `${p.carModel}||${p.color}`;
+            if (!groups.has(key)) groups.set(key, { carModel:p.carModel, color:p.color, itemTypes:new Set(), parts:[] });
+            const g = groups.get(key);
+            if (p.itemType) g.itemTypes.add(p.itemType);
+            if (!g.parts.some(x => x.partName === p.partName && x.itemType === (p.itemType || '') && x.paintProcess === (p.paintProcess || ''))) {
+                g.parts.push({ partName:p.partName, itemType:p.itemType || '', paintProcess:p.paintProcess || '', under, top, total:sum(under, top) });
+            }
+        });
+        return [...groups.values()].map(g => {
+            const values = {}, conflicts = {};
+            FIELDS.forEach(f => {
+                const counts = {};
+                g.parts.forEach(p => { const t = p[f.id].text; if (t) counts[t] = (counts[t] || 0) + 1; });
+                const distinct = Object.keys(counts);
+                values[f.id] = distinct.sort((a,b) => counts[b] - counts[a])[0] || '';
+                if (distinct.length > 1) conflicts[f.id] = distinct;
+            });
+            const chosenUnder = g.parts.find(p => p.under.text === values.under)?.under || { lo:null, hi:null };
+            const chosenTop = g.parts.find(p => p.top.text === values.top)?.top || { lo:null, hi:null };
+            values.total = sum(chosenUnder, chosenTop);
+            return { carModel:g.carModel, color:g.color, itemTypes:[...g.itemTypes], parts:g.parts.sort((a,b) => a.partName.localeCompare(b.partName, 'ko')), values, conflicts };
+        });
+    }
+
     function getMeasureHistoryRows(opts = {}) {
         const kind = opts.kind || 'colorGloss';
         const start = opts.start || '';
@@ -30911,6 +31024,7 @@ window.addEventListener('afterprint', () => {
         ,resolveMeasureInjLinks
         ,getColorManagedCatalog
         ,getColorGlossStandardRows
+        ,getFilmThicknessStandardRows
         ,getFilmManagedCatalog
         ,getGlossManagedCatalog
         ,openMeasureHistory
