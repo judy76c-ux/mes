@@ -5517,28 +5517,31 @@ body.monitor-mode .dash-notification-list.is-tv { max-height:none !important;hei
 .pq-spec-item-row.pq-photo-target td:has(.pqs-photo-wrap) { outline: 2px dashed var(--accent-blue, #2563eb); background: rgba(37, 99, 235, 0.05); }
 .pq-spec-item-row td[tabindex]:focus { outline: 2px dashed var(--accent-blue, #2563eb); }
 
-/* 컨베이어 A/B 가로 비교표 — 고정된 초소형 글꼴 대신 화면 폭에 따라 읽기 쉬운 크기 적용 */
+/* 컨베이어 A/B 가로 시트 — 글꼴 크기 한 단계(0.78rem)로 통일, 열 폭은 px 고정 + 가로 스크롤 */
 .conv-horizontal-table {
-    font-size: clamp(0.52rem, calc(0.76rem * var(--mes-fit-scale, 1)), 0.76rem) !important;
-    line-height: 1.18 !important;
+    font-size: 0.78rem !important;
+    line-height: 1.3 !important;
+    font-variant-numeric: tabular-nums;
+    border: 1px solid #94a3b8 !important;
 }
 .conv-horizontal-table th,
 .conv-horizontal-table td {
+    padding: 7px 3px !important;
+    border: 1px solid #cbd5e1 !important;
+    vertical-align: middle;
     overflow-wrap: anywhere;
 }
 .conv-horizontal-table thead th {
     white-space: normal !important;
     word-break: keep-all;
-    line-height: 1.12 !important;
+    font-weight: 800;
+    padding: 6px 2px !important;
 }
 .conv-horizontal-table thead th span[contenteditable="true"] {
-    display: -webkit-box !important;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    line-height: 1.08 !important;
+    background: rgba(255, 255, 255, 0.65);
+    border-radius: 3px;
+    padding: 1px 2px;
 }
-@media (max-width: 700px) {
-    .conv-horizontal-table { font-size: clamp(0.52rem, calc(0.76rem * var(--mes-fit-scale, 1)), 0.76rem) !important; }
-}
+.conv-horizontal-table tbody tr:nth-child(n+2) td { background: #fff; }
+.conv-horizontal-table tbody tr:hover td { background: #f1f5f9; }
+.conv-horizontal-table input { font-size: 0.78rem !important; }
