@@ -30935,12 +30935,14 @@ var ProdEquipmentModule = (function() {
 
     const CONVEYOR_LINE_DEFAULTS = {
         '도장A라인': { rpm: 600, jigInterval: 150 },
-        '도장B라인': { rpm: 500, jigInterval: 900 }
+        '도장B라인': { rpm: 360, jigInterval: 900 }
     };
     const CONVEYOR_DATA_REVISION = 2;
     const CONVEYOR_SECTIONS_CONFIG_KEY = 'conveyor_sections_v1';
     // v2: 구간 길이·추가·삭제까지 저장 (v1은 공정명만 인덱스로 덮어쓰던 옛 형식)
     const CONVEYOR_SECTIONS_CONFIG_KEY_V2 = 'conveyor_sections_v2';
+    // 기본 구간 구성(엑셀 시트 기준)을 바꿀 때 올린다 — 저장본의 _rev가 다르면 옛 구성이라 기본값을 쓴다.
+    const CONVEYOR_SECTIONS_REV = 4;
     let _convEditMode = false;
     let _conveyorSectionsLoaded = false;
     const CONVEYOR_LINES = Object.keys(CONVEYOR_LINE_DEFAULTS);
@@ -30975,88 +30977,98 @@ var ProdEquipmentModule = (function() {
 
     const CONVEYOR_SECTIONS = {
         '도장A라인': [
-            { group:'투입/전처리', name:'로딩', distance:4321 },
-            { group:'투입/전처리', name:'제전 #1', distance:1800 },
-            { group:'투입/전처리', name:'Setting', distance:508 },
+            { group:'로딩', name:'로딩', distance:4321 },
+            { group:'제전 #1', name:'제전 #1', distance:1800 },
             { group:'Booth #1', name:'robot #1', distance:2250 },
             { group:'Booth #1', name:'robot #2', distance:2250 },
-            { group:'Setting IR #1', name:'IR #1', distance:6593 },
+            { group:'IR #1', name:'IR #1', distance:6593 },
             { group:'Booth #2', name:'robot #3', distance:2400 },
-            { group:'Booth #2', name:'Setting', distance:1258 },
+            { group:'Setting', name:'Setting', distance:1258 },
             { group:'Booth #3', name:'robot #4', distance:2400 },
-            { group:'Setting IR #2', name:'IR #2-1', distance:20756 },
-            { group:'Setting IR #2', name:'제전 #2', distance:1800 },
-            { group:'Setting IR #2', name:'IR #2-2', distance:643 },
+            { group:'IR #2', name:'IR #2', distance:20756 },
+            { group:'제전 #2', name:'제전 #2', distance:1800 },
             { group:'Booth #4', name:'robot #5', distance:2400 },
-            { group:'Booth #4', name:'IR #2', distance:1258 },
+            { group:'IR #2', name:'IR #2', distance:1258 },
             { group:'Booth #5', name:'robot #6', distance:2400 },
-            { group:'Setting IR #3', name:'setting #1', distance:2325 },
-            { group:'Setting IR #3', name:'IR #3', distance:1600 },
-            { group:'Setting IR #3', name:'setting #2', distance:1112 },
-            { group:'UV', name:'UV', distance:2700 },
+            { group:'IR #3', name:'IR #3', distance:4895 },
+            { group:'UV', name:'UV', distance:3500 },
             { group:'Main 건조로 IR', name:'#4', distance:5570 },
             { group:'Main 건조로 IR', name:'#5', distance:8501 },
             { group:'Main 건조로 IR', name:'#6', distance:15253 },
             { group:'Main 건조로 IR', name:'#7', distance:29136 },
-            { group:'Main 건조로 IR', name:'#8', distance:24546 },
-            { group:'배출', name:'냉각', distance:14887 },
-            { group:'배출', name:'언로딩', distance:1831 },
-            { group:'배출', name:'구동부', distance:3302 }
+            { group:'Main 건조로 IR', name:'#8', distance:24551 },
+            { group:'냉각', name:'냉각', distance:15408 },
+            { group:'언로딩', name:'언로딩', distance:1800 },
+            { group:'구동부', name:'구동부', distance:3300 }
         ],
         '도장B라인': [
-            { group:'투입/전처리', name:'로딩', distance:5418 },
-            { group:'투입/전처리', name:'제전 #1', distance:1800 },
-            { group:'투입/전처리', name:'Setting', distance:643 },
+            { group:'로딩', name:'로딩', distance:5418 },
+            { group:'제전 #1', name:'제전 #1', distance:1800 },
             { group:'Booth #1', name:'robot #1', distance:2400 },
-            { group:'Booth #1', name:'Setting', distance:1258 },
+            { group:'Setting', name:'Setting', distance:1258 },
             { group:'Booth #2', name:'robot #2', distance:2400 },
-            { group:'Setting IR #1', name:'IR #1', distance:8335 },
-            { group:'Booth 신규', name:'부스 신규', distance:4500 },
-            { group:'Setting IR #1', name:'IR #1-2', distance:9096 },
+            { group:'IR #1', name:'IR #1', distance:7461 },
+            { group:'부스 신규', name:'부스 신규', distance:4500 },
+            { group:'IR #1-2', name:'IR #1-2', distance:9096 },
             { group:'Booth #3', name:'robot #2', distance:2400 },
-            { group:'Setting IR #2', name:'IR #2', distance:6415 },
+            { group:'IR #2', name:'IR #2', distance:6415 },
             { group:'Booth #4', name:'robot #3', distance:2400 },
-            { group:'Setting IR #3', name:'setting #1', distance:2930 },
-            { group:'Setting IR #3', name:'IR #3', distance:12675 },
-            { group:'Setting IR #3', name:'setting #2', distance:2511 },
+            { group:'IR #3', name:'IR #3', distance:15188 },
             { group:'UV', name:'UV', distance:3433 },
-            { group:'UV', name:'cool', distance:1450 },
-            { group:'Main 건조로 IR', name:'#4', distance:8519 },
-            { group:'Main 건조로 IR', name:'#5', distance:10937 },
-            { group:'Main 건조로 IR', name:'#6', distance:14376 },
-            { group:'Main 건조로 IR', name:'#7', distance:12936 },
-            { group:'Main 건조로 IR', name:'#8', distance:16927 },
-            { group:'배출', name:'냉각', distance:9608 },
-            { group:'배출', name:'언로딩', distance:1831 },
-            { group:'배출', name:'구동부', distance:3302 }
+            { group:'건조구간', name:'#4', distance:13450 },
+            { group:'건조구간', name:'#5', distance:10950 },
+            { group:'건조구간', name:'#6', distance:19545 },
+            { group:'건조구간', name:'#7', distance:12936 },
+            { group:'건조구간', name:'#8', distance:16903 },
+            { group:'냉각', name:'냉각', distance:5747 },
+            { group:'언로딩', name:'언로딩', distance:1800 },
+            { group:'구동부', name:'구동부', distance:3000 }
         ]
     };
 
     const CONVEYOR_SECTIONS_DEFAULT = JSON.parse(JSON.stringify(CONVEYOR_SECTIONS));
 
+    // 소요시간 표 맨 아래 줄의 구간 묶음(flash off / setting 라벨, 빨간 소계). from~to는 구간 번호(0부터).
+    // label: 칸에 적는 글자, sum: 그 범위 소요시간(min) 합계를 빨간색으로 표시.
+    const CONVEYOR_BANDS_DEFAULT = {
+        '도장A라인': [
+            { from:4,  to:7,  label:'flash off' },
+            { from:8,  to:12, label:'flash off' },
+            { from:13, to:14, label:'setting' },
+            { from:15, to:15, sum:true },
+            { from:16, to:19, sum:true }
+        ],
+        '도장B라인': [
+            { from:5,  to:6,  label:'flash off' },
+            { from:7,  to:10, label:'flash off' },
+            { from:11, to:12, label:'setting' },
+            { from:13, to:13, sum:true },
+            { from:14, to:17, sum:true }
+        ]
+    };
+    const CONVEYOR_BANDS = JSON.parse(JSON.stringify(CONVEYOR_BANDS_DEFAULT));
+
     async function _loadConveyorSectionOverrides() {
         if (_conveyorSectionsLoaded) return;
         try {
             const saved2 = await Storage.getConfigValue(CONVEYOR_SECTIONS_CONFIG_KEY_V2);
-            if (saved2 && typeof saved2 === 'object') {
+            if (saved2 && typeof saved2 === 'object' && Number(saved2._rev) === CONVEYOR_SECTIONS_REV) {
                 CONVEYOR_LINES.forEach(line => {
                     if (!Array.isArray(saved2[line])) return;
                     const rows = saved2[line]
                         .map(r => ({ group: String(r.group || '').trim(), name: String(r.name || '').trim(), distance: Math.max(0, Number(r.distance) || 0) }))
                         .filter(r => r.group && r.name);
                     if (rows.length) CONVEYOR_SECTIONS[line] = rows;
+                    const bands = saved2._bands && saved2._bands[line];
+                    if (Array.isArray(bands)) {
+                        CONVEYOR_BANDS[line] = bands
+                            .map(b => ({ from: Number(b.from), to: Number(b.to), label: String(b.label || ''), sum: !!b.sum }))
+                            .filter(b => Number.isInteger(b.from) && Number.isInteger(b.to) && b.from >= 0 && b.to >= b.from);
+                    }
                 });
                 return;
             }
-            const saved = await Storage.getConfigValue(CONVEYOR_SECTIONS_CONFIG_KEY);
-            CONVEYOR_LINES.forEach(line => {
-                const source = Array.isArray(saved?.[line]) ? saved[line] : [];
-                source.forEach((item, index) => {
-                    if (!CONVEYOR_SECTIONS[line]?.[index]) return;
-                    if (String(item.group || '').trim()) CONVEYOR_SECTIONS[line][index].group = String(item.group).trim();
-                    if (String(item.name || '').trim()) CONVEYOR_SECTIONS[line][index].name = String(item.name).trim();
-                });
-            });
+            // 옛 v1(인덱스 기준 공정명)은 구간 구성이 바뀐 지금 구성과 맞지 않아 더 이상 적용하지 않는다.
         } catch (e) {
             console.warn('[Conveyor] 공정명 설정 불러오기 실패:', e);
         } finally {
@@ -31086,6 +31098,9 @@ var ProdEquipmentModule = (function() {
         CONVEYOR_LINES.forEach(key => {
             payload[key] = (CONVEYOR_SECTIONS[key] || []).map(row => ({ group:row.group, name:row.name, distance:Number(row.distance) || 0 }));
         });
+        payload._rev = CONVEYOR_SECTIONS_REV;
+        payload._bands = {};
+        CONVEYOR_LINES.forEach(key => { payload._bands[key] = (CONVEYOR_BANDS[key] || []).map(b => ({ from:b.from, to:b.to, label:b.label || '', sum:!!b.sum })); });
         await Storage.setConfigValue(CONVEYOR_SECTIONS_CONFIG_KEY_V2, payload);
     }
 
@@ -31148,12 +31163,32 @@ var ProdEquipmentModule = (function() {
         _refreshConveyorTables();
     }
 
+    // 구간 추가(delta=+1, at=새 구간 위치) / 삭제(delta=-1, at=지운 구간 위치) 후 아래 줄 묶음 범위를 맞춘다.
+    function _shiftConveyorBands(line, at, delta) {
+        const bands = CONVEYOR_BANDS[line] || [];
+        const next = [];
+        bands.forEach(b => {
+            let from = b.from, to = b.to;
+            if (delta > 0) {
+                if (from >= at) from += 1;
+                if (to >= at) to += 1;
+            } else {
+                if (from > at) from -= 1;
+                if (to >= at) to -= 1;
+                if (to < from) return;   // 범위가 통째로 사라짐
+            }
+            next.push(Object.assign({}, b, { from, to }));
+        });
+        CONVEYOR_BANDS[line] = next;
+    }
+
     async function addConveyorSection(line, index) {
         line = _normalizeConveyorLine(line);
         const list = CONVEYOR_SECTIONS[line];
         const base = list?.[Number(index)];
         if (!list || !base) return;
         list.splice(Number(index) + 1, 0, { group: base.group, name: '신규', distance: 1000 });
+        _shiftConveyorBands(line, Number(index) + 1, 1);
         await _persistConveyorSections();
         UIUtils.toast('구간을 추가했습니다. 이름과 길이(mm)를 수정하세요.', 'success');
         _refreshConveyorTables();
@@ -31167,6 +31202,7 @@ var ProdEquipmentModule = (function() {
         if (list.length <= 1) { UIUtils.toast('구간은 최소 1개가 필요합니다.', 'warning'); return; }
         if (!confirm(`${line} '${row.group} / ${row.name}' (${row.distance} mm) 구간을 삭제할까요?`)) return;
         list.splice(Number(index), 1);
+        _shiftConveyorBands(line, Number(index), -1);
         await _persistConveyorSections();
         _refreshConveyorTables();
     }
@@ -31175,6 +31211,7 @@ var ProdEquipmentModule = (function() {
         if (!confirm('A·B라인 구간 이름·길이·구성을 모두 초기값으로 되돌릴까요?\n저장된 수정 내용이 사라집니다.')) return;
         CONVEYOR_LINES.forEach(line => {
             CONVEYOR_SECTIONS[line] = JSON.parse(JSON.stringify(CONVEYOR_SECTIONS_DEFAULT[line]));
+            CONVEYOR_BANDS[line] = JSON.parse(JSON.stringify(CONVEYOR_BANDS_DEFAULT[line]));
         });
         await _persistConveyorSections();
         UIUtils.toast('구간 설정을 초기값으로 되돌렸습니다.', 'success');
@@ -35762,7 +35799,7 @@ var ProdEquipmentModule = (function() {
     // ── A·B 라인 통합 시트 ──────────────────────────────────────
     // 도장부(Setting IR #3 진입 전)는 라인마다 부스 구성이 달라 순서대로 나란히 두고,
     // Main 건조로 이후(#4~#8·배출)는 같은 구간끼리 한 행에 맞춰 비교한다.
-    const CONVEYOR_COMMON_GROUPS = ['Main 건조로 IR', '배출'];
+    const CONVEYOR_COMMON_GROUPS = ['Main 건조로 IR', '건조구간', '냉각', '언로딩', '구동부', '배출'];
 
     function _conveyorCombinedSettings() {
         return CONVEYOR_LINES.map((line, i) => {
@@ -35901,11 +35938,11 @@ var ProdEquipmentModule = (function() {
 
     function _conveyorHorizontalGroupStyle(group) {
         const g = String(group || '');
-        if (g.includes('Main 건조로')) return { bg:'#e9b8b8', color:'#7f1d1d' };
+        if (g.includes('Main 건조로') || g.includes('건조구간')) return { bg:'#e9b8b8', color:'#7f1d1d' };
         if (g.includes('Booth') || g.includes('부스')) return { bg:'#8db5df', color:'#102a43' };
         if (g.includes('IR') || g.includes('Setting')) return { bg:'#f3c4d1', color:'#7a1f3d' };
         if (g.includes('UV')) return { bg:'#9fd8df', color:'#164e63' };
-        if (g.includes('배출')) return { bg:'#a9c5e3', color:'#1e3a5f' };
+        if (g.includes('배출') || g === '냉각' || g === '언로딩' || g === '구동부') return { bg:'#a9c5e3', color:'#1e3a5f' };
         return { bg:'#b8dbe7', color:'#164e63' };
     }
 
@@ -36015,7 +36052,21 @@ var ProdEquipmentModule = (function() {
                             <td style="${lbTxt}">SPINDLE CYCLE:</td>
                             <td style="${lb}">${_fmtNum(spindleCycle,1)}</td>
                             <td style="${lb}">회/day</td>
-                            ${runs.map(run => `<td colspan="${run.count}" style="text-align:center;font-weight:900;color:${run.group.includes('Main 건조로') ? '#dc2626' : 'inherit'};padding:3px 1px;">${_fmtNum(rows.slice(run.start, run.start + run.count).reduce((sum, r) => sum + r.min, 0), 1)}</td>`).join('')}
+                            ${(() => {
+                                const bands = (CONVEYOR_BANDS[setting.line] || []).slice().sort((x, y) => x.from - y.from);
+                                let html = '', i = 0;
+                                const pushEmpty = n => { if (n > 0) html += `<td colspan="${n}"></td>`; };
+                                bands.forEach(bd => {
+                                    if (bd.from < i || bd.from >= rows.length) return;
+                                    const to = Math.min(bd.to, rows.length - 1);
+                                    pushEmpty(bd.from - i);
+                                    const sumMin = rows.slice(bd.from, to + 1).reduce((sum, r) => sum + r.min, 0);
+                                    html += `<td colspan="${to - bd.from + 1}" style="text-align:center;padding:3px 1px;white-space:nowrap;">${bd.label ? `<span style="font-weight:500;">${_esc(bd.label)}</span>` : ''}${bd.sum ? `<b style="color:#dc2626;font-size:1.05em;">${_fmtNum(sumMin, 1)}</b>` : ''}</td>`;
+                                    i = to + 1;
+                                });
+                                pushEmpty(rows.length - i);
+                                return html;
+                            })()}
                             <td colspan="2"></td>
                         </tr>
                     </tbody>

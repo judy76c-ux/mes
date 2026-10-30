@@ -3099,6 +3099,9 @@ var InjectionWarehouseModule = (function() {
     function _comparePartNames(a, b) {
         const ka = _partSortKey(a), kb = _partSortKey(b);
         const cmp = (x, y) => String(x).localeCompare(String(y), 'ko', { numeric: true });
+        // (CAPTAIN) 사양은 한 덩어리로 모아 뒤쪽에 둔다 — 기본 사양 품명 뒤에 CAPTAIN 품명이 이어진다.
+        const capA = /CAPTAIN/i.test(ka.spec) ? 1 : 0, capB = /CAPTAIN/i.test(kb.spec) ? 1 : 0;
+        if (capA !== capB) return capA - capB;
         return cmp(ka.head, kb.head) || cmp(ka.family, kb.family) || (ka.side - kb.side)
             || (ka.hasSpec - kb.hasSpec) || cmp(ka.spec, kb.spec) || cmp(ka.raw, kb.raw);
     }
