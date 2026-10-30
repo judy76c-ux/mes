@@ -1541,7 +1541,6 @@ var ProdStandardsModule = (function() {
             if (itemType && itemType.startsWith('A')) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S</span>`;
             return '';
         };
-
         const carGroups = {};
         templates.forEach(t => {
             const car = String(t.carModel || '').trim();
@@ -5900,11 +5899,82 @@ var ProdStandardsModule = (function() {
                             String(a.partName).localeCompare(String(b.partName), 'ko'));
     }
 
+    // 색차/광택값 기준서 문서 머리글(문서번호·제정일·제목) — 표 위에 표시하고 인쇄물에도 같은 값을 쓴다.
+    const COLOR_GLOSS_DOC_KEY = 'color_gloss_std_doc';
+    const COLOR_GLOSS_DOC_DEFAULT = { docNo: 'KC-P-작업-23', date: '2026.08.14', title: '작업기준표', subtitle: '색차 / 광택값 기준서' };
+    let _cgDoc = { ...COLOR_GLOSS_DOC_DEFAULT };
+    let _cgPrintTableHtml = '';
+
+    async function _saveColorGlossDoc(field, value) {
+        if (!(field in COLOR_GLOSS_DOC_DEFAULT)) return;
+        _cgDoc = { ..._cgDoc, [field]: String(value || '').trim() };
+        try { await Storage.setConfigValue(COLOR_GLOSS_DOC_KEY, _cgDoc); }
+        catch (e) { UIUtils.toast('문서 제목 저장에 실패했습니다.', 'error'); }
+    }
+
+    // editable=true: 화면용 입력칸, false: 인쇄용 글자
+    function _colorGlossDocHeaderHtml(doc, editable) {
+        const cell = 'border:1px solid #111;padding:4px 8px;text-align:center;vertical-align:middle;';
+        const field = (key, style) => editable
+            ? `<input type="text" value="${_esc(doc[key])}" onchange="ProdStandardsModule._saveColorGlossDoc('${key}',this.value)" style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:3px 6px;text-align:center;font:inherit;${style || ''}">`
+            : _esc(doc[key]);
+        return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;background:#fff;color:#111;">
+            <colgroup><col style="width:11%"><col style="width:13%"><col><col style="width:3.5%"><col style="width:7%"><col style="width:7%"><col style="width:7%"></colgroup>
+            <tr style="height:44px;">
+                <td style="${cell}font-weight:800;font-size:1.05rem;">문서번호</td>
+                <td style="${cell}font-weight:800;">${field('docNo')}</td>
+                <td style="${cell}font-weight:900;font-size:1.7rem;letter-spacing:.08em;">${field('title', 'font-size:1.4rem;font-weight:900;')}</td>
+                <td rowspan="2" style="${cell}font-weight:700;font-size:.8rem;line-height:1.6;padding:2px;">결<br>재</td>
+                <td style="${cell}font-weight:700;font-size:.82rem;">작 성</td>
+                <td style="${cell}font-weight:700;font-size:.82rem;">검 토</td>
+                <td style="${cell}font-weight:700;font-size:.82rem;">승 인</td>
+            </tr>
+            <tr style="height:64px;">
+                <td style="${cell}font-weight:800;font-size:1.05rem;">제정일</td>
+                <td style="${cell}font-weight:800;">${field('date')}</td>
+                <td style="${cell}font-weight:800;font-size:1.15rem;">${field('subtitle', 'font-size:1.05rem;font-weight:800;')}</td>
+                <td style="${cell}"></td><td style="${cell}"></td><td style="${cell}"></td>
+            </tr>
+        </table>`;
+    }
+
+    function printColorGlossStandard() {
+        if (!_cgPrintTableHtml) { UIUtils.toast('인쇄할 기준값이 없습니다.', 'warning'); return; }
+        const win = window.open('', '_blank');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(_cgDoc.title)} - ${_esc(_cgDoc.subtitle)}</title>
+            <style>
+                @page { size: A3 landscape; margin: 8mm; }
+                * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                html,body { margin:0; padding:0; background:#fff; }
+                body { font-family:'Malgun Gothic','Inter',sans-serif; color:#111; padding:2.2vh 1.6vw 6vh; }
+                .cg-head { margin-bottom:2.2vh; font-size:1.05vw; }
+                .cg-tbl { width:100%; border-collapse:collapse; table-layout:auto; font-size:1.05vw; }
+                .cg-tbl th, .cg-tbl td { border:1px solid #475569; padding:.55vh .6vw; text-align:center; vertical-align:middle; }
+                .cg-tbl th { background:#e2e8f0; font-weight:800; }
+                .cg-tbl td.l { text-align:left; }
+                .cg-tbl td.car { background:#f1f5f9; font-weight:800; text-align:left; }
+                .cg-tbl td.parts { font-size:.82vw; color:#334155; max-width:30vw; }
+                .cg-tbl thead { display:table-header-group; }
+                .cg-tbl tr { break-inside:avoid; page-break-inside:avoid; }
+                .cg-note { margin-top:1.4vh; font-size:.8vw; color:#475569; }
+            </style></head><body>
+            <div class="cg-head">${_colorGlossDocHeaderHtml(_cgDoc, false)}</div>
+            ${_cgPrintTableHtml}
+            <div class="cg-note">△L/△a/△b: 표준색 대비 허용 공차(+상한 / −하한, 기준값 포함), 광택: 기준값 ± 허용오차 · 출력일 ${UIUtils.today()}</div>
+            </body></html>`);
+        win.document.close();
+        win.focus();
+        if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
+    }
+
     async function _renderColorGlossPage(el) {
         // ProdStandardsModule 스코프에는 _normText가 없으므로 지역 헬퍼 사용
         const _normText = (v) => String(v || '').trim();
         const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
         const history = (await Storage.getConfigValue('color_gloss_std_history')) || [];
+        try { _cgDoc = { ...COLOR_GLOSS_DOC_DEFAULT, ...((await Storage.getConfigValue(COLOR_GLOSS_DOC_KEY)) || {}) }; } catch (e) { _cgDoc = { ...COLOR_GLOSS_DOC_DEFAULT }; }
         // 데이터 출처: 초중종물 관리 > 품목별 기준 (도장 공정 제품 × 품목별 관리항목 기준값)
         const groups = (window.ProdQualityModule && typeof ProdQualityModule.getColorGlossStandardRows === 'function')
             ? ProdQualityModule.getColorGlossStandardRows() : [];
@@ -5935,6 +6005,7 @@ var ProdStandardsModule = (function() {
             if (itemType && itemType.startsWith('A')) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S</span>`;
             return '';
         };
+        const itemTypeBadges = (types) => [...new Set(types || [])].map(itemTypeBadge).join('');
 
         if (!groups.length) {
             el.innerHTML = `<div style="text-align:center;padding:48px 20px;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
@@ -5987,11 +6058,12 @@ var ProdStandardsModule = (function() {
         const carCellStyle = `padding:7px 12px;border:1px solid #e2e8f0;font-size:.83rem;font-weight:800;color:#1e293b;background:#f1f5f9;white-space:nowrap;vertical-align:middle;text-align:left;`;
 
         const bodyRowsHtml = carGroupsOrdered.map(({ car, rows: carRows }) => {
-            const typeBadge = itemTypeBadge(carRepItemType(car));
+            // 같은 차종 안에 양산품과 A/S 품목이 함께 있으면 둘 다 구분해 표시한다.
+            const typeBadge = itemTypeBadges(carRows.flatMap(r => r.itemTypes || [])) || itemTypeBadge(carRepItemType(car));
             return carRows.map((r, idx) => {
                 const carCell = idx === 0
                     ? `<td rowspan="${carRows.length}" style="${carCellStyle}"><span>${_esc(car)}</span>${typeBadge}</td>` : '';
-                const partNames = [...new Set(r.parts.map(p => p.partName))];
+                const partNames = [...new Set(r.parts.map(p => p.partName + (String(p.itemType || '').startsWith('A') ? ' [A/S]' : '')))];
                 const partsText = partNames.join(', ');
                 return `<tr>
                     ${carCell}
@@ -6002,6 +6074,17 @@ var ProdStandardsModule = (function() {
                 </tr>`;
             }).join('');
         }).join('');
+
+        // 현장 기준서 인쇄용 표(상태 열 제외, 적용 품명은 줄바꿈 표시)
+        _cgPrintTableHtml = `<table class="cg-tbl"><thead><tr>
+            <th>차종</th><th>컬러</th>${FIELDS.map(f => `<th>${f.id === 'gloss' ? '광택' : '색차 ' + f.label}</th>`).join('')}<th>적용 품명</th>
+        </tr></thead><tbody>${carGroupsOrdered.map(({ car, rows: carRows }) => carRows.map((r, idx) => {
+            const names = [...new Set(r.parts.map(p => p.partName + (String(p.itemType || '').startsWith('A') ? ' [A/S]' : '')))];
+            return `<tr>${idx === 0 ? `<td class="car" rowspan="${carRows.length}">${_esc(car)}</td>` : ''}
+                <td class="l"><b>${_esc(r.color)}</b></td>
+                ${FIELDS.map(f => `<td>${r.values[f.id] ? _esc(r.values[f.id]) : '-'}</td>`).join('')}
+                <td class="l parts">${_esc(names.join(', '))}</td></tr>`;
+        }).join('')).join('')}</tbody></table>`;
 
         const conflictRows = rows.filter(r => Object.keys(r.conflicts).length);
         const conflictBanner = conflictRows.length ? `
@@ -6040,10 +6123,17 @@ var ProdStandardsModule = (function() {
                     데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 색차(△L/△a/△b) / 광택
                     <span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filledCount}건 (임시 보기용)</span>
                 </div>
-                <button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._confirmColorGlossStdUpdate()" style="display:inline-flex;align-items:center;gap:6px;">
-                    <span class="material-symbols-outlined" style="font-size:15px;">sync</span>값 업데이트
-                </button>
+                <div style="display:flex;gap:8px;">
+                    <button class="btn btn-outline btn-sm" onclick="ProdStandardsModule.printColorGlossStandard()" style="display:inline-flex;align-items:center;gap:6px;">
+                        <span class="material-symbols-outlined" style="font-size:15px;">print</span>현장 기준서 인쇄
+                    </button>
+                    <button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._confirmColorGlossStdUpdate()" style="display:inline-flex;align-items:center;gap:6px;">
+                        <span class="material-symbols-outlined" style="font-size:15px;">sync</span>값 업데이트
+                    </button>
+                </div>
             </div>
+            <div style="margin-bottom:6px;font-size:.72rem;color:#64748b;">문서번호·제정일·제목 칸은 직접 수정할 수 있고 자동 저장됩니다(인쇄물에 그대로 나옵니다).</div>
+            <div style="margin-bottom:14px;max-width:1100px;">${_colorGlossDocHeaderHtml(_cgDoc, true)}</div>
             ${conflictBanner}
             <div style="overflow-x:auto;">
                 <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
@@ -14611,6 +14701,8 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _openCustomWebStdViewer,
         _openCustomWebStdEditor,
         _confirmColorGlossStdUpdate,
+        _saveColorGlossDoc,
+        printColorGlossStandard,
         _webStdAddSection,
         _newStdSelectKind,
         _renderDbQueryPicker,
@@ -24059,7 +24151,44 @@ var ProdQualityModule = (function() {
         const statusLabel = { complete: '기준값 설정완료', partial: '기준값 미완성', 'items-only': '항목만 설정됨', none: '기준값 없음' }[status] || '';
 
         // 품목별 고유 기준값을 사용한다. 다른 품목의 기준을 복사하거나 일괄 적용하지 않는다.
-        const sameColorPanel = '';
+        // 같은 차종·같은 컬러의 다른 품목은 현재 기준을 참조해 한 번에 수정할 수 있다(값 칸만 덮어쓰고 소제목·점검방법은 품목별로 유지).
+        const sameCarColorProducts = (viewOnly || stage) ? [] : allProducts.filter(p =>
+            p.id !== productId && _normText(p.carModel) === carModel && _resolveProductColor(p, proc) === color);
+        const sameColorPanel = sameCarColorProducts.length ? `
+            <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent-blue);">
+                <div class="card-body" style="padding:12px 16px;">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <span class="material-symbols-outlined" style="font-size:1.05rem;color:var(--accent-blue);">content_copy</span>
+                            <strong style="font-size:.88rem;">동일 차종·동일 컬러 품목에 함께 적용</strong>
+                            <span style="font-size:.74rem;color:var(--text-muted);">${_esc(carModel)} / 컬러 ${_esc(color) || '공통'}</span>
+                            <span id="pqSameColorCount" style="font-size:.74rem;font-weight:700;color:#d97706;">선택 ${sameCarColorProducts.length} / ${sameCarColorProducts.length}</span>
+                        </div>
+                        <div style="display:flex;gap:6px;">
+                            <button type="button" class="btn btn-sm btn-outline" onclick="ProdQualityModule._checkAllSameColor(true)" style="font-size:.75rem;padding:3px 10px;">전체 선택</button>
+                            <button type="button" class="btn btn-sm btn-outline" onclick="ProdQualityModule._checkAllSameColor(false)" style="font-size:.75rem;padding:3px 10px;">전체 해제</button>
+                        </div>
+                    </div>
+                    <div style="font-size:.76rem;color:var(--text-muted);margin:8px 0;">체크한 품목은 저장할 때 아래 기준값(하한·상한·공차 등)으로 함께 수정됩니다. 소제목·점검방법·사진은 각 품목 것을 유지하고, 저장 전 값은 되돌리기 목록에 남습니다.</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                        ${sameCarColorProducts.map(p => {
+                            const pn = _normText(p.partName || '');
+                            const pt = _templateForProduct(_normText(p.carModel), pn, _resolveProductColor(p, proc), proc);
+                            const pItems = pt && Array.isArray(pt.items) ? pt.items : [];
+                            const same = items.length > 0 && items.every(it => {
+                                const t = pItems.find(x => String(x.key || '') === String(it.key || ''));
+                                return t && _specValueSig(t) === _specValueSig(it);
+                            });
+                            const badge = !pItems.some(_hasSpecValue) ? ['미설정', '#9ca3af'] : same ? ['일치', '#16a34a'] : ['상이', '#dc2626'];
+                            return `<label style="display:flex;align-items:center;gap:7px;padding:7px 12px;border:1px solid var(--border-color);border-radius:7px;background:var(--bg-secondary);cursor:pointer;font-size:.83rem;min-width:150px;">
+                                <input type="checkbox" class="pq-same-color-chk" value="${_esc(p.id)}" checked onchange="ProdQualityModule._updateSameColorCount()" style="width:15px;height:15px;accent-color:var(--accent-blue);">
+                                <span style="font-weight:600;">${_esc(pn || p.id)}</span>
+                                <span style="font-size:.72rem;font-weight:800;color:${badge[1]};margin-left:auto;">${badge[0]}</span>
+                            </label>`;
+                        }).join('')}
+                    </div>
+                </div>
+            </div>` : '';
         /* const sameColorPanel = !viewOnly && sameColorProducts.length ? `
             <div class="card" style="margin-bottom:14px;border-left:3px solid var(--accent-blue);">
                 <div class="card-body" style="padding:12px 16px;">
@@ -24199,6 +24328,12 @@ var ProdQualityModule = (function() {
             </div>
         `;
         if (!viewOnly) _pqUpdatePresetDetection();
+    }
+
+    // 동일 차종·컬러 일괄 적용 때 비교·덮어쓰는 값 칸
+    const _SPEC_VALUE_FIELDS = ['specMode', 'spec', 'upperSpec', 'lowerSpec', 'targetSpec', 'toleranceSpec', 'unit'];
+    function _specValueSig(item = {}) {
+        return _SPEC_VALUE_FIELDS.map(f => _sameColorCanonicalValue(item[f])).join('|');
     }
 
     // 동일 컬러 동시 적용 패널: 체크했을 때만 펼치고, 해제하면 선택도 모두 초기화한다.
@@ -25320,7 +25455,41 @@ var ProdQualityModule = (function() {
             return;
         }
 
-        UIUtils.toast('현재 품목의 고유 기준값이 저장되었습니다.', 'success');
+        // 체크한 동일 차종·동일 컬러 품목에 값 칸만 덮어쓴다.
+        const checkedIds = [...document.querySelectorAll('.pq-same-color-chk:checked')].map(el => el.value);
+        let applied = 0;
+        if (checkedIds.length) {
+            try {
+                const jobs = [];
+                for (const id of checkedIds) {
+                    const p = allProducts.find(x => x.id === id);
+                    if (!p || _normText(p.carModel) !== _normText(product.carModel)) continue;
+                    const cm = _normText(p.carModel), pn = _normText(p.partName || '');
+                    const col = _resolveProductColor(p, paintProcess);
+                    jobs.push({ p, cm, pn, col, existing: _templateForProduct(cm, pn, col, paintProcess) });
+                }
+                await _sccSnapshot(`동일 차종·컬러 일괄 적용 ${jobs.length}건`, jobs.map(j => j.existing));
+                for (const j of jobs) {
+                    const tItems = Array.isArray(j.existing?.items) ? j.existing.items.map(i => ({ ...i })) : [];
+                    items.forEach(src => {
+                        const idx = tItems.findIndex(i => String(i.key || '') === String(src.key || ''));
+                        if (idx < 0) { tItems.push({ ...src }); return; }
+                        const merged = { ...tItems[idx], notApplicable: false, selected: true };
+                        _SPEC_VALUE_FIELDS.forEach(f => { if (src[f] !== undefined) merged[f] = src[f]; });
+                        tItems[idx] = merged;
+                    });
+                    const payload = { _docKind: TEMPLATE_KIND, carModel: j.cm, partName: j.pn, color: j.col, productId: j.p.id, items: tItems, updatedAt: UIUtils.now() };
+                    if (paintProcess) payload.paintProcess = paintProcess;
+                    if (j.existing) await Storage.update(STORE, j.existing.id, { ...j.existing, ...payload });
+                    else await Storage.add(STORE, payload);
+                    applied++;
+                }
+            } catch (err) {
+                console.error('[saveSpecPage] 동일 컬러 적용 실패:', err);
+                UIUtils.toast(`현재 품목은 저장됐지만 동일 컬러 품목 적용 중 실패: ${err?.message || err}`, 'error');
+            }
+        }
+        UIUtils.toast(applied ? `저장 완료 — 동일 차종·컬러 ${applied}개 품목에도 적용했습니다.` : '현재 품목의 고유 기준값이 저장되었습니다.', 'success');
         openSpecPage(productId, 'view', paintProcess);
     }
 
@@ -27446,8 +27615,7 @@ var ProdQualityModule = (function() {
         const groups = new Map();
         _paintProcessProductRows('').forEach(p => {
             if (!p.color) return;
-            // A/S 품목은 색차/광택 기준서 대상에서 제외
-            if (String(p.itemType || '').startsWith('A')) return;
+            // 양산품·A/S 품목 모두 품목별 색차/광택 기준이 있으면 기준서에 표시한다.
             const items = _productSpecItems(p.carModel, p.partName, p.color, {
                 fallbackToMaster: false,
                 paintProcess: p.paintProcess || '',
@@ -27461,8 +27629,8 @@ var ProdQualityModule = (function() {
             if (p.itemType) g.itemTypes.add(p.itemType);
             const values = {};
             FIELDS.forEach(f => { values[f.id] = valueText(pickItem(items, f)); });
-            if (!g.parts.some(x => x.partName === p.partName && x.paintProcess === (p.paintProcess || ''))) {
-                g.parts.push({ partName: p.partName, paintProcess: p.paintProcess || '', values });
+            if (!g.parts.some(x => x.partName === p.partName && x.itemType === (p.itemType || '') && x.paintProcess === (p.paintProcess || ''))) {
+                g.parts.push({ partName: p.partName, itemType: p.itemType || '', paintProcess: p.paintProcess || '', values });
             }
         });
         return [...groups.values()].map(g => {
