@@ -5075,13 +5075,13 @@ const PaintingWorkModule = (function() {
     }
 
     /** 이 작업(라인·차종·사출명)의 현장 입고분에서 이미 반납 처리됐지만 사출창고가 아직 입고 확인하지 않은(대기) 반납 건 */
-    function _pendingSiteReturnsFor(lineWant, carWant, matchPart, day) {
+    function _pendingSiteReturnsFor(lineWant, carWant, matchPart, day, status) {
         var line = _resolvePaintLine(lineWant);
         var car = String(carWant || '').trim();
         var d0 = String(day || '').slice(0, 10);
         if (!line || !car || typeof DB === 'undefined' || !DB.STORES || !DB.STORES.PAINTING_INPUT_INVENTORY) return [];
         return (Storage.getAll(DB.STORES.PAINTING_INPUT_INVENTORY) || []).filter(function (r) {
-            if (!r || !r.isSiteReturn || String(r.returnStatus || '') !== 'pending') return false;
+            if (!r || !r.isSiteReturn || String(r.returnStatus || '') !== (status || 'pending')) return false;
             if (_inboundLineOf(r) !== line) return false;
             if (String(r.carModel || '').trim() !== car) return false;
             if (matchPart && !_inboundInjPartMatches(r.partName, matchPart, '', car)) return false;
@@ -5103,6 +5103,42 @@ const PaintingWorkModule = (function() {
         }
         UIUtils.toast('반납을 취소했습니다. LOT 잔량이 현장 재고로 돌아왔습니다.', 'success');
         // 투입수량 입력 이벤트로 LOT 자동 배분·잔량 표시를 다시 계산한다.
+        var q = document.getElementById('addPwInputQty') || document.getElementById('editPwInputQty');
+        if (q) q.dispatchEvent(new Event('input', { bubbles: true }));
+        try { _refreshOtherLotDropdowns(null); } catch (e) { /* ignore */ }
+        _updateLotSummary();
+    }
+
+    /** 관리자 — 사출창고가 이미 입고 처리한 반납을 되돌린다: 사출창고 입고 기록 삭제 → 반납 건 취소.
+     *  현장에서 실제로는 그 자재를 계속 써야 하는데 반납 처리(+창고 입고)가 먼저 잡힌 경우를 바로잡는 용도. */
+    async function revertConfirmedSiteReturnsForWork() {
+        var isAdmin = typeof AuthModule !== 'undefined' && typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser();
+        if (!isAdmin) { UIUtils.toast('관리자만 입고 처리된 반납을 되돌릴 수 있습니다.', 'warning'); return; }
+        var btn = document.getElementById('pwRevertReturnBtn');
+        var ids = String((btn && btn.getAttribute('data-ids')) || '').split(',').filter(Boolean);
+        var qty = (btn && btn.getAttribute('data-qty')) || '';
+        if (!ids.length) return;
+        if (!confirm('사출창고에 이미 입고 처리된 반납 ' + ids.length + '건(' + qty + ' EA)을 되돌립니다.' + String.fromCharCode(10) +
+            '· 사출창고의 「도장현장 반납」 입고 기록이 삭제되어 창고 재고가 ' + qty + ' EA 줄어듭니다.' + String.fromCharCode(10) +
+            '· 해당 수량은 도장현장 잔량으로 돌아와 이 작업의 LOT로 선택할 수 있습니다.' + String.fromCharCode(10) + String.fromCharCode(10) +
+            '현장에서 실제로 그 자재를 계속 쓸 때만 진행하세요.')) return;
+        try {
+            var invStore = DB.STORES.INJECTION_INVENTORY;
+            for (var i = 0; i < ids.length; i++) {
+                var rid = String(ids[i]);
+                var inbound = (Storage.getAll(invStore) || []).filter(function (x) { return x && String(x.refReturnId || '') === rid; });
+                if (!inbound.length) {
+                    throw new Error('사출창고에서 이 반납의 입고 기록을 찾지 못했습니다(잔여 재공품으로 입고됐을 수 있음). 사출창고 입출고 이력에서 직접 확인하세요.');
+                }
+                for (var j = 0; j < inbound.length; j++) await Storage.remove(invStore, inbound[j].id);
+                await PaintingInputModule.revertSiteReturn(rid);
+                await PaintingInputModule.cancelSiteReturn(rid);
+            }
+        } catch (e) {
+            UIUtils.toast('되돌리기 실패: ' + (e && e.message ? e.message : e), 'error');
+            return;
+        }
+        UIUtils.toast('반납 입고를 되돌렸습니다. LOT 잔량이 현장 재고로 돌아왔습니다.', 'success');
         var q = document.getElementById('addPwInputQty') || document.getElementById('editPwInputQty');
         if (q) q.dispatchEvent(new Event('input', { bubbles: true }));
         try { _refreshOtherLotDropdowns(null); } catch (e) { /* ignore */ }
@@ -6535,7 +6571,18 @@ const PaintingWorkModule = (function() {
                       '위 LOT 목록에서 <strong>현장입고 잔여 재공품</strong>를 추가하거나, 재공품 잔량을 늘려 투입하세요.'
                     : ((function () {
                         var pr = _pendingSiteReturnsFor(lineWant, carWant, matchPart, pendingWorkDate);
-                        if (!pr.length) return '';
+                        if (!pr.length) {
+                            var cr = _pendingSiteReturnsFor(lineWant, carWant, matchPart, pendingWorkDate, 'confirmed');
+                            if (!cr.length) return '';
+                            var crQty = cr.reduce(function (s, r) { return s + (Number(r.quantity) || 0); }, 0);
+                            returnCancelHtml =
+                                '<button type="button" id="pwRevertReturnBtn" class="btn btn-sm btn-primary" style="font-size:0.78rem;margin-right:6px;background:#7c2d12;border-color:#7c2d12;"' +
+                                ' data-ids="' + cr.map(function (r) { return String(r.id); }).join(',') + '" data-qty="' + crQty + '"' +
+                                ' onclick="PaintingWorkModule.revertConfirmedSiteReturnsForWork()">' +
+                                '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">undo</span> 반납 입고 되돌리기 (' + UIUtils.formatNumber(crQty) + ' EA · 관리자)</button>';
+                            return '이 입고분 중 <strong style="color:#7c2d12;">' + UIUtils.formatNumber(crQty) + ' EA</strong>가 이미 <strong>반납 → 사출창고 입고</strong>로 처리돼 현장 잔량에서 빠졌습니다. ' +
+                                '현장에서 계속 쓸 자재라면 관리자가 <strong>반납 입고 되돌리기</strong>를 하세요(사출창고 재고가 같은 수량만큼 줄어듭니다).<br>';
+                        }
                         var prQty = pr.reduce(function (s, r) { return s + (Number(r.quantity) || 0); }, 0);
                         returnCancelHtml =
                             '<button type="button" id="pwCancelReturnBtn" class="btn btn-sm btn-primary" style="font-size:0.78rem;margin-right:6px;background:#7c2d12;border-color:#7c2d12;"' +
@@ -12397,6 +12444,7 @@ const PaintingWorkModule = (function() {
         _autoFillLotQtys,
         promptLogisticsSupplyNotify,
         cancelPendingSiteReturnsForWork,
+        revertConfirmedSiteReturnsForWork,
         promptOverDeliveryNotify,
         _onOverDeliveryQtyInput,
         confirmOverDeliveryNotify,
