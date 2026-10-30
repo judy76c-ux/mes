@@ -5074,6 +5074,41 @@ const PaintingWorkModule = (function() {
         };
     }
 
+    /** 이 작업(라인·차종·사출명)의 현장 입고분에서 이미 반납 처리됐지만 사출창고가 아직 입고 확인하지 않은(대기) 반납 건 */
+    function _pendingSiteReturnsFor(lineWant, carWant, matchPart, day) {
+        var line = _resolvePaintLine(lineWant);
+        var car = String(carWant || '').trim();
+        var d0 = String(day || '').slice(0, 10);
+        if (!line || !car || typeof DB === 'undefined' || !DB.STORES || !DB.STORES.PAINTING_INPUT_INVENTORY) return [];
+        return (Storage.getAll(DB.STORES.PAINTING_INPUT_INVENTORY) || []).filter(function (r) {
+            if (!r || !r.isSiteReturn || String(r.returnStatus || '') !== 'pending') return false;
+            if (_inboundLineOf(r) !== line) return false;
+            if (String(r.carModel || '').trim() !== car) return false;
+            if (matchPart && !_inboundInjPartMatches(r.partName, matchPart, '', car)) return false;
+            if (d0 && String(r.date || '').slice(0, 10) < d0) return false;
+            return true;
+        });
+    }
+
+    async function cancelPendingSiteReturnsForWork() {
+        var ids = String((document.getElementById('pwCancelReturnBtn') || {}).getAttribute('data-ids') || '').split(',').filter(Boolean);
+        var qty = (document.getElementById('pwCancelReturnBtn') || {}).getAttribute('data-qty') || '';
+        if (!ids.length) return;
+        if (!confirm('사출창고 입고 확인 대기 중인 반납 ' + ids.length + '건(' + qty + ' EA)을 취소하고 현장 잔량으로 되돌릴까요?\n되돌린 수량은 이 작업의 사출 LOT로 선택할 수 있게 됩니다.')) return;
+        try {
+            for (var i = 0; i < ids.length; i++) await PaintingInputModule.cancelSiteReturn(ids[i]);
+        } catch (e) {
+            UIUtils.toast('반납 취소 실패: ' + (e && e.message ? e.message : e), 'error');
+            return;
+        }
+        UIUtils.toast('반납을 취소했습니다. LOT 잔량이 현장 재고로 돌아왔습니다.', 'success');
+        // 투입수량 입력 이벤트로 LOT 자동 배분·잔량 표시를 다시 계산한다.
+        var q = document.getElementById('addPwInputQty') || document.getElementById('editPwInputQty');
+        if (q) q.dispatchEvent(new Event('input', { bubbles: true }));
+        try { _refreshOtherLotDropdowns(null); } catch (e) { /* ignore */ }
+        _updateLotSummary();
+    }
+
     function promptLogisticsSupplyNotify(shortageQty) {
         var qty = Number(shortageQty) || 0;
         if (qty <= 0) {
@@ -6461,6 +6496,7 @@ const PaintingWorkModule = (function() {
             } catch (e) { /* ignore */ }
 
             var pendingQty = pending.reduce(function (s, r) { return s + (Number(r.quantity) || 0); }, 0);
+            var returnCancelHtml = '';
             var guideHtml = '';
             var actionHtml = '';
 
@@ -6497,11 +6533,22 @@ const PaintingWorkModule = (function() {
                 guideHtml = isLaserWipSummary
                     ? '레이져 후 재공품과 현장입고 잔여 재공품을 함께 선택할 수 있습니다. 잔여 재공품은 레이져를 거치지 않아도 됩니다.<br>' +
                       '위 LOT 목록에서 <strong>현장입고 잔여 재공품</strong>를 추가하거나, 재공품 잔량을 늘려 투입하세요.'
-                    : ('현장 입고 이력은 있으나 <strong>사용 가능 잔량이 없습니다</strong>. ' +
+                    : ((function () {
+                        var pr = _pendingSiteReturnsFor(lineWant, carWant, matchPart, pendingWorkDate);
+                        if (!pr.length) return '';
+                        var prQty = pr.reduce(function (s, r) { return s + (Number(r.quantity) || 0); }, 0);
+                        returnCancelHtml =
+                            '<button type="button" id="pwCancelReturnBtn" class="btn btn-sm btn-primary" style="font-size:0.78rem;margin-right:6px;background:#7c2d12;border-color:#7c2d12;"' +
+                            ' data-ids="' + pr.map(function (r) { return String(r.id); }).join(',') + '" data-qty="' + prQty + '"' +
+                            ' onclick="PaintingWorkModule.cancelPendingSiteReturnsForWork()">' +
+                            '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">undo</span> 반납 취소 (' + UIUtils.formatNumber(prQty) + ' EA)</button>';
+                        return '이 입고분 중 <strong style="color:#7c2d12;">' + UIUtils.formatNumber(prQty) + ' EA</strong>가 <strong>반납 대기</strong>로 빠져 있습니다. ' +
+                            '실제로 현장에서 쓸 자재라면 <strong>반납 취소</strong>로 되돌리세요.<br>';
+                    })()) + '현장 입고 이력은 있으나 <strong>사용 가능 잔량이 없습니다</strong>. ' +
                       '추가 투입을 위해 사출 창고 생산출고 → 현장 입고가 필요합니다.<br>' +
                       '물류 담당자 사용자 <strong>' + nameText + '</strong> 에게 ' +
-                      '<strong style="color:#dc2626;">' + UIUtils.formatNumber(shortage) + '개</strong> 공급을 요청하세요.');
-                actionHtml =
+                      '<strong style="color:#dc2626;">' + UIUtils.formatNumber(shortage) + '개</strong> 공급을 요청하세요.';
+                actionHtml = returnCancelHtml +
                     '<button type="button" id="pwLogisticsNotifyBtn" class="btn btn-sm btn-primary" style="font-size:0.78rem;"' +
                     ' onclick="PaintingWorkModule.promptLogisticsSupplyNotify(' + shortage + ')">' +
                     '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">mail</span> 물류 담당자 통보' +
@@ -12349,6 +12396,7 @@ const PaintingWorkModule = (function() {
         _updateLotSummary,
         _autoFillLotQtys,
         promptLogisticsSupplyNotify,
+        cancelPendingSiteReturnsForWork,
         promptOverDeliveryNotify,
         _onOverDeliveryQtyInput,
         confirmOverDeliveryNotify,

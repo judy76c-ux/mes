@@ -278,6 +278,9 @@ var InjectionWarehouseModule = (function() {
             const calc = _calcSiteInboundNeed(item, r);
             if (calc.shortage <= 0) return;
             const sched = _earliestPlanSchedule(item.partName, item.carModel, item.color);
+            // 가장 빠른 생산 계획이 아직 오지 않았으면(내일 이후) 에러로 올리지 않는다.
+            // 생산일이 되기 전에는 입고가 들어올 시간이 있어 부족 에러 처리가 불필요하다. (생산일이 없으면 그대로 표시)
+            if (sched.date && String(sched.date).slice(0, 10) > UIUtils.today()) return;
             rows.push({
                 carModel: item.carModel || '',
                 partName: item.partName || '',
@@ -1220,6 +1223,22 @@ var InjectionWarehouseModule = (function() {
             }
         }
         return c;
+    }
+
+    /**
+     * 수입검사에 컬러가 비어 있을 때 입고 컬러를 마스터로 정한다.
+     * 차종+품명의 마스터 컬러가 하나뿐이면 그 컬러, 여러 개면 정할 수 없어 빈 문자열(→ 입고 중단).
+     */
+    function _inferColorFromMaster(carModel, partName, materials) {
+        const colors = [];
+        (materials || []).forEach(function(m) {
+            if (_normKeyStr(m.carModel) !== _normKeyStr(carModel) ||
+                _normKeyStr(m.injPartName || m.partName) !== _normKeyStr(partName)) return;
+            _splitMasterColors(m).forEach(function(c) {
+                if (!colors.some(function(x) { return _colorsMatch(x, c); })) colors.push(c);
+            });
+        });
+        return colors.length === 1 ? colors[0] : '';
     }
 
     function _recordMatchesMaster(d, materials) {
@@ -8559,7 +8578,16 @@ var InjectionWarehouseModule = (function() {
         const _sameCarPart = (allMats || []).filter(m => m.injPartName === insp.partName && m.carModel === insp.carModel);
         const _matMatch = _sameCarPart.find(m => _splitMasterColors(m).some(mc => _colorsMatch(mc, insp.color || '')))
             || (_sameCarPart.length === 1 ? _sameCarPart[0] : null);
-        const _resolvedColor = _resolveMasterColor(insp.carModel, insp.partName, insp.color, allMats);
+        let _resolvedColor = _resolveMasterColor(insp.carModel, insp.partName, insp.color, allMats);
+        // 검사에 컬러가 없으면 빈 컬러 재고가 생기므로, 마스터 컬러가 하나뿐일 때만 그 컬러로 채우고
+        // 여러 개면 입고하지 않고 검사 일지의 컬러부터 정하게 한다.
+        if (_isInvalidColor(_resolvedColor) && _isInvalidColor(insp.color)) {
+            const inferred = _inferColorFromMaster(insp.carModel, insp.partName, allMats);
+            if (!inferred) {
+                throw new Error(`${insp.carModel || '-'} / ${insp.partName || '-'} : 수입검사에 컬러가 없고 마스터 컬러가 여러 개(또는 없음)라 입고할 수 없습니다. 수입검사 일지에서 컬러를 먼저 입력하세요.`);
+            }
+            _resolvedColor = inferred;
+        }
 
         // 같은 검사건 입고가 이미 있으면 LOT을 그 기록에 이어 붙인다.
         // (성적서 LOT 개별입고 후 전체입고 하면 이력이 두 줄로 갈라지던 것 방지)
@@ -8718,7 +8746,12 @@ var InjectionWarehouseModule = (function() {
         const totalQty = pendingLots.reduce((s, l) => s + (Number(l.qty) || 0), 0);
 
         const allMats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
-        await _commitInspectionInbound(insp, pendingLots, allMats, dateOverride);
+        try {
+            await _commitInspectionInbound(insp, pendingLots, allMats, dateOverride);
+        } catch (e) {
+            UIUtils.toast(e && e.message ? e.message : '입고 처리에 실패했습니다.', 'error');
+            return;
+        }
         UIUtils.closeModal();
         UIUtils.toast(`${pendingLots.length}건 · ${UIUtils.formatNumber(totalQty)} EA 입고 처리 완료되었습니다.` +
             (conflicts.length ? ` (LOT ${conflicts.length}건은 중복 위험으로 제외)` : ''), 'success');
@@ -8856,13 +8889,14 @@ var InjectionWarehouseModule = (function() {
 
         const allMats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
         let failed = 0;
+        const failedMsgs = [];
         for (const g of groups) {
             try { await _commitInspectionInbound(g.insp, g.pendingLots, allMats, mode === 'fixed' ? fixedDay : ''); }
-            catch (e) { failed++; console.warn('[addAllPendingInspections] 실패:', g.insp.id, e); }
+            catch (e) { failed++; failedMsgs.push(e && e.message ? e.message : String(e)); console.warn('[addAllPendingInspections] 실패:', g.insp.id, e); }
         }
         UIUtils.closeModal();
         UIUtils.toast(failed
-            ? `${groups.length - failed}건 처리 완료 · ${failed}건 실패 (콘솔 확인)`
+            ? `${groups.length - failed}건 처리 완료 · ${failed}건 실패: ${failedMsgs[0]}${failedMsgs.length > 1 ? ` 외 ${failedMsgs.length - 1}건` : ''}`
             : `${groups.length}건 · ${UIUtils.formatNumber(totalQty)} EA 일괄 입고 처리 완료되었습니다.` +
               (conflictLotCount ? ` (LOT ${conflictLotCount}건은 중복 위험으로 제외)` : ''),
             failed ? 'warning' : 'success');
