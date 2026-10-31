@@ -392,16 +392,17 @@ var RobotPgStdModule = (function () {
 
         // 엑셀 하단 회전 방향
         //  A라인: 스핀들 드라이버 P04-1 셋팅값 — 홀수 로봇 정회전, 짝수 로봇 역회전
-        //  B라인: 스핀들 회전 시작 방향 — 로봇마다 Spindle 4-1 정회전, Driver 4-3 역회전
+        //  B라인: 스핀들 회전 시작 방향 — 로봇마다 Spindle 4-1 역회전, Driver 4-3 정회전
+        //         (엑셀 A라인에서 정회전(+)으로 적힌 화살표 모양이 B라인 4-3 쪽, 역회전(−) 모양이 4-1 쪽)
         const cw  = '<span class="rps-dir cw"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>정회전 (+)</span>';
         const ccw = '<span class="rps-dir ccw"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>역회전 (−)</span>';
         th += `<tfoot><tr>
             <td colspan="2" class="car">${isA ? '스핀들 드라이버<br>P04-1 셋팅값' : '스핀들 회전<br>시작 방향'}</td>
             ${robots.map((_, i) => isA
                 ? `<td colspan="${nSub}" class="${i ? 'rb' : ''}">${i % 2 === 0 ? cw : ccw}</td>`
-                : `<td colspan="2" class="${i ? 'rb' : ''}" style="color:var(--text-muted);font-size:.7rem;">4-1 정회전 · 4-3 역회전</td>
-                   <td title="Spindle 4-1 정회전"><span class="rps-dir cw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>+</span></td>
-                   <td title="Driver 4-3 역회전"><span class="rps-dir ccw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>−</span></td>`).join('')}
+                : `<td colspan="2" class="${i ? 'rb' : ''}" style="color:var(--text-muted);font-size:.7rem;">4-1 역회전 · 4-3 정회전</td>
+                   <td title="Spindle 4-1 역회전"><span class="rps-dir ccw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>−</span></td>
+                   <td title="Driver 4-3 정회전"><span class="rps-dir cw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>+</span></td>`).join('')}
             <td></td>
         </tr></tfoot>`;
         th += '</table>';
