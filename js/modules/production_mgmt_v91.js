@@ -36005,41 +36005,89 @@ var ProdEquipmentModule = (function() {
 
     function _convCheckResultHtml(j, h) {
         const lines = [];
+        const chip = ok => `<span class="cc-chip ${ok ? 'ok' : 'ng'}">${ok ? 'OK' : 'NG'}</span>`;
         if (h) {
-            const color = h.ok ? '#15803d' : '#b91c1c';
-            lines.push(`<div><small style="color:var(--text-muted);">Hz</small> <b>${_fmtNum(h.hz, 2)}</b> <small style="color:var(--text-muted);">/ 계산 ${_fmtNum(h.calc, 2)}</small> <span style="color:${color};font-weight:800;">${h.ok ? 'OK' : 'NG'}</span></div>`);
+            lines.push(`<div class="cc-res-line"><span class="cc-res-k">Hz</span><b>${_fmtNum(h.hz, 2)}</b><span class="cc-res-ref">계산 ${_fmtNum(h.calc, 2)}</span>${chip(h.ok)}</div>`);
         }
         if (j.avg !== null) {
-            const color = j.ok ? '#15803d' : '#b91c1c';
-            lines.push(`<div><small style="color:var(--text-muted);">sec/M</small> <b>${_fmtNum(j.avg, 2)}</b> <small style="color:var(--text-muted);">/ 기준 ${_fmtNum(j.std, 2)}</small> <span style="color:${color};font-weight:800;">(${j.dev > 0 ? '+' : ''}${_fmtNum(j.dev, 1)}% ${j.ok ? 'OK' : 'NG'})</span></div>`);
+            lines.push(`<div class="cc-res-line"><span class="cc-res-k">sec/M</span><b>${_fmtNum(j.avg, 2)}</b><span class="cc-res-ref">기준 ${_fmtNum(j.std, 2)} · ${j.dev > 0 ? '+' : ''}${_fmtNum(j.dev, 1)}%</span>${chip(j.ok)}</div>`);
         }
-        return lines.length ? lines.join('') : '<span style="color:var(--text-muted);">-</span>';
+        return lines.length ? lines.join('') : '<span class="cc-res-empty">—</span>';
     }
+
+    // 점검 C/S 표 전용 스타일 (A/B 라인 사이 구분 열, 라인별 색 띠, 판정 칩)
+    const CONVEYOR_CHECK_CSS = `
+        .cc-wrap { overflow-x:auto; border:1px solid var(--border-color); border-radius:12px; background:var(--bg-primary); box-shadow:0 1px 3px rgba(15,23,42,.06); }
+        .cc-tbl { width:100%; min-width:1280px; border-collapse:separate; border-spacing:0; font-size:.8rem; table-layout:fixed; }
+        .cc-tbl th, .cc-tbl td { padding:6px 6px; border-bottom:1px solid var(--border-color); text-align:center; vertical-align:middle; }
+        .cc-tbl thead th { font-weight:700; color:var(--text-secondary, var(--text-muted)); font-size:.74rem; letter-spacing:.02em; background:var(--bg-secondary); line-height:1.3; }
+        .cc-tbl thead th small { display:block; font-weight:500; font-size:.66rem; color:var(--text-muted); }
+        .cc-tbl .cc-band { font-size:.86rem; font-weight:800; letter-spacing:.08em; padding:9px 6px; color:#fff; }
+        .cc-tbl .cc-band.a { background:linear-gradient(90deg,#2563eb,#3b82f6); border-top-left-radius:10px; border-top-right-radius:10px; }
+        .cc-tbl .cc-band.b { background:linear-gradient(90deg,#ea580c,#f97316); border-top-left-radius:10px; border-top-right-radius:10px; }
+        .cc-tbl thead th.a { background:rgba(59,130,246,.10); color:#1d4ed8; }
+        .cc-tbl thead th.b { background:rgba(249,115,22,.10); color:#c2410c; }
+        .cc-tbl th.cc-gap, .cc-tbl td.cc-gap { width:18px; padding:0; border:0 !important; background:var(--bg-primary) !important; }
+        .cc-tbl td.a { background:rgba(59,130,246,.035); }
+        .cc-tbl td.b { background:rgba(249,115,22,.035); }
+        .cc-tbl .a.cc-first { border-left:3px solid #3b82f6; }
+        .cc-tbl .b.cc-first { border-left:3px solid #f97316; }
+        .cc-tbl tbody tr:hover td:not(.cc-gap) { background:rgba(100,116,139,.08); }
+        .cc-tbl tbody tr:last-child td { border-bottom:0; }
+        .cc-tbl .cc-month { font-weight:800; color:var(--text-primary); }
+        .cc-tbl .cc-month span { display:inline-block; min-width:38px; padding:3px 8px; border-radius:999px; background:var(--bg-secondary); font-size:.76rem; }
+        .cc-tbl input { width:100%; min-width:0; box-sizing:border-box; height:30px; border:1px solid transparent; border-radius:7px; padding:3px 6px; text-align:center;
+            font:inherit; font-weight:600; color:var(--text-primary); background:rgba(148,163,184,.12); transition:border-color .15s, box-shadow .15s, background .15s; }
+        .cc-tbl input:hover { border-color:var(--border-color); }
+        .cc-tbl input:focus { outline:none; background:var(--bg-primary); }
+        .cc-tbl td.a input:focus { border-color:#3b82f6; box-shadow:0 0 0 3px rgba(59,130,246,.18); }
+        .cc-tbl td.b input:focus { border-color:#f97316; box-shadow:0 0 0 3px rgba(249,115,22,.18); }
+        .cc-tbl td:not(.a):not(.b) input:focus { border-color:#64748b; box-shadow:0 0 0 3px rgba(100,116,139,.18); }
+        .cc-tbl input::-webkit-outer-spin-button, .cc-tbl input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
+        .cc-tbl input[type=number] { -moz-appearance:textfield; }
+        .cc-tbl td.cc-res { text-align:left; padding:4px 8px; }
+        .cc-res-line { display:flex; align-items:center; gap:5px; white-space:nowrap; font-size:.74rem; line-height:1.7; }
+        .cc-res-k { min-width:34px; font-size:.64rem; font-weight:700; color:var(--text-muted); text-transform:uppercase; }
+        .cc-res-line b { font-variant-numeric:tabular-nums; color:var(--text-primary); }
+        .cc-res-ref { font-size:.66rem; color:var(--text-muted); }
+        .cc-res-empty { display:block; text-align:center; color:var(--text-muted); opacity:.6; }
+        .cc-chip { margin-left:auto; padding:1px 8px; border-radius:999px; font-size:.64rem; font-weight:800; letter-spacing:.04em; }
+        .cc-chip.ok { background:rgba(22,163,74,.14); color:#15803d; }
+        .cc-chip.ng { background:rgba(220,38,38,.14); color:#b91c1c; }
+    `;
 
     function _renderConveyorCheck(el) {
         const year = _convCheckYear;
         const stds = CONVEYOR_LINES.map(l => _convCheckStdSecPerM(l));
-        const inp = (id, val, w, type = 'number') => `<input type="${type}" ${type === 'number' ? 'step="0.01" min="0"' : ''} id="${id}" value="${_esc(val ?? '')}" oninput="ProdEquipmentModule.convCheckCalc(${id.split('_')[1]})" style="width:${w};min-width:0;border:1px solid var(--border-color);border-radius:4px;padding:4px 3px;text-align:center;font:inherit;background:var(--bg-primary);">`;
+        const inp = (id, val, type = 'number') => `<input type="${type}" ${type === 'number' ? 'step="0.01" min="0"' : ''} id="${id}" value="${_esc(val ?? '')}" oninput="ProdEquipmentModule.convCheckCalc(${id.split('_')[1]})">`;
         const rows = Array.from({ length: 12 }, (_, i) => {
             const m = i + 1;
             const r = _convCheckRecord(year, m) || {};
-            const cell = (k, line, std) => {
+            const cell = k => {
+                const line = k === 'a' ? CONVEYOR_LINES[0] : CONVEYOR_LINES[1];
                 const j = _convCheckJudge(_convCheckStd(line, r[k + 'Speed']), r[k + 'T1'], r[k + 'T2']);
                 const h = _convCheckHzJudge(r[k + 'Speed'], r[k + 'Hz']);
                 return `
-                <td style="padding:3px;">${inp(`cc_${m}_${k}Speed`, r[k + 'Speed'], '92%', 'text')}</td>
-                <td style="padding:3px;">${inp(`cc_${m}_${k}Hz`, r[k + 'Hz'], '88%')}</td>
-                <td style="padding:3px;">${inp(`cc_${m}_${k}T1`, r[k + 'T1'], '88%')}</td>
-                <td style="padding:3px;">${inp(`cc_${m}_${k}T2`, r[k + 'T2'], '88%')}</td>
-                <td id="cc_${m}_${k}Res" style="text-align:center;white-space:nowrap;font-size:.76rem;line-height:1.5;">${_convCheckResultHtml(j, h)}</td>`;
+                <td class="${k} cc-first">${inp(`cc_${m}_${k}Speed`, r[k + 'Speed'], 'text')}</td>
+                <td class="${k}">${inp(`cc_${m}_${k}Hz`, r[k + 'Hz'])}</td>
+                <td class="${k}">${inp(`cc_${m}_${k}T1`, r[k + 'T1'])}</td>
+                <td class="${k}">${inp(`cc_${m}_${k}T2`, r[k + 'T2'])}</td>
+                <td id="cc_${m}_${k}Res" class="${k} cc-res">${_convCheckResultHtml(j, h)}</td>`;
             };
             return `<tr>
-                <td style="text-align:center;font-weight:800;white-space:nowrap;">${m}월</td>
-                <td style="padding:3px;">${inp(`cc_${m}_day`, r.day, '70px', 'text')}</td>
-                ${cell('a', CONVEYOR_LINES[0], stds[0])}${cell('b', CONVEYOR_LINES[1], stds[1])}
+                <td class="cc-month"><span>${m}월</span></td>
+                <td>${inp(`cc_${m}_day`, r.day, 'text')}</td>
+                ${cell('a')}<td class="cc-gap"></td>${cell('b')}
             </tr>`;
         }).join('');
+        const lineCols = '<col style="width:86px"><col style="width:78px"><col style="width:78px"><col style="width:78px"><col style="width:210px">';
+        const subHead = k => `
+                            <th rowspan="2" class="${k} cc-first">터치 메타값<small>MAIN MOTOR</small></th>
+                            <th rowspan="2" class="${k}">인버터 HZ<small>표시값</small></th>
+                            <th colspan="2" class="${k}">시간 기록<small>sec/M</small></th>
+                            <th rowspan="2" class="${k}">판정<small>Hz · sec/M</small></th>`;
         el.innerHTML = `
+        <style>${CONVEYOR_CHECK_CSS}</style>
         <div class="card" style="overflow:hidden;">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px;
                         padding:16px;border-bottom:1px solid var(--border-color);background:var(--bg-secondary);">
@@ -36066,26 +36114,19 @@ var ProdEquipmentModule = (function() {
                         인버터 Hz 판정: 계산 Hz = <b>메타값 × 60 ÷ 1800</b> 과 인버터 표시 Hz 차이가 ±${CONVEYOR_CHECK_HZ_TOL}Hz 이내면 OK
                     </span>
                 </div>
-                <div style="overflow-x:auto;">
-                <table class="data-table" style="width:100%;font-size:.8rem;border-collapse:collapse;">
+                <div class="cc-wrap">
+                <table class="cc-tbl">
+                    <colgroup><col style="width:62px"><col style="width:70px">${lineCols}<col style="width:18px">${lineCols}</colgroup>
                     <thead>
                         <tr>
-                            <th rowspan="3" style="text-align:center;">월</th>
-                            <th rowspan="3" style="text-align:center;">측정일</th>
-                            <th colspan="5" style="text-align:center;background:#dbeafe;color:#1d4ed8;">A라인</th>
-                            <th colspan="5" style="text-align:center;background:#ffedd5;color:#c2410c;">B라인</th>
+                            <th rowspan="3">월</th>
+                            <th rowspan="3">측정일</th>
+                            <th colspan="5" class="cc-band a">A 라인</th>
+                            <th rowspan="3" class="cc-gap"></th>
+                            <th colspan="5" class="cc-band b">B 라인</th>
                         </tr>
-                        <tr>
-                            <th rowspan="2" style="text-align:center;">터치<br>메타값</th>
-                            <th rowspan="2" style="text-align:center;">인버터<br>HZ</th>
-                            <th colspan="2" style="text-align:center;">시간 기록(sec/M)</th>
-                            <th rowspan="2" style="text-align:center;">판정<br><small>Hz · sec/M</small></th>
-                            <th rowspan="2" style="text-align:center;">터치<br>메타값</th>
-                            <th rowspan="2" style="text-align:center;">인버터<br>HZ</th>
-                            <th colspan="2" style="text-align:center;">시간 기록(sec/M)</th>
-                            <th rowspan="2" style="text-align:center;">판정<br><small>Hz · sec/M</small></th>
-                        </tr>
-                        <tr><th style="text-align:center;">1차</th><th style="text-align:center;">2차</th><th style="text-align:center;">1차</th><th style="text-align:center;">2차</th></tr>
+                        <tr>${subHead('a')}${subHead('b')}</tr>
+                        <tr><th class="a">1차</th><th class="a">2차</th><th class="b">1차</th><th class="b">2차</th></tr>
                     </thead>
                     <tbody>${rows}</tbody>
                 </table>
