@@ -2044,33 +2044,70 @@ var ProdStandardsModule = (function() {
                     </button>
                 </div>
             </div>`;
+        // 공정 미연결: 어느 공정·세부공정에도, 도장 공통 영역에도 연결되지 않은 기준서
+        const linkedAnywhere = new Set(_paintCommonStandards);
+        current.forEach(group => (group.stations || []).forEach(st => (st.standards || []).forEach(std => {
+            if (std.templateId) linkedAnywhere.add(std.templateId);
+        })));
+        // 중복 의심: 띄어쓰기·기호를 뺀 이름이 같으면 '중복', 괄호 안(라인·구분)만 다르면 '유사'
+        const normName = s => String(s || '').toLowerCase().replace(/[\s\-_·.,/]/g, '');
+        const baseName = s => normName(String(s || '').replace(/\([^)]*\)?/g, '').replace(/[-–]\s*\S+$/, ''));
+        const fullCount = new Map(), baseCount = new Map();
+        const catalogAll = _processStandardCatalog().filter(std => std.templateId);
+        catalogAll.forEach(std => {
+            fullCount.set(normName(std.label), (fullCount.get(normName(std.label)) || 0) + 1);
+            baseCount.set(baseName(std.label), (baseCount.get(baseName(std.label)) || 0) + 1);
+        });
+        const dupFlag = std => fullCount.get(normName(std.label)) > 1 ? 'dup' : (baseName(std.label) && baseCount.get(baseName(std.label)) > 1 ? 'similar' : '');
+        const isUnlinked = std => !linkedAnywhere.has(std.templateId);
+        const unlinkedCnt = items.filter(isUnlinked).length;
+        const dupCnt = items.filter(std => dupFlag(std) === 'dup').length;
+        const simCnt = items.filter(std => dupFlag(std) === 'similar').length;
+        const chip = (txt, bg, fg) => `<span style="font-size:.58rem;background:${bg};color:${fg};border-radius:3px;padding:1px 4px;font-weight:800;white-space:nowrap;">${txt}</span>`;
+        const iconBtn = (icon, title, color, onclick) => `<button type="button" data-standard-catalog-action title="${title}" onclick="event.stopPropagation();${onclick}"
+            style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border:0;border-radius:4px;background:transparent;color:${color};cursor:pointer;padding:0;">
+            <span class="material-symbols-outlined" style="font-size:15px;">${icon}</span></button>`;
+        const typeOrder = ['DB형', 'WEB형', 'WEB편집형', '이미지형'];
+        const typeGroups = typeOrder.map(t => ({ type: t, list: items.filter(std => standardType(std).label === t) })).filter(g => g.list.length);
+        const filterBtn = (key, label, n) => `<button type="button" data-std-filter="${key}" onclick="ProdStandardsModule._filterStdCatalog('${key}')"
+            style="border:1px solid var(--border-color);background:${key === 'all' ? '#1e293b' : 'var(--bg-primary)'};color:${key === 'all' ? '#fff' : 'var(--text-primary)'};border-radius:999px;padding:3px 10px;font-size:.72rem;font-weight:700;cursor:pointer;">${label} ${n}</button>`;
         const catalogSection = items.length ? `
-            <div style="font-size:.72rem;font-weight:800;color:var(--text-muted);letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px;">기존 기준서 연결</div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">
-                ${items.map(std => `
-                    <div class="process-standard-catalog-item"
-                           data-standard-add-process="${_esc(process)}"
-                           data-standard-add-station="${_esc(station)}"
-                           data-standard-add-template="${_esc(std.templateId)}"
-                               style="display:flex;align-items:stretch;gap:6px;border:1px solid var(--border-color);border-left:4px solid ${std.accent};
-                               border-radius:8px;background:var(--bg-primary);padding:8px 9px;cursor:pointer;">
-                        <button type="button" data-standard-add-trigger
-                            style="flex:1;min-width:0;text-align:left;border:0;background:transparent;padding:2px;cursor:pointer;">
-                            <div style="display:flex;align-items:center;gap:7px;font-weight:850;font-size:.84rem;margin-bottom:5px;">
-                                <span class="material-symbols-outlined" style="font-size:18px;color:${std.accent};">${std.icon}</span>
-                                ${_esc(std.label)}
-                                <span style="font-size:.6rem;background:${standardType(std).color};color:#fff;border-radius:4px;padding:2px 5px;font-weight:800;white-space:nowrap;">${standardType(std).label}</span>
-                            </div>
-                            <div style="font-size:.72rem;color:var(--text-muted);line-height:1.35;">${_esc(std.desc)}</div>
-                        </button>
-                        ${canEditCatalogItem(std) ? `<span style="display:flex;align-items:flex-start;gap:4px;flex-shrink:0;">
-                            <button type="button" data-standard-catalog-action title="기준서 편집" onclick="event.stopPropagation();${_processStandardEditAction(std, process)}"
-                                style="border:1px solid rgba(37,99,235,.4);background:#fff;color:#2563eb;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">편집</button>
-                            ${canDeleteCatalogItem(std) ? `<button type="button" data-standard-catalog-action title="기준서 삭제" onclick="event.stopPropagation();ProdStandardsModule._deleteCustomStandard('${_jsArg(std.templateId)}')"
-                                style="border:1px solid rgba(239,68,68,.4);background:#fff;color:#dc2626;border-radius:5px;padding:3px 6px;font-size:10px;font-weight:800;cursor:pointer;">삭제</button>` : ''}
-                        </span>` : ''}
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="font-size:.72rem;font-weight:800;color:var(--text-muted);letter-spacing:.06em;">기존 기준서 연결 <span style="font-weight:600;">· 이름을 누르면 이 공정에 연결</span></div>
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    ${filterBtn('all', '전체', items.length)}${filterBtn('unlinked', '공정 미연결', unlinkedCnt)}${filterBtn('dup', '중복·유사', dupCnt + simCnt)}
+                </div>
+            </div>
+            <div id="stdCatalogList" style="display:flex;flex-direction:column;gap:10px;">
+                ${typeGroups.map(g => `
+                <div data-std-group>
+                    <div style="font-size:.68rem;font-weight:800;color:${standardType(g.list[0]).color};margin-bottom:4px;">${g.type} <span style="color:var(--text-muted);font-weight:600;">${g.list.length}</span></div>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:4px;">
+                    ${g.list.map(std => {
+                        const flag = dupFlag(std), unlinked = isUnlinked(std);
+                        return `
+                        <div class="process-standard-catalog-item" data-std-unlinked="${unlinked ? 1 : 0}" data-std-dup="${flag ? 1 : 0}"
+                               data-standard-add-process="${_esc(process)}"
+                               data-standard-add-station="${_esc(station)}"
+                               data-standard-add-template="${_esc(std.templateId)}"
+                               title="${_esc(std.label)}${std.desc ? ' — ' + _esc(std.desc) : ''}"
+                               style="display:flex;align-items:center;gap:5px;height:30px;border:1px solid ${unlinked ? '#fdba74' : 'var(--border-color)'};border-left:3px solid ${std.accent || '#2563eb'};
+                               border-radius:6px;background:${unlinked ? '#fff7ed' : 'var(--bg-primary)'};padding:0 4px 0 7px;cursor:pointer;">
+                            <span class="material-symbols-outlined" style="font-size:15px;color:${std.accent || '#2563eb'};flex-shrink:0;">${std.icon || 'description'}</span>
+                            <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.76rem;font-weight:700;">${_esc(std.label)}</span>
+                            ${flag === 'dup' ? chip('중복', '#fee2e2', '#b91c1c') : flag === 'similar' ? chip('유사', '#fef3c7', '#92400e') : ''}
+                            ${unlinked ? chip('미연결', '#ffedd5', '#c2410c') : ''}
+                            ${canEditCatalogItem(std) ? iconBtn('edit', '기준서 편집', '#2563eb', _processStandardEditAction(std, process)) : ''}
+                            ${canDeleteCatalogItem(std) ? iconBtn('delete', '기준서 삭제', '#dc2626', `ProdStandardsModule._deleteCustomStandard('${_jsArg(std.templateId)}')`) : ''}
+                        </div>`;
+                    }).join('')}
                     </div>
-                `).join('')}
+                </div>`).join('')}
+            </div>
+            <div style="margin-top:8px;font-size:.68rem;color:var(--text-muted);">
+                ${chip('미연결', '#ffedd5', '#c2410c')} 어느 공정에도 연결되지 않음 ·
+                ${chip('중복', '#fee2e2', '#b91c1c')} 이름이 같은 기준서가 있음 ·
+                ${chip('유사', '#fef3c7', '#92400e')} 괄호 안(라인 등)만 다른 기준서가 있음 — 마우스를 올리면 설명이 보입니다.
             </div>` : `<div style="font-size:.72rem;color:var(--text-muted);padding:8px 0;">연결 가능한 기존 기준서가 없습니다.</div>`;
         const body = linkedSection + newRegSection + catalogSection;
         const commonLabel = isPaintCommon ? ' (도장 운영 공통 · 공정/세부공정 무관)' : '';
@@ -2095,6 +2132,24 @@ var ProdStandardsModule = (function() {
                     standardAddTemplate
                 );
             });
+        });
+    }
+
+    // 기준서 추가 모달의 '기존 기준서' 목록 필터 (전체 / 공정 미연결 / 중복·유사)
+    function _filterStdCatalog(key) {
+        const list = document.getElementById('stdCatalogList');
+        if (!list) return;
+        list.querySelectorAll('.process-standard-catalog-item').forEach(el => {
+            const show = key === 'unlinked' ? el.dataset.stdUnlinked === '1' : key === 'dup' ? el.dataset.stdDup === '1' : true;
+            el.style.display = show ? '' : 'none';
+        });
+        list.querySelectorAll('[data-std-group]').forEach(g => {
+            g.style.display = [...g.querySelectorAll('.process-standard-catalog-item')].some(el => el.style.display !== 'none') ? '' : 'none';
+        });
+        document.querySelectorAll('[data-std-filter]').forEach(b => {
+            const on = b.dataset.stdFilter === key;
+            b.style.background = on ? '#1e293b' : 'var(--bg-primary)';
+            b.style.color = on ? '#fff' : 'var(--text-primary)';
         });
     }
 
@@ -14748,6 +14803,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _editCustomStandard,
         _saveCustomStandardEdit,
         _deleteCustomStandard,
+        _filterStdCatalog,
         _removeProcessStandardByTemplate,
         getProcessStandardCatalog,
         _removeCommonProcessStandardMenuItem,

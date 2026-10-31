@@ -15,11 +15,13 @@ var RobotPgStdModule = (function () {
     let _line      = 'A';   // 현재 탭 ('A' | 'B')
     let _container = null;
     let _dirty     = false;
+    let _merge     = true;  // 엑셀처럼 셀 합치기 (끄면 빈 칸까지 한 칸씩 편집)
 
     // ── 기본 데이터 ─────────────────────────────────────────────────────
     function _defaultData() {
         return {
             id:       KEY,
+            excelSync: '2026-10-31',
             docNoA:   'KC-P-작업-A',
             docNoB:   'KC-P-작업-11',
             revA:     '2026.01',
@@ -35,7 +37,7 @@ var RobotPgStdModule = (function () {
         };
     }
 
-    // A라인 초기 데이터 (Excel PROGRAM_A 기준, Robot 1~6)
+    // A라인 초기 데이터 (Excel PROGRAM_A 기준, Robot 1~6 — 2026-10-31 엑셀 기준서와 대조 반영)
     function _r(id, car, part, r1p,r1c,r1s, r2p,r2c,r2s, r3p,r3c,r3s, r4p,r4c,r4s, r5p,r5c,r5s, r6p,r6c,r6s) {
         return { id, car:car||'', part:part||'',
             r1p:r1p||'', r1c:r1c||'', r1s:r1s||'',
@@ -46,7 +48,7 @@ var RobotPgStdModule = (function () {
             r6p:r6p||'', r6c:r6c||'', r6s:r6s||'' };
     }
 
-    // B라인 초기 데이터 (Excel PROGRAM_B(11) 기준, Robot 1~4, Spindle+Driver)
+    // B라인 초기 데이터 (Excel PROGRAM_B(11) 기준, Robot 1~4, Spindle+Driver — 2026-10-31 엑셀 기준서와 대조 반영)
     function _rb(id, car, part, r1p,r1c,r1s,r1d, r2p,r2c,r2s,r2d, r3p,r3c,r3s,r3d, r4p,r4c,r4s,r4d) {
         return { id, car:car||'', part:part||'',
             r1p:r1p||'', r1c:r1c||'', r1s:r1s||'', r1d:r1d||'',
@@ -71,18 +73,17 @@ var RobotPgStdModule = (function () {
             _r('a12','','',                      '','','',             '','','',             '','PAO AZ3','',      '','PAO AZ3','',      '','PAO AZ3','',      '','PAO AZ3',''),
             _r('a13','','',                      '','','',             '','','',             '','PAO BC5','',      '','PAO BC5','',      '','PAO BC5','',      '','PAO BC5',''),
             _r('a14','','',                      '','','',             '','','',             '','PAO ET1','',      '','PAO ET1','',      '','PAO ET1','',      '','PAO ET1',''),
-            _r('a15','','ECALL',                 'PA ecall','PA ecall',500, 'PA ecall','PA ecall',500, 'PA ecall','PA ecall',500, 'PA ecall','PA ecall',500, 'PA ecall','PA ecall',500, 'PA ecall','PA ecall',500),
+            _r('a15','','ECALL',                 'PA ecall','PA ecall',400, 'PA ecall','PA ecall',400, 'PA ecall','PA ecall',400, 'PA ecall','PA ecall',400, 'PA ecall','PA ecall',400, 'PA ecall','PA ecall',400),
             _r('a16','XFD','1spot',              'XFD knob','1SPOT',1400, 'XFD knob','1SPOT',1400, 'XFD knob','1SPOT BK',1400, 'XFD knob','1SPOT BK',1400, 'XFD knob','1SPOT BK',1400, 'XFD knob','1SPOT BK',1400),
             _r('a17','','',                      '','','',             '','','',             '','1SPOT GR','',     '','1SPOT GR','',     '','1SPOT GR','',     '','1SPOT GR',''),
             _r('a18','','3spot',                 'XFD seesaw','3SPOT',1400, 'XFD seesaw','3SPOT',1400, 'XFD seesaw','3SPOT BK',1400, 'XFD seesaw','3SPOT BK',1400, 'XFD seesaw','3SPOT BK',1400, 'XFD seesaw','3SPOT BK',1400),
             _r('a19','','',                      '','','',             '','','',             '','3SPOT GR','',     '','3SPOT GR','',     '','3SPOT GR','',     '','3SPOT GR',''),
             _r('a20','T1XX','LENS',              'T1xx lens','T1XXLENS',1000, 'T1XX LENS','T1XXLENS',1000, 'T1xx lens','T1XXLENS',1000, 'T1xx lens','T1XXLENS',1000, '','','', '','',''),
             _r('a21','','P-BUTTON',              'T1xx park','PBUTTON',1400, 'T1XX PARK','PBUTTON',1400, 'T1xx park','PBUTTON',1400, 'T1xx park','PBUTTON',1400, '','','', '','',''),
-            _r('a22','','UMBRELLA',              'T1xx-UMBRELLA','UMBRELLA',500, 'T1xx-UMBRELLA','UMBRELLA',500, 'T1xx-UMBRELLA','UMBRELLA',500, 'T1xx-UMBRELLA','UMBRELLA',500, '','','', '','',''),
-            _r('a23','','KNOB LOWER',            'T1xx-LOWER','LOWER',500, 'T1xx-LOWER','LOWER',500, 'T1xx-LOWER','LOWER',500, 'T1xx-LOWER','LOWER',500, 'T1xx-LOWER','LOWER','', '','',''),
-            _r('a24','','COVER SIDE',            'T1xx-SIDE COVER','SIDE COVER',500, 'T1xx-SIDE COVER','SIDE COVER',500, 'T1xx-SIDE COVER','SIDE COVER',500, 'T1xx-SIDE COVER','SIDE COVER',500, '','','', '','',''),
-            _r('a25','GM','Emblem',              'Emblem','Emblem',500, 'Emblem','Emblem',500, 'Emblem','Emblem',500, 'Emblem','Emblem',500, 'Emblem','Emblem',500, 'Emblem','Emblem',500),
-            _r('a26','RVIN','Side bezel',        'Side bezel','Side bezel',500, 'Side bezel','Side bezel',500, 'Side bezel','Side bezel',500, 'Side bezel','Side bezel',500, '','','', '','',''),
+            _r('a22','','UMBRELLA',              'T1xx-UMBRELLA','UMBRELLA',400, 'T1xx-UMBRELLA','UMBRELLA',400, 'T1xx-UMBRELLA','UMBRELLA',400, 'T1xx-UMBRELLA','UMBRELLA',400, '','','', '','',''),
+            _r('a24','','COVER SIDE',            'T1xx-SIDE COVER','SIDE COVER',400, 'T1xx-SIDE COVER','SIDE COVER',400, 'T1xx-SIDE COVER','SIDE COVER',400, 'T1xx-SIDE COVER','SIDE COVER',400, '','','', '','',''),
+            _r('a25','GM','Emblem',              'Emblem','Emblem',400, 'Emblem','Emblem',400, 'Emblem','Emblem',400, 'Emblem','Emblem',400, 'Emblem','Emblem','', 'Emblem','Emblem',''),
+            _r('a26','RVIN','Side bezel',        'Side bezel','Side bezel',400, 'Side bezel','Side bezel',400, 'Side bezel','Side bezel',400, 'Side bezel','Side bezel',400, '','','', '','',''),
             _r('a27','J34A','KNOB',              'J34A','J34AKNOB',1400, 'J34A','J34AKNOB',1400, 'J34A','J34KN-BK',1400, 'J34A','J34KN-BK',1400, 'J34A','J34KN-BK',1400, 'J34A','J34KN-BK',1400),
             _r('a28','','',                      '','','',             '','','',             '','J34KN-GR','',     '','J34KN-GR','',     '','J34KN-GR','',     '','J34KN-GR',''),
             _r('a29','P702','LENS',              'P702-LENS','p702-lens',1000, 'P702-LENS','p702-lens',1000, 'P702-LENS','p702-lens',1000, 'P702-LENS','p702-lens',1000, 'P702-LENS','p702-lens',1000, 'P702-LENS','p702-lens',1000),
@@ -92,20 +93,19 @@ var RobotPgStdModule = (function () {
 
     function _defaultRowsB() {
         return [
-            _rb('b01','A8','HOUSING',            'X','',null,null,    'X','',null,null,    'A8-housing','A8 HOU 1PH',350,350, 'A8-housing','A8 HOU 1PH',350,350),
-            _rb('b02','','',                      '','',null,null,    '','',null,null,    '','A8 HOU 6PS',null,null, '','A8 HOU 6PS',null,null),
-            _rb('b03','','UPPER',                 'X','',null,null,    'X','',null,null,    'A8 -upper','A8 UPPER 1PH',350,350, 'A8 -upper','A8 UPPER 1PH',350,350),
-            _rb('b04','','',                      '','',null,null,    '','',null,null,    'A8 -upper(6PS)','A8 UPPER 6PS',null,null, 'A8 -upper(6PS)','A8 UPPER 6PS',null,null),
-            _rb('b05','','LOWER',                 'X','',null,null,    'X','',null,null,    'A8- LOWER','A8 LOW IPH',350,350, 'A8- LOWER','A8 LOW IPH',350,350),
-            _rb('b06','','',                      '','',null,null,    '','',null,null,    'A8 -LOWER(6PS)','A8 LOW 6PS',null,null, 'A8 -LOWER(6PS)','A8 LOW 6PS',null,null),
-            _rb('b07','','Bezel',                 'X','',350,350,     'BEZEL','A8 BEZEL',350,350, 'X','',350,350, 'X','',350,350),
-            _rb('b08','T1xx','lens',              'T1-LE-UV-27','T,LENS UV',350,350, 'T1-LE-UV-27','T,LENS UV',350,350, 'T1-LE-UV-27','T,LENS UV',350,350, 'X','',null,null),
-            _rb('b09','','P',                     'T1-PB-27','T.P,UV',350,350, 'T1-PB-27','T.P,UV',350,350, 'T1-PB-27','T.P,UV',350,350, '','',null,null),
-            _rb('b10','','IL',                    'T1 IL','T,IL UV',350,350, 'T1 IL','T,IL UV',350,350, 'T1 IL','T,IL UV',350,350, 'T1 IL','T,IL UV',350,350),
+            _rb('b01','A8','HOUSING',            'A8-housing','A8 HOU 1PH',350,350, 'A8-housing','A8 HOU 1PH',350,350, 'A8-housing','A8 HOU 1PH',350,350, 'A8-housing','A8 HOU 1PH',350,350),
+            _rb('b02','','',                      '','A8 HOU 6PS',null,null, '','A8 HOU 6PS',null,null, '','A8 HOU 6PS',null,null, '','A8 HOU 6PS',null,null),
+            _rb('b03','','UPPER',                 'A8 -upper','A8 UPPER 1PH',300,300, 'A8 -upper','A8 UPPER 1PH',300,300, 'A8 -upper','A8 UPPER 1PH',300,300, 'A8 -upper','A8 UPPER 1PH',300,300),
+            _rb('b04','','',                      'A8 -upper(6PS)','A8 UPPER 6PS',null,null, 'A8 -upper(6PS)','A8 UPPER 6PS',null,null, 'A8 -upper(6PS)','A8 UPPER 6PS',null,null, 'A8 -upper(6PS)','A8 UPPER 6PS',null,null),
+            _rb('b05','','LOWER',                 'A8- LOWER','A8 LOW IPH',350,350, 'A8- LOWER','A8 LOW IPH',350,350, 'A8- LOWER','A8 LOW IPH',350,350, 'A8- LOWER','A8 LOW IPH',350,350),
+            _rb('b06','','',                      'A8 -LOWER(6PS)','A8 LOW 6PS',null,null, 'A8 -LOWER(6PS)','A8 LOW 6PS',null,null, 'A8 -LOWER(6PS)','A8 LOW 6PS',null,null, 'A8 -LOWER(6PS)','A8 LOW 6PS',null,null),
+            _rb('b08','T1xx','lens',              'X','',null,null,    'T1-LENS','T1-LENS',350,350, 'T1-LENS','T1-LENS',350,350, 'T1-LENS','T1-LENS',350,350),
+            _rb('b09','','P',                     'X','',null,null,    'T1-P.BUTTON','P.BUTTON',350,350, 'T1-P.BUTTON','P.BUTTON',350,350, 'T1-P.BUTTON','P.BUTTON',350,350),
+            _rb('b10','','IL',                    'T1 IL','T1XX IL',350,350, 'T1 IL','T1XX IL',350,350, 'T1 IL','T1XX IL',350,350, 'T1 IL','T1XX IL',350,350),
             _rb('b11','T1xx CROME','DECO 1',      'T1-DECO-1','DECO1',350,350, 'T1-DECO-1','DECO1',350,350, 'T1-DECO-1','DECO1',350,350, 'T1-DECO-1','DECO1',350,350),
             _rb('b12','','DECO 2',                'T1-DECO-2','DECO2',350,350, 'T1-DECO-2','DECO2',350,350, 'T1-DECO-2','DECO2',350,350, 'T1-DECO-2','DECO2',350,350),
-            _rb('b13','','DECO 3',                'T1-DECO-3','DECO3',300,300, 'T1-DECO-3','DECO3',300,300, 'T1-DECO-3','DECO3',300,300, 'X','',null,null),
-            _rb('b14','','LINER',                 'T1-LINER','LINER',300,300, 'T1-LINER','LINER',300,300, 'T1-LINER','LINER',300,300, 'X','',null,null),
+            _rb('b13','','DECO 3',                '','',null,null,     'T1-DECO-3','DECO3',300,300, 'T1-DECO-3','DECO3',300,300, 'T1-DECO-3','DECO3',300,300),
+            _rb('b14','','LINER',                 '','',null,null,     'T1-LINER','LINER',300,300, 'T1-LINER','LINER',300,300, 'T1-LINER','LINER',300,300),
             _rb('b15','BT1xx CROME','DECO 1',     'T1-DECO-1','BT1-DECO1',350,350, 'T1-DECO-1','BT1-DECO1',350,350, 'T1-DECO-1-G','BT1-DECO1',350,350, 'T1-DECO-1','BT1-DE1',350,350),
             _rb('b16','','DECO 2',                'T1-DECO-2','BT1-DECO2',350,350, 'T1-DECO-2','BT1-DECO2',350,350, 'T1-DECO-2-G','BT1-DECO2',350,350, 'T1-DECO-2','BT1-DE2',350,350),
             _rb('b17','','DECO 3',                'T1-DECO-3','BT1-DECO3',300,300, 'T1-DECO-3','BT1-DECO3',300,300, 'T1-DECO-3-G','BT1-DECO3',300,300, 'T1-DECO-3-G','BT1-DE3',300,300),
@@ -115,14 +115,16 @@ var RobotPgStdModule = (function () {
             _rb('b21','C223','DECO-KNOB',         'C223-DECO-KNOB','DECO KNOB',350,350, 'C223-DECO-KNOB','DECO KNOB',350,350, 'C223-DECO-KNOB','DECO KNOB',350,350, 'C223-DECO-KNOB','DECO KNOB',350,350),
             _rb('b22','','HOR',                   'C223-HOL','C223-HOL',300,300, 'C223-HOL','C223-HOL',300,300, 'C223-HOL','C223-HOL',300,300, 'C223-HOL','C223-HOL',300,300),
             _rb('b23','','X-VANE',                'C223-X','X VANE',350,350, 'C223-X','X VANE',350,350, 'C223-X','X VANE',350,350, 'C223-X','X VANE',350,350),
-            _rb('b24','RIVIAN','TBU RR-FR BACK',  'RRFR 3P','RR-FR',450,450, 'F1-RRFR-3P','RR-FR',450,450, 'F1-RRFR-3P','RR-FR',450,450, 'F1-RRFR-3P','RR-FR',450,450),
-            _rb('b25','','TBU FR BACK CAMP',      'FRCAMP 3P','CAMP',450,450, 'R1 RR-FR','CAMP',450,450, 'R1 RR-FR','R1 RR-FR',450,450, 'R1 RR-FR','R1 RR-FR',450,450),
-            _rb('b26','','TBU 2ND BACK LH',       'BACK LH/RH','BACK LH',null,null, 'BACK LH/RH','BACK LH',null,null, 'BACK LH/RH','BACK LH',null,null, 'BACK LH/RH','BACK LH',null,null),
-            _rb('b27','','TBU 2ND BACK RH',       'BACK LH/RH','BACK RH',null,null, 'BACK LH/RH','BACK RH',null,null, 'BACK LH/RH','BACK RH',null,null, 'BACK LH/RH','BACK RH',null,null),
-            _rb('b28','','TBU 2ND LH',            '2ND LH/RH','2ND LH',null,null, '2ND LH/RH','2ND LH',null,null, '2ND LH/RH','2ND LH',null,null, '2ND LH/RH','2ND LH',null,null),
+            _rb('b24','RIVIAN','TBU RR-FR BACK',  'R1 RR FR','RR-FR',450,500, 'R1 RR FR','RR-FR',450,500, 'R1 RR FR','RR-FR',450,500, 'R1 RR FR','RR-FR',450,500),
+            _rb('b25','','TBU FR BACK CAMP',      'FRCAMP','CAMP',450,500, 'FRCAMP','CAMP',450,500, 'FRCAMP','CAMP',450,500, 'FRCAMP','CAMP',450,500),
+            _rb('b26','','TBU 2ND BACK LH/RH',    'BACK LH/RH','BACK LH/RH',null,null, 'BACK LH/RH','BACK LH/RH',null,null, 'BACK LH/RH','BACK LHRH',null,null, 'BACK LH/RH','BACK LH/RH',null,null),
+            _rb('b32','','TBU 2ND LH/RH(CAPTAIN)', 'R1 CAPTAIN','TBU R1S',450,500, 'R1 CAPTAIN','TBU R1S',450,500, 'R1 CAPTAIN','TBU R1S',450,500, 'R1 CAPTAIN','TBU R1S',450,500),
+            _rb('b33','','RAIL COVER(CAPTAIN)',    'RAIL COVER (CAP)','RAIL COVER (CAP)',300,350, 'RAIL COVER (CAP)','RAIL COVER (CAP)',300,350, 'RAIL COVER (CAP)','RAIL COVER (CAP)',300,350, 'RAIL COVER (CAP)','RAIL COVER (CAP)',300,350),
+            _rb('b34','','RAIL COVER',             'RAIL COVER (BIG)','RAIL COVER (BIG)',300,350, 'RAIL COVER (BIG)','RAIL COVER (BIG)',300,350, 'RAIL COVER (BIG)','RAIL COVER (BIG)',300,350, 'RAIL COVER (BIG)','RAIL COVER (BIG)',300,350),
+            _rb('b28','','TBU 2ND LH',            '2ND LH/RH','2ND',null,null, '2ND LH/RH','2ND LH',null,null, '2ND LH/RH','2ND LH',null,null, '2ND LH/RH','2ND LH',null,null),
             _rb('b29','','TBU 2ND RH',            '2ND LH/RH','2ND RH',null,null, '2ND LH/RH','2ND RH',null,null, '2ND LH/RH','2ND RH',null,null, '2ND LH/RH','2ND RH',null,null),
-            _rb('b30','','BEZEL A/REST(중)',       'A/REST-M','A/REST-M',350,350, 'A/REST-M','A/REST-M',350,350, 'A/REST-M','A/REST-M',350,350, 'A/REST-M','A/REST-M',350,350),
-            _rb('b31','','BEZEL A/REST(대)',       'A/REST-L','A/REST-L',450,500, 'A/REST-L','A/REST-L',450,450, 'A/REST-L','A/REST-L',450,450, 'A/REST-L','A/REST-L',450,450)
+            _rb('b30','','BEZEL A/REST(중)',       'A/REST-M','A/REST-M',350,400, 'A/REST-M','A/REST-M',350,400, 'A/REST-M','A/REST-M',350,400, 'A/REST-M','A/REST-M',350,400),
+            _rb('b31','','BEZEL A/REST(대)',       'A/REST-L','A/REST-L',450,500, 'A/REST-L','A/REST-L',450,500, 'A/REST-L','A/REST-L',450,500, 'A/REST-L','A/REST-L',450,500)
         ];
     }
 
@@ -132,10 +134,20 @@ var RobotPgStdModule = (function () {
     }
 
     // ── 로드 / 저장 ─────────────────────────────────────────────────────
+    // 저장된 기준서를 엑셀 기준서(A: KC-P-작업-A, B: KC-P-작업-11 / 2025.03.05)와 대조해 확인된 값으로 1회 교체한다.
+    // 문서번호·개정일·개정이력은 유지하고, A·B라인 표만 위 기본 데이터로 바꾼다.
+    const EXCEL_SYNC = '2026-10-31';
+
     async function _load() {
         const all = Storage.getAll(STORE) || [];
         const found = all.find(r => r.id === KEY);
         _data = found ? found : _defaultData();
+        if (found && found.excelSync !== EXCEL_SYNC) {
+            _data.lineA = { ...(_data.lineA || {}), rows: _defaultRowsA() };
+            _data.lineB = { ...(_data.lineB || {}), rows: _defaultRowsB() };
+            _data.excelSync = EXCEL_SYNC;
+            await _save();
+        }
     }
 
     async function _save() {
@@ -235,9 +247,15 @@ var RobotPgStdModule = (function () {
 
             <!-- 범례 -->
             <div style="display:flex;align-items:center;gap:14px;padding:8px 4px;font-size:.72rem;color:var(--text-muted);">
-                <span><span style="display:inline-block;width:10px;height:10px;background:#ede9fe;border:1px solid #c4b5fd;border-radius:2px;margin-right:4px;vertical-align:middle;"></span>차종 그룹 시작</span>
-                <span style="color:#ef4444;font-weight:700;">X</span> = 해당없음 &nbsp;|&nbsp;
+                <span><span style="display:inline-block;width:10px;height:10px;background:rgba(14,165,233,.18);border-radius:2px;margin-right:4px;vertical-align:middle;"></span>Spindle 회전수 (기준 ± 50)</span>
+                <span><span style="color:#ef4444;font-weight:700;">X</span> = 해당없음</span>
                 <span>셀 클릭 → 직접 편집 &nbsp;|&nbsp; 행 끝 🗑 = 삭제</span>
+                <button type="button" onclick="RobotPgStdModule.toggleMerge()"
+                    style="border:1px solid var(--border-color);background:${_merge ? '#1e293b' : 'var(--bg-primary)'};color:${_merge ? '#fff' : 'var(--text-primary)'};
+                           border-radius:999px;padding:2px 10px;font-size:.72rem;font-weight:700;cursor:pointer;"
+                    title="합쳐진 칸 아래 빈 칸에 값을 넣으려면 셀 나누기로 바꾸세요">
+                    ${_merge ? '셀 합치기 ON' : '셀 나누기 (빈 칸 편집)'}
+                </button>
                 <span style="margin-left:auto;color:var(--accent-blue);font-weight:700;" id="rpsDirtyBadge"
                     style="display:${_dirty ? 'block' : 'none'};">
                     ${_dirty ? '● 저장되지 않은 변경사항' : ''}
@@ -245,7 +263,7 @@ var RobotPgStdModule = (function () {
             </div>
 
             <!-- 테이블 래퍼 -->
-            <div style="overflow-x:auto;border-radius:10px;border:1px solid var(--border-color);background:var(--bg-secondary);">
+            <div style="overflow-x:auto;border-radius:10px;border:1px solid var(--border-color);background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.06);">
                 ${_renderTable(nRobot)}
             </div>
 
@@ -255,111 +273,151 @@ var RobotPgStdModule = (function () {
     }
 
     // ── 테이블 렌더 ──────────────────────────────────────────────────────
+    // 엑셀 기준서처럼 로봇별로 블록을 나누고, 차종·품명 묶음은 굵은 가로선으로 구분한다.
+    // 빈 칸은 '-' 대신 비워 두어(편집은 그대로 클릭) 실제 값만 눈에 띄게 한다.
+    const RPS_CSS = `
+        .rps-tbl { border-collapse:separate; border-spacing:0; width:100%; font-size:.78rem; background:#fff; }
+        .rps-tbl th, .rps-tbl td { white-space:nowrap; vertical-align:middle; }
+        .rps-tbl thead th { position:sticky; z-index:3; text-align:center; font-weight:700; }
+        .rps-tbl thead tr.h1 th { top:0; background:#1e293b; color:#fff; padding:8px 6px; font-size:.82rem; letter-spacing:.03em; }
+        .rps-tbl thead tr.h1 th small { font-size:.66rem; font-weight:600; color:#93c5fd; margin-left:6px; }
+        .rps-tbl thead tr.h2 th { top:35px; background:#334155; color:#e2e8f0; padding:5px 6px; font-size:.68rem; line-height:1.25; }
+        .rps-tbl thead tr.h2 th.sp { background:#0e7490; color:#fff; }
+        .rps-tbl .rb { border-left:2px solid #94a3b8; }
+        .rps-tbl thead .rb { border-left-color:#64748b; }
+        .rps-tbl td { padding:5px 8px; border-bottom:1px solid #eef2f7; cursor:text; height:28px; text-align:center; }
+        .rps-tbl td.pg { font-weight:700; color:#0f172a; }
+        .rps-tbl td.ct { color:#334155; }
+        .rps-tbl td.sp { text-align:center; font-weight:800; color:#0369a1; background:rgba(14,165,233,.10); font-variant-numeric:tabular-nums; }
+        .rps-tbl td.x  { color:#ef4444 !important; font-weight:900; text-align:center; }
+        .rps-tbl td.car, .rps-tbl td.part, .rps-tbl th.car, .rps-tbl th.part { position:sticky; z-index:2; }
+        .rps-tbl td.car, .rps-tbl th.car { left:0; }
+        .rps-tbl td.part, .rps-tbl th.part { left:84px; border-right:2px solid #94a3b8; }
+        .rps-tbl thead th.car, .rps-tbl thead th.part { z-index:4; }
+        .rps-tbl td.car { font-weight:800; color:#1e3a8a; background:#fff; }
+        .rps-tbl td.part { font-weight:700; color:#334155; background:#fff; font-size:.74rem; }
+        .rps-tbl tr.g-alt td.car, .rps-tbl tr.g-alt td.part { background:#f8fafc; }
+        .rps-tbl tr.g-alt td:not(.car):not(.part):not(.sp) { background:rgba(148,163,184,.07); }
+        .rps-tbl tr.g-head td { border-top:2px solid #64748b; }
+        .rps-tbl tr.p-head td { border-top:1px solid #cbd5e1; }
+        .rps-tbl tbody tr:hover td { background:#eef2ff !important; }
+        .rps-tbl td.del { text-align:center; padding:0 2px; cursor:default; }
+        .rps-tbl td.del button { background:none; border:none; cursor:pointer; padding:2px 4px; color:#cbd5e1; border-radius:4px; }
+        .rps-tbl tr:hover td.del button { color:#ef4444; }
+        .rps-tbl tfoot td { background:#f1f5f9; border-top:2px solid #64748b; padding:7px 8px; text-align:center; font-weight:700; cursor:default; }
+        .rps-tbl tfoot td.car { font-size:.72rem; color:#334155; }
+        .rps-dir { display:inline-flex; align-items:center; gap:4px; padding:2px 10px; border-radius:999px; font-size:.74rem; }
+        .rps-dir.cw  { background:#dbeafe; color:#1d4ed8; }
+        .rps-dir.ccw { background:#fee2e2; color:#b91c1c; }
+    `;
+
     function _renderTable(nRobot) {
         const isA = nRobot === 6;
         const rows = _rows();
+        const robots = Array.from({length:nRobot}, (_, i) => 'r' + (i + 1));
+        const nSub = isA ? 3 : 4;
 
-        // 차종 그룹 첫 행 판별 (car 값이 있는 행 = 그룹 시작)
-        const isGroupHead = rows.map(r => !!r.car);
+        // 차종 그룹 번호 (car 값이 있는 행 = 그룹 시작) → 그룹마다 배경을 번갈아 준다
+        let grp = -1;
+        const grpNo = rows.map(r => (r.car ? ++grp : Math.max(grp, 0)));
 
-        // 헤더 HTML
         let th = `
-        <table style="border-collapse:collapse;width:100%;min-width:${isA ? 1800 : 1400}px;font-size:.72rem;">
+        <style>${RPS_CSS}</style>
+        <table class="rps-tbl" style="min-width:${isA ? 1700 : 1400}px;">
         <colgroup>
-            <col style="width:72px;"><col style="width:90px;">
-            ${Array.from({length:nRobot}, () =>
-                isA ? '<col style="width:110px;"><col style="width:110px;"><col style="width:64px;">'
-                    : '<col style="width:110px;"><col style="width:110px;"><col style="width:60px;"><col style="width:60px;">'
-            ).join('')}
-            <col style="width:36px;">
+            <col style="width:84px;"><col style="width:110px;">
+            ${robots.map(() => isA
+                ? '<col style="width:118px;"><col style="width:104px;"><col style="width:58px;">'
+                : '<col style="width:118px;"><col style="width:104px;"><col style="width:56px;"><col style="width:56px;">').join('')}
+            <col style="width:30px;">
         </colgroup>
         <thead>
-            <tr style="background:#3b0764;color:#fff;">
-                <th rowspan="2" style="${_thSt()}border-right:2px solid #6d28d9;">차종</th>
-                <th rowspan="2" style="${_thSt()}border-right:2px solid #6d28d9;">품명</th>
-                ${Array.from({length:nRobot}, (_,i) => `
-                <th colspan="${isA ? 3 : 4}" style="${_thSt()}font-size:.75rem;letter-spacing:.04em;
-                    border-right:${i<nRobot-1?'2px':'1px'} solid ${i<nRobot-1?'#6d28d9':'#4c1d95'};">
-                    Robot ${i+1}
-                    <span style="font-size:.6rem;font-weight:400;opacity:.8;margin-left:4px;">기준 50</span>
-                </th>`).join('')}
-                <th rowspan="2" style="${_thSt()}background:#1e1b4b;"></th>
+            <tr class="h1">
+                <th rowspan="2" class="car">차종</th>
+                <th rowspan="2" class="part">품명</th>
+                ${robots.map((_, i) => `<th colspan="${nSub}" class="${i ? 'rb' : ''}">Robot ${i + 1}<small>± 50</small></th>`).join('')}
+                <th rowspan="2"></th>
             </tr>
-            <tr style="background:#4c1d95;color:#e9d5ff;font-size:.65rem;">
-                ${Array.from({length:nRobot}, (_,i) => {
-                    const br = `border-right:${i<nRobot-1?'2px':'1px'} solid ${i<nRobot-1?'#6d28d9':'#3b0764'};`;
-                    return isA
-                        ? `<th style="${_thSt(true)}">레이저 프로그램명</th>
-                           <th style="${_thSt(true)}">컨트롤러번호</th>
-                           <th style="${_thSt(true)}${br}">Spindle<br>4-1</th>`
-                        : `<th style="${_thSt(true)}">레이저 프로그램명</th>
-                           <th style="${_thSt(true)}">컨트롤러번호</th>
-                           <th style="${_thSt(true)}">Spindle<br>4-1</th>
-                           <th style="${_thSt(true)}${br}">Driver<br>4-3</th>`;
-                }).join('')}
+            <tr class="h2">
+                ${robots.map((_, i) => `
+                    <th class="${i ? 'rb' : ''}">동작 컨트롤</th>
+                    <th>도료 컨트롤</th>
+                    <th class="sp">Spindle<br>4-1</th>
+                    ${isA ? '' : '<th class="sp">Driver<br>4-3</th>'}`).join('')}
             </tr>
         </thead>
         <tbody>`;
 
-        // 데이터 행
-        rows.forEach((row, idx) => {
-            const bg = isGroupHead[idx] ? '#faf5ff' : '#fff';
-            const leftBdr = isGroupHead[idx] ? 'border-left:3px solid #7c3aed;' : 'border-left:3px solid transparent;';
-            th += `<tr data-id="${row.id}" style="background:${bg};" onmouseover="this.style.background='#f3f0ff'" onmouseout="this.style.background='${bg}'">`;
-
-            // 차종 / 품명
-            th += _editableTd(row, 'car',  row.car,  `font-weight:700;color:#4c1d95;${leftBdr}`);
-            th += _editableTd(row, 'part', row.part, 'border-right:2px solid #ddd6fe;');
-
-            // 로봇별 컬럼
-            const robots = isA
-                ? ['r1','r2','r3','r4','r5','r6']
-                : ['r1','r2','r3','r4'];
-
-            robots.forEach((r, ri) => {
-                const brR = ri < nRobot - 1 ? 'border-right:2px solid #ede9fe;' : '';
-                if (isA) {
-                    th += _editableTd(row, r+'p', row[r+'p'], 'background:#fafafa;');
-                    th += _editableTd(row, r+'c', row[r+'c'], '');
-                    th += _editableTd(row, r+'s', row[r+'s'], `text-align:center;color:#0891b2;font-weight:700;${brR}`);
-                } else {
-                    th += _editableTd(row, r+'p', row[r+'p'], 'background:#fafafa;');
-                    th += _editableTd(row, r+'c', row[r+'c'], '');
-                    th += _editableTd(row, r+'s', row[r+'s'], 'text-align:center;color:#0891b2;font-weight:700;');
-                    th += _editableTd(row, r+'d', row[r+'d'], `text-align:center;color:#0891b2;font-weight:700;${brR}`);
-                }
+        // 셀 합치기 (엑셀 병합과 같게): 값이 있는 칸부터 다음 값이 나오기 전까지의 빈 칸을 한 칸으로 합친다.
+        //  - 차종: 다음 차종까지 / 품명: 다음 품명(또는 차종)까지
+        //  - 동작 컨트롤·Spindle·Driver: 같은 품명 묶음 안에서만 합친다 (도료 컨트롤은 합치지 않음)
+        const blank = v => v == null || v === '';
+        const carStart  = rows.map(r => !blank(r.car));
+        const partStart = rows.map((r, i) => i === 0 || carStart[i] || !blank(r.part));
+        const spanOf = (field, breaks) => {
+            const span = new Array(rows.length).fill(1);
+            if (!_merge) return span;
+            let start = -1;
+            rows.forEach((r, i) => {
+                if (start < 0 || breaks[i] || !blank(r[field])) { start = i; return; }
+                span[start]++; span[i] = 0;
             });
+            return span;
+        };
+        const spans = { car: spanOf('car', carStart), part: spanOf('part', partStart) };
+        robots.forEach(r => ['p', 's', 'd'].forEach(k => { spans[r + k] = spanOf(r + k, partStart); }));
+        const cell = (row, idx, field, cls) => {
+            const n = spans[field] ? spans[field][idx] : 1;
+            return n === 0 ? '' : _editableTd(row, field, row[field], cls, n);
+        };
 
-            // 삭제 버튼
-            th += `<td style="text-align:center;padding:2px;border-bottom:1px solid #f1f5f9;vertical-align:middle;">
-                <button title="행 삭제" onclick="RobotPgStdModule.deleteRow('${row.id}')"
-                    style="background:none;border:none;cursor:pointer;padding:2px 4px;color:#ef4444;font-size:14px;"
-                    onmouseover="this.style.background='#fee2e2'" onmouseout="this.style.background='none'">
+        rows.forEach((row, idx) => {
+            const cls = [grpNo[idx] % 2 ? 'g-alt' : '', row.car && idx ? 'g-head' : (!row.car && row.part ? 'p-head' : '')].filter(Boolean).join(' ');
+            th += `<tr data-id="${row.id}" class="${cls}">`;
+            th += cell(row, idx, 'car',  'car');
+            th += cell(row, idx, 'part', 'part');
+            robots.forEach((r, ri) => {
+                th += cell(row, idx, r + 'p', 'pg' + (ri ? ' rb' : ''));
+                th += cell(row, idx, r + 'c', 'ct');
+                th += cell(row, idx, r + 's', 'sp');
+                if (!isA) th += cell(row, idx, r + 'd', 'sp');
+            });
+            th += `<td class="del">
+                <button title="행 삭제" onclick="RobotPgStdModule.deleteRow('${row.id}')">
                     <span class="material-symbols-outlined" style="font-size:15px;">delete</span>
                 </button>
-            </td>`;
-            th += '</tr>';
+            </td></tr>`;
         });
+        th += '</tbody>';
 
-        th += '</tbody></table>';
+        // 엑셀 하단 회전 방향
+        //  A라인: 스핀들 드라이버 P04-1 셋팅값 — 홀수 로봇 정회전, 짝수 로봇 역회전
+        //  B라인: 스핀들 회전 시작 방향 — 로봇마다 Spindle 4-1 정회전, Driver 4-3 역회전
+        const cw  = '<span class="rps-dir cw"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>정회전 (+)</span>';
+        const ccw = '<span class="rps-dir ccw"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>역회전 (−)</span>';
+        th += `<tfoot><tr>
+            <td colspan="2" class="car">${isA ? '스핀들 드라이버<br>P04-1 셋팅값' : '스핀들 회전<br>시작 방향'}</td>
+            ${robots.map((_, i) => isA
+                ? `<td colspan="${nSub}" class="${i ? 'rb' : ''}">${i % 2 === 0 ? cw : ccw}</td>`
+                : `<td colspan="2" class="${i ? 'rb' : ''}" style="color:var(--text-muted);font-size:.7rem;">4-1 정회전 · 4-3 역회전</td>
+                   <td title="Spindle 4-1 정회전"><span class="rps-dir cw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>+</span></td>
+                   <td title="Driver 4-3 역회전"><span class="rps-dir ccw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>−</span></td>`).join('')}
+            <td></td>
+        </tr></tfoot>`;
+        th += '</table>';
         return th;
     }
 
-    // 공통 th 스타일
-    function _thSt(sub) {
-        return `padding:${sub ? '4px 6px' : '7px 8px'};border-bottom:1px solid #6d28d9;text-align:center;font-weight:700;white-space:nowrap;`;
+    function _cellHtml(v) {
+        return v === '' ? '' : _esc(v);
     }
 
     // 편집 가능 td
-    function _editableTd(row, field, val, extraStyle) {
+    function _editableTd(row, field, val, cls, rowspan) {
         const v = (val == null || val === '') ? '' : String(val);
-        const display = v === '' ? '<span style="color:#cbd5e1;font-size:.68rem;">-</span>' : _esc(v);
-        const xStyle  = v === 'X' ? 'color:#ef4444;font-weight:900;' : '';
-        return `<td data-id="${row.id}" data-field="${field}"
-                    style="padding:4px 6px;border-bottom:1px solid #f1f5f9;cursor:text;vertical-align:middle;
-                           white-space:nowrap;${xStyle}${extraStyle||''}"
+        return `<td data-id="${row.id}" data-field="${field}" class="${cls || ''}${v === 'X' ? ' x' : ''}"${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}
                     onclick="RobotPgStdModule.startEdit(this,'${row.id}','${field}')"
-                    title="클릭하여 편집">${display}</td>`;
+                    title="클릭하여 편집">${_cellHtml(v)}</td>`;
     }
 
     // ── 개정이력 ─────────────────────────────────────────────────────────
@@ -416,8 +474,8 @@ var RobotPgStdModule = (function () {
         const isNum  = ['r1s','r1d','r2s','r2d','r3s','r3d','r4s','r4d','r5s','r5d','r6s','r6d'].includes(field);
 
         tdEl.innerHTML = `<input type="${isNum ? 'number' : 'text'}" value="${_esc(curVal)}"
-            style="width:100%;border:none;outline:none;background:#fffbeb;font-size:.72rem;
-                   padding:2px 4px;font-weight:${isNum ? '700' : '400'};
+            style="width:100%;border:none;outline:none;background:#fffbeb;font-size:.78rem;
+                   padding:2px 4px;text-align:center;font-weight:${isNum ? '700' : '400'};
                    color:${isNum ? '#0891b2' : 'inherit'};box-shadow:0 0 0 2px #7c3aed inset;"
             onblur="RobotPgStdModule.commitEdit(this,'${rowId}','${field}')"
             onkeydown="if(event.key==='Enter'||event.key==='Tab'){event.preventDefault();this.blur();}"
@@ -441,10 +499,8 @@ var RobotPgStdModule = (function () {
         // 셀 다시 그리기
         const tdEl = inputEl.parentElement;
         const v = (val == null || val === '') ? '' : String(val);
-        tdEl.innerHTML = v === ''
-            ? '<span style="color:#cbd5e1;font-size:.68rem;">-</span>'
-            : _esc(v);
-        if (v === 'X') { tdEl.style.color = '#ef4444'; tdEl.style.fontWeight = '900'; }
+        tdEl.innerHTML = _cellHtml(v);
+        tdEl.classList.toggle('x', v === 'X');
 
         // 저장 버튼 하이라이트
         const btn = document.getElementById('rpsSaveBtn');
@@ -460,9 +516,7 @@ var RobotPgStdModule = (function () {
         const row  = rows.find(r => r.id === rowId);
         const tdEl = inputEl.parentElement;
         const v    = row ? (row[field] == null ? '' : String(row[field])) : '';
-        tdEl.innerHTML = v === ''
-            ? '<span style="color:#cbd5e1;font-size:.68rem;">-</span>'
-            : _esc(v);
+        tdEl.innerHTML = _cellHtml(v);
     }
 
     // ── 행 추가 / 삭제 ───────────────────────────────────────────────────
@@ -496,6 +550,11 @@ var RobotPgStdModule = (function () {
     }
 
     // ── 탭 전환 ──────────────────────────────────────────────────────────
+    function toggleMerge() {
+        _merge = !_merge;
+        _renderAll();
+    }
+
     function setLine(line) {
         if (_dirty) { _save(); }
         _line = line;
@@ -596,6 +655,7 @@ var RobotPgStdModule = (function () {
         init,
         render,
         setLine,
+        toggleMerge,
         addRow,
         deleteRow,
         startEdit,
