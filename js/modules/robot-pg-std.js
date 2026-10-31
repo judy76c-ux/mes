@@ -394,18 +394,17 @@ var RobotPgStdModule = (function () {
         th += '</tbody>';
 
         // 엑셀 하단 회전 방향
-        //  A라인: 스핀들 드라이버 P04-1 셋팅값 — 홀수 로봇 정회전, 짝수 로봇 역회전
-        //  B라인: 스핀들 회전 시작 방향 — 로봇마다 Spindle 4-1 역회전, Driver 4-3 정회전
-        //         (엑셀 A라인에서 정회전(+)으로 적힌 화살표 모양이 B라인 4-3 쪽, 역회전(−) 모양이 4-1 쪽)
-        const cw  = '<span class="rps-dir cw"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>정회전 (+)</span>';
-        const ccw = '<span class="rps-dir ccw"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>역회전 (−)</span>';
+        //  A라인과 B라인은 정·역 기준이 다르다 (엑셀 기준서 그대로).
+        //  A라인: 스핀들 드라이버 P04-1 셋팅값 — 홀수 로봇 정회전(+) ↺ 반시계 화살표, 짝수 로봇 역회전(−) ↻ 시계 화살표
+        //  B라인: 스핀들 회전 시작 방향 — 로봇마다 Spindle 4-1 정회전(+) ↻ 시계 화살표, Driver 4-3 역회전(−) ↺ 반시계 화살표
+        const dir = (fwd, icon, text) => `<span class="rps-dir ${fwd ? 'cw' : 'ccw'}"${text ? '' : ' style="padding:2px 5px;"'}><span class="material-symbols-outlined" style="font-size:16px;">${icon}</span>${text || (fwd ? '+' : '−')}</span>`;
         th += `<tfoot><tr>
             <td colspan="2" class="car">${isA ? '스핀들 드라이버<br>P04-1 셋팅값' : '스핀들 회전<br>시작 방향'}</td>
             ${robots.map((_, i) => isA
-                ? `<td colspan="${nSub}" class="${i ? 'rb' : ''}">${i % 2 === 0 ? cw : ccw}</td>`
-                : `<td colspan="2" class="${i ? 'rb' : ''}" style="color:var(--text-muted);font-size:.7rem;">4-1 역회전 · 4-3 정회전</td>
-                   <td title="Spindle 4-1 역회전"><span class="rps-dir ccw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>−</span></td>
-                   <td title="Driver 4-3 정회전"><span class="rps-dir cw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>+</span></td>`).join('')}
+                ? `<td colspan="${nSub}" class="${i ? 'rb' : ''}">${i % 2 === 0 ? dir(true, 'rotate_left', '정회전 (+)') : dir(false, 'rotate_right', '역회전 (−)')}</td>`
+                : `<td colspan="2" class="${i ? 'rb' : ''}" style="color:var(--text-muted);font-size:.7rem;">4-1 정회전 · 4-3 역회전</td>
+                   <td title="Spindle 4-1 정회전">${dir(true, 'rotate_right')}</td>
+                   <td title="Driver 4-3 역회전">${dir(false, 'rotate_left')}</td>`).join('')}
             <td class="del"></td>
         </tr></tfoot>`;
         th += '</table>';
