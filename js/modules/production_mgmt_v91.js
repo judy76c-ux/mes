@@ -17437,6 +17437,14 @@ var PaintMixModule = (function() {
         { carModel:'C300',   partName:'T/G BADGE',         line:'B', baseCoat:1,    topCoat:5    },
     ];
 
+    /* 생산 수량별 예상 소요량 열 (엑셀 작업기준표 KC-P-작업-13과 같은 1,000~4,000개 구간) */
+    const USAGE_QTY_STEPS = [
+        { qty:1000, bg:'rgba(148,163,184,.16)' },
+        { qty:2000, bg:'rgba(236,72,153,.10)' },
+        { qty:3000, bg:'rgba(59,130,246,.10)' },
+        { qty:4000, bg:'rgba(14,165,233,.08)' }
+    ];
+
     async function _seedUsageIfEmpty() {
         if (_usageStds().length > 0) return;
         for (const d of _DEFAULT_USAGE) {
@@ -17482,8 +17490,12 @@ var PaintMixModule = (function() {
         </div>
         <div class="card">
             <div class="card-body" style="padding:0;">
-                <div class="data-table-wrapper">
-                    <table class="data-table" id="pusTable">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--border-color);font-size:.82rem;">
+                <span style="font-weight:700;">■ 투입 수량에 맞게 배합하여 남는 잔여 도료를 최소화 하기 위함이다.</span>
+                <span style="color:var(--text-muted);">* 주제 무게 기준이며 단위는 g 임. <b style="color:var(--text-primary);">오차 ±5%</b></span>
+            </div>
+                <div class="data-table-wrapper" style="overflow-x:auto;">
+                    <table class="data-table" id="pusTable" style="min-width:1280px;">
                         <thead>
                             <tr>
                                 <th rowspan="2" style="text-align:center;vertical-align:middle;">차종</th>
@@ -17492,12 +17504,16 @@ var PaintMixModule = (function() {
                                 <th colspan="2" style="text-align:center;background:var(--bg-secondary);border-bottom:2px solid var(--border-color);">
                                     개당 주제 도료 소요량 (g)
                                 </th>
+                                ${USAGE_QTY_STEPS.map(s => `<th colspan="2" style="text-align:center;background:${s.bg};border-left:2px solid var(--border-color);line-height:1.3;">
+                                    ${s.qty.toLocaleString()} 개당<br><small style="font-weight:600;">예상 소요량 (g)</small></th>`).join('')}
                                 <th rowspan="2" style="vertical-align:middle;">비고</th>
                                 <th rowspan="2" style="text-align:center;vertical-align:middle;">작업</th>
                             </tr>
                             <tr>
-                                <th style="text-align:center;color:#dc2626;min-width:70px;">하도</th>
-                                <th style="text-align:center;color:#16a34a;min-width:70px;">상도</th>
+                                <th style="text-align:center;color:#dc2626;min-width:60px;">하도</th>
+                                <th style="text-align:center;color:#16a34a;min-width:60px;">상도</th>
+                                ${USAGE_QTY_STEPS.map(s => `<th style="text-align:center;color:#dc2626;background:${s.bg};border-left:2px solid var(--border-color);min-width:68px;">하도</th>
+                                    <th style="text-align:center;color:#16a34a;background:${s.bg};min-width:68px;">상도</th>`).join('')}
                             </tr>
                         </thead>
                         <tbody id="pusBody"></tbody>
@@ -17521,12 +17537,16 @@ var PaintMixModule = (function() {
                 const ia = ORDER.indexOf(a.carModel), ib = ORDER.indexOf(b.carModel);
                 const ca = ia >= 0 ? ia : 999, cb = ib >= 0 ? ib : 999;
                 if (ca !== cb) return ca - cb;
+                // 같은 차종 안에서는 엑셀 기준표 순서, 그 밖의 품목은 이름순으로 뒤에 둔다.
+                const pIdx = r => { const k = _DEFAULT_USAGE.findIndex(d => d.carModel === r.carModel && d.partName === String(r.partName || '').trim()); return k >= 0 ? k : 9999; };
+                const pa = pIdx(a), pb = pIdx(b);
+                if (pa !== pb) return pa - pb;
                 return (a.partName||'').localeCompare(b.partName||'', 'ko');
             });
         const tbody = document.getElementById('pusBody');
         if (!tbody) return;
         if (!rows.length) {
-            tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:30px;color:var(--text-muted);">
+            tbody.innerHTML = `<tr><td colspan="${7 + USAGE_QTY_STEPS.length * 2}" style="text-align:center;padding:30px;color:var(--text-muted);">
                 등록된 사용량 기준이 없습니다.<br>
                 <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="PaintMixModule.openUsageModal()">
                     <span class="material-symbols-outlined">add</span> 첫 기준 등록
@@ -17547,6 +17567,12 @@ var PaintMixModule = (function() {
         const _fmtVal = v => (v === null || v === undefined || v === '')
             ? `<span style="color:var(--text-muted);">-</span>`
             : `<strong>${v}</strong>`;
+        // 개당 소요량 × 생산 수량 (0.06 × 1000 같은 부동소수 오차는 소수 둘째 자리에서 정리)
+        const _fmtQty = (v, qty) => {
+            const n = Number(v);
+            if (v === null || v === undefined || v === '' || !Number.isFinite(n) || n <= 0) return `<span style="color:var(--text-muted);">-</span>`;
+            return (Math.round(n * qty * 100) / 100).toLocaleString();
+        };
 
         tbody.innerHTML = rows.map((r, i) => {
             const carCell = spanMap.hasOwnProperty(i)
@@ -17563,6 +17589,8 @@ var PaintMixModule = (function() {
                 <td style="text-align:center;">${lineBadge}</td>
                 <td style="text-align:center;color:#dc2626;font-weight:600;">${_fmtVal(r.baseCoat)}</td>
                 <td style="text-align:center;color:#16a34a;font-weight:600;">${_fmtVal(r.topCoat)}</td>
+                ${USAGE_QTY_STEPS.map(s => `<td style="text-align:right;background:${s.bg};border-left:2px solid var(--border-color);font-variant-numeric:tabular-nums;">${_fmtQty(r.baseCoat, s.qty)}</td>
+                    <td style="text-align:right;background:${s.bg};font-variant-numeric:tabular-nums;">${_fmtQty(r.topCoat, s.qty)}</td>`).join('')}
                 <td style="color:var(--text-muted);font-size:0.85rem;">${_esc(r.note||'')}</td>
                 <td style="text-align:center;">
                     <button class="btn btn-sm btn-outline" onclick="PaintMixModule.openUsageModal('${_js(r.id)}')">수정</button>
