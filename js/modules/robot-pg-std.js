@@ -219,6 +219,9 @@ var RobotPgStdModule = (function () {
                         <button class="btn btn-primary btn-sm" onclick="RobotPgStdModule.addRow()">
                             <span class="material-symbols-outlined">add</span> 행 추가
                         </button>
+                        <button class="btn btn-outline btn-sm" onclick="RobotPgStdModule.printDoc()" title="현재 탭(${isA ? 'A' : 'B'}라인) 기준서를 A3 가로 한 장으로 인쇄">
+                            <span class="material-symbols-outlined">print</span> 인쇄 (A3)
+                        </button>
                         <button class="btn btn-secondary btn-sm" onclick="RobotPgStdModule.saveNow()" id="rpsSaveBtn"
                             style="${_dirty ? '' : 'opacity:.55;'}">
                             <span class="material-symbols-outlined">save</span> 저장
@@ -336,7 +339,7 @@ var RobotPgStdModule = (function () {
                 <th rowspan="2" class="car">차종</th>
                 <th rowspan="2" class="part">품명</th>
                 ${robots.map((_, i) => `<th colspan="${nSub}" class="${i ? 'rb' : ''}">Robot ${i + 1}<small>± 50</small></th>`).join('')}
-                <th rowspan="2"></th>
+                <th rowspan="2" class="del"></th>
             </tr>
             <tr class="h2">
                 ${robots.map((_, i) => `
@@ -403,7 +406,7 @@ var RobotPgStdModule = (function () {
                 : `<td colspan="2" class="${i ? 'rb' : ''}" style="color:var(--text-muted);font-size:.7rem;">4-1 역회전 · 4-3 정회전</td>
                    <td title="Spindle 4-1 역회전"><span class="rps-dir ccw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_left</span>−</span></td>
                    <td title="Driver 4-3 정회전"><span class="rps-dir cw" style="padding:2px 5px;"><span class="material-symbols-outlined" style="font-size:16px;">rotate_right</span>+</span></td>`).join('')}
-            <td></td>
+            <td class="del"></td>
         </tr></tfoot>`;
         th += '</table>';
         return th;
@@ -551,6 +554,59 @@ var RobotPgStdModule = (function () {
     }
 
     // ── 탭 전환 ──────────────────────────────────────────────────────────
+    // ── 인쇄: 현재 탭 라인을 A3 가로 한 장으로 (셀 합친 표 그대로, 삭제 열 제외) ──
+    // 글자·여백은 용지 폭 기준(vw)이라 용지 크기가 달라도 같은 비율로 한 장에 맞는다.
+    function printDoc() {
+        const isA = _line === 'A';
+        const docNo = isA ? _data.docNoA : _data.docNoB;
+        const rev   = isA ? _data.revA   : _data.revB;
+        const desc  = isA ? _data.descA  : _data.descB;
+        const prevMerge = _merge;
+        _merge = true;
+        const table = _renderTable(isA ? 6 : 4);
+        _merge = prevMerge;
+        const win = window.open('', 'robot_pg_std_print', 'width=1500,height=1000');
+        if (!win) { alert('팝업이 차단되었습니다. 팝업을 허용해 주세요.'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>로봇 프로그램 기준서 - ${isA ? 'A' : 'B'}라인</title>
+            <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
+            <style>
+                @page { size: A3 landscape; margin: 0; }
+                * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                html, body { margin:0; padding:0; background:#fff; font-family:'맑은 고딕','Malgun Gothic','Inter',sans-serif; color:#0f172a; }
+                /* 회사 인쇄 틀(PrintDesign) 테두리와 하단 로고 자리를 비워 둔다 */
+                body { padding:3.2vw 3.4vw 8vw; }
+                .doc-head { display:grid; grid-template-columns:1fr auto; align-items:end; gap:1vw; margin-bottom:.8vw; padding-bottom:.6vw; border-bottom:.2vw solid #1e293b; }
+                .doc-head h1 { margin:0; font-size:1.7vw; letter-spacing:.1em; }
+                .doc-head p { margin:.2vw 0 0; font-size:.85vw; color:#334155; font-weight:700; }
+                .doc-meta { font-size:.75vw; color:#334155; text-align:right; line-height:1.6; }
+                .doc-meta b { display:inline-block; min-width:4.5vw; color:#0f172a; }
+                .rps-tbl { min-width:0 !important; width:100% !important; font-size:.62vw !important; border:1px solid #94a3b8; }
+                .rps-tbl th, .rps-tbl td { position:static !important; padding:.17vw .3vw !important; height:auto !important; }
+                .rps-tbl thead tr.h1 th { font-size:.72vw; padding:.35vw .3vw !important; }
+                .rps-tbl thead tr.h2 th { font-size:.55vw; }
+                .rps-tbl td { border-bottom:1px solid #cbd5e1 !important; }
+                .rps-tbl .del, .rps-tbl colgroup col:last-child { display:none; }
+                .rps-tbl tbody tr:hover td { background:inherit !important; }
+                .rps-dir { font-size:.6vw !important; padding:.1vw .5vw !important; }
+                .rps-dir .material-symbols-outlined { font-size:.9vw !important; }
+                tr { break-inside:avoid; }
+            </style></head><body>
+            <div class="doc-head">
+                <div><h1>작업 기준서</h1><p>${_esc(desc)}</p></div>
+                <div class="doc-meta"><div><b>문서번호</b>${_esc(docNo)}</div><div><b>개정일</b>${_esc(rev)}</div></div>
+            </div>
+            ${table}
+            </body></html>`);
+        win.document.close();
+        win.focus();
+        setTimeout(() => {
+            try {
+                if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
+            } catch (e) { /* 사용자가 직접 인쇄 */ }
+        }, 900);
+    }
+
     function toggleMerge() {
         _merge = !_merge;
         _renderAll();
@@ -657,6 +713,7 @@ var RobotPgStdModule = (function () {
         render,
         setLine,
         toggleMerge,
+        printDoc,
         addRow,
         deleteRow,
         startEdit,
