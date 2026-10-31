@@ -208,7 +208,7 @@ const Router = (function() {
         'safety-checklist': '안전관리 점검표',
         'safety-ppe': '보호구 적용기준',
         'safety-rules': '안전수칙 기준서',
-        'fire-facility-check': '소방시설 점검',
+        'fire-facility-check': '소화기 점검',
         'fire-ext-check': '소화기 점검',
         'fire-edu': '소방 안전 교육',
         'cert-standard': '자격인증 및 다기능 평가 기준서',

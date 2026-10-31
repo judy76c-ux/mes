@@ -170,7 +170,7 @@ const AuthModule = (function () {
         { id:'safety-ppe',                label:'보호구 기준',        group:'안전관리' },
         { id:'safety-rules',              label:'안전 수칙',          group:'안전관리' },
         { id:'fire-safety-hub',           label:'소방관리',           group:'소방관리' },
-        { id:'fire-facility-check',       label:'소방시설 점검',      group:'소방관리' },
+        { id:'fire-facility-check',       label:'소화기 점검',        group:'소방관리' },
         { id:'fire-ext-check',            label:'소화기 점검',        group:'소방관리' },
         { id:'fire-edu',                  label:'소방 교육',          group:'소방관리' },
         { id:'settings',                  label:'관리 / 설정',        group:'시스템' },

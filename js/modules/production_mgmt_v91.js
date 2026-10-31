@@ -5904,6 +5904,8 @@ var ProdStandardsModule = (function() {
     const COLOR_GLOSS_DOC_DEFAULT = { docNo: 'KC-P-작업-23', date: '2026.08.14', title: '작업기준표', subtitle: '색차 / 광택값 기준서', writer: '', reviewer: '', approver: '' };
     let _cgDoc = { ...COLOR_GLOSS_DOC_DEFAULT };
     let _cgPrintTableHtml = '';
+    const FILM_THICKNESS_DOC = { docNo: 'KC-P-작업-24', date: '2026.10.30', title: '작업기준표', subtitle: '도막두께 기준서', writer: '', reviewer: '', approver: '' };
+    let _filmPrintTableHtml = '';
 
     async function _saveColorGlossDoc(field, value) {
         if (!(field in COLOR_GLOSS_DOC_DEFAULT)) return;
@@ -5941,10 +5943,13 @@ var ProdStandardsModule = (function() {
     }
 
     // editable=true: 화면용 입력칸, false: 인쇄용 글자
-    function _colorGlossDocHeaderHtml(doc, editable) {
+    function _colorGlossDocHeaderHtml(doc, editable, opts = {}) {
+        const onDoc = opts.onDoc || (k => `ProdStandardsModule._saveColorGlossDoc('${k}',this.value)`);
+        const onSign = opts.onSign || (r => `ProdStandardsModule._saveColorGlossSign('${r}',this.value)`);
+        const signId = opts.signId || (r => `cgSign_${r}`);
         const cell = 'border:1px solid #111;padding:4px 8px;text-align:center;vertical-align:middle;';
         const field = (key, style) => editable
-            ? `<input type="text" value="${_esc(doc[key])}" onchange="ProdStandardsModule._saveColorGlossDoc('${key}',this.value)" style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:3px 6px;text-align:center;font:inherit;${style || ''}">`
+            ? `<input type="text" value="${_esc(doc[key])}" onchange="${onDoc(key)}" style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:3px 6px;text-align:center;font:inherit;${style || ''}">`
             : _esc(doc[key]);
         return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;background:#fff;color:#111;">
             <colgroup><col style="width:11%"><col style="width:13%"><col><col style="width:3.5%"><col style="width:7%"><col style="width:7%"><col style="width:7%"></colgroup>
@@ -5961,8 +5966,8 @@ var ProdStandardsModule = (function() {
                 <td style="${cell}font-weight:800;font-size:1.05rem;">제정일</td>
                 <td style="${cell}font-weight:800;">${field('date')}</td>
                 <td style="${cell}font-weight:800;font-size:1.15rem;">${field('subtitle', 'font-size:1.05rem;font-weight:800;')}</td>
-                ${['writer', 'reviewer', 'approver'].map(role => `<td style="${cell}padding:2px;" ${editable ? `id="cgSign_${role}"` : ''}>
-                    ${editable ? `<input type="text" list="cgSignUserList" value="${_esc(doc[role])}" placeholder="이름 선택" onchange="ProdStandardsModule._saveColorGlossSign('${role}',this.value)" style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:2px 4px;text-align:center;font-size:.78rem;margin-bottom:2px;">` : ''}
+                ${['writer', 'reviewer', 'approver'].map(role => `<td style="${cell}padding:2px;" ${editable ? `id="${signId(role)}"` : ''}>
+                    ${editable ? `<input type="text" list="cgSignUserList" value="${_esc(doc[role])}" placeholder="이름 선택" onchange="${onSign(role)}" style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:2px 4px;text-align:center;font-size:.78rem;margin-bottom:2px;">` : ''}
                     <div class="cg-seal" style="min-height:${editable ? 40 : 52}px;display:flex;flex-direction:column;align-items:center;justify-content:center;">${_cgSignInner(doc[role])}</div>
                 </td>`).join('')}
             </tr>
@@ -5998,6 +6003,22 @@ var ProdStandardsModule = (function() {
             </body></html>`);
         win.document.close();
         win.focus();
+        if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
+    }
+
+    function printFilmThicknessStandard() {
+        if (!_filmPrintTableHtml) { UIUtils.toast('인쇄할 도막두께 기준값이 없습니다.', 'warning'); return; }
+        const win = window.open('', '_blank');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>도막두께 기준서</title><style>
+            @page { size:A3 landscape; margin:8mm; } * { box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact; }
+            html,body { margin:0;padding:0;background:#fff; } body { height:100vh;padding:2.2vh 1.6vw 6vh;font-family:'Malgun Gothic','Inter',sans-serif;color:#111;display:flex;flex-direction:column; }
+            .film-head { margin-bottom:2.2vh;font-size:1.05vw; } .film-wrap { flex:1;min-height:0; } .film-tbl { width:100%;height:100%;border-collapse:collapse;table-layout:fixed;font-size:1.15vw; }
+            .film-tbl th,.film-tbl td { border:1px solid #475569;padding:.35vh .7vw;text-align:center;vertical-align:middle;height:3.4vh; } .film-tbl th { background:#e2e8f0;font-weight:800; } .film-tbl td.car { background:#f1f5f9;font-weight:800;text-align:left; }
+            .film-tbl thead { display:table-header-group; } .film-tbl tr { break-inside:avoid;page-break-inside:avoid; } .film-note { margin-top:.8vh;font-size:.8vw;color:#475569; }
+        </style></head><body><div class="film-head">${_colorGlossDocHeaderHtml(FILM_THICKNESS_DOC, false)}</div><div class="film-wrap">${_filmPrintTableHtml}</div><div class="film-note">도막두께 기준은 초중종물 관리 &gt; 품목별 기준 DB에서 조회 · 출력일 ${UIUtils.today()}</div></body></html>`);
+        win.document.close(); win.focus();
         if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
     }
 
@@ -6204,12 +6225,12 @@ var ProdStandardsModule = (function() {
         const cell = (value, conflict) => `<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;white-space:nowrap;"${conflict ? ` title="품명별 기준값 불일치: ${_esc(conflict.join(' | '))}"` : ''}>${value ? _esc(value) : '<span style="color:#cbd5e1;">-</span>'}${conflict ? '<span style="margin-left:4px;color:#dc2626;font-size:.7rem;font-weight:800;">⚠</span>' : ''}</td>`;
         const body = cars.map(g => g.rows.map((r,i) => {
             const types = [...new Set(r.itemTypes || [])].map(badge).join('');
-            const parts = [...new Set(r.parts.map(p => p.partName + (String(p.itemType || '').startsWith('A') ? ' [A/S]' : '')))].join(', ');
             const state = Object.keys(r.conflicts || {}).length ? '<span style="padding:1px 6px;border-radius:6px;background:#fee2e2;color:#b91c1c;font-size:.7rem;font-weight:800;">불일치</span>' : (r.values.under || r.values.top) ? '<span style="padding:1px 6px;border-radius:6px;background:#dcfce7;color:#15803d;font-size:.7rem;font-weight:800;">완료</span>' : '-';
-            return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" style="padding:7px 12px;border:1px solid #e2e8f0;background:#f1f5f9;font-weight:800;vertical-align:middle;white-space:nowrap;">${_esc(g.carModel)}${types}</td>` : ''}<td style="padding:7px 12px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">${_esc(r.color)}</td>${cell(r.values.under, r.conflicts.under)}${cell(r.values.top, r.conflicts.top)}${cell(r.values.total, null)}<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;">${state}</td><td style="padding:7px 12px;border:1px solid #e2e8f0;max-width:380px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.74rem;color:#64748b;" title="${_esc(parts)}">${r.parts.length}종 · ${_esc(parts)}</td></tr>`;
+            return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" style="padding:7px 12px;border:1px solid #e2e8f0;background:#f1f5f9;font-weight:800;vertical-align:middle;white-space:nowrap;">${_esc(g.carModel)}${types}</td>` : ''}<td style="padding:7px 12px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">${_esc(r.color)}</td>${cell(r.values.under, r.conflicts.under)}${cell(r.values.top, r.conflicts.top)}${cell(r.values.total, null)}<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;">${state}</td></tr>`;
         }).join('')).join('');
         const filled = rows.filter(r => r.values.under || r.values.top).length;
-        el.innerHTML = `<div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:12px;"><span class="material-symbols-outlined" style="font-size:14px;">link</span>데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 도막두께(하도/상도)<span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filled}건</span></div><div style="overflow-x:auto;"><table class="data-table data-table--content" style="width:max-content;border-collapse:collapse;"><thead><tr><th style="padding:7px 12px;">차종</th><th style="padding:7px 12px;">컬러</th><th style="padding:7px 12px;">하도 도막두께</th><th style="padding:7px 12px;">상도 도막두께</th><th style="padding:7px 12px;">합계</th><th style="padding:7px 12px;">상태</th><th style="padding:7px 12px;">적용 품명</th></tr></thead><tbody>${body}</tbody></table></div><div style="margin-top:8px;font-size:.72rem;color:#94a3b8;">하도·상도·합계는 품목별 기준에 입력된 규격을 표시합니다. ⚠ 표시는 동일 차종·컬러 내 품명별 기준값이 서로 다른 경우입니다.</div>`;
+        _filmPrintTableHtml = `<table class="film-tbl"><colgroup><col style="width:18%"><col style="width:17%"><col style="width:21%"><col style="width:21%"><col style="width:23%"></colgroup><thead><tr><th>차종</th><th>컬러</th><th>하도 도막두께</th><th>상도 도막두께</th><th>합계</th></tr></thead><tbody>${cars.map(g => g.rows.map((r,i) => `<tr>${i === 0 ? `<td class="car" rowspan="${g.rows.length}">${_esc(g.carModel)}</td>` : ''}<td>${_esc(r.color)}</td><td>${_esc(r.values.under || '-')}</td><td>${_esc(r.values.top || '-')}</td><td>${_esc(r.values.total || '-')}</td></tr>`).join('')).join('')}</tbody></table>`;
+        el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;"><div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><span class="material-symbols-outlined" style="font-size:14px;">link</span>데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 도막두께(하도/상도)<span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filled}건</span></div><button class="btn btn-outline btn-sm" onclick="ProdStandardsModule.printFilmThicknessStandard()" style="display:inline-flex;align-items:center;gap:6px;"><span class="material-symbols-outlined" style="font-size:15px;">print</span>기준서 인쇄</button></div><div style="overflow-x:auto;"><table class="data-table data-table--content" style="width:100%;min-width:720px;table-layout:fixed;border-collapse:collapse;"><colgroup><col style="width:18%"><col style="width:17%"><col style="width:21%"><col style="width:21%"><col style="width:13%"><col style="width:10%"></colgroup><thead><tr><th style="padding:7px 12px;">차종</th><th style="padding:7px 12px;">컬러</th><th style="padding:7px 12px;">하도 도막두께</th><th style="padding:7px 12px;">상도 도막두께</th><th style="padding:7px 12px;">합계</th><th style="padding:7px 12px;">상태</th></tr></thead><tbody>${body}</tbody></table></div><div style="margin-top:8px;font-size:.72rem;color:#94a3b8;">하도·상도·합계는 품목별 기준에 입력된 규격을 표시합니다. ⚠ 표시는 동일 차종·컬러 내 품명별 기준값이 서로 다른 경우입니다.</div>`;
     }
 
     async function _renderFilmThicknessPage(el) {
@@ -14761,7 +14782,10 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _confirmColorGlossStdUpdate,
         _saveColorGlossDoc,
         _saveColorGlossSign,
+        docHeaderHtml: _colorGlossDocHeaderHtml,
+        signInner: _cgSignInner,
         printColorGlossStandard,
+        printFilmThicknessStandard,
         _webStdAddSection,
         _newStdSelectKind,
         _renderDbQueryPicker,
@@ -21666,13 +21690,208 @@ var PaintMixModule = (function() {
         Storage.exportToCSV(['일자','라인','차종','품명','생산LOT','도료사양','구분','도료명','도료LOT','사용량(g)','창고출고(캔)','포장(KG/캔)','작업자','비고'], rows, '도료배합관리');
     }
 
+    /* ── 배합 기준서(도장-A / 도장-B) 인쇄용 시트 ── */
+    const MIX_DOC_KEY = 'paint_mix_std_doc_v1';
+    const _mixDocs = { A: null, B: null };
+    let _mixStdTab = 'manage';   // 'manage' | 'A' | 'B'
+
+    function _mixDocDefault(line) {
+        const d = new Date(), pad = n => String(n).padStart(2, '0');
+        return { docNo: '', date: `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`, title: '작업기준표',
+                 subtitle: `도장-${line} 배합 기준서`, writer: '', reviewer: '', approver: '' };
+    }
+
+    async function _loadMixDocs() {
+        let saved = null;
+        try { saved = await Storage.getConfigValue(MIX_DOC_KEY); } catch (e) { /* 기본값 */ }
+        ['A', 'B'].forEach(l => { _mixDocs[l] = { ..._mixDocDefault(l), ...((saved && saved[l]) || {}) }; });
+    }
+
+    async function _persistMixDocs() {
+        try { await Storage.setConfigValue(MIX_DOC_KEY, { A: _mixDocs.A, B: _mixDocs.B }); }
+        catch (e) { UIUtils.toast('문서 제목 저장에 실패했습니다.', 'error'); }
+    }
+
+    function _saveMixDoc(line, key, value) {
+        if (!_mixDocs[line]) return;
+        _mixDocs[line] = { ..._mixDocs[line], [key]: String(value || '').trim() };
+        return _persistMixDocs();
+    }
+
+    function _saveMixSign(line, role, value) {
+        const raw = String(value || '').trim();
+        let name = raw;
+        if (raw && typeof ApprovalUtils !== 'undefined') {
+            const u = ApprovalUtils.findUserByName(raw);
+            if (u) name = String(u.displayName || u.name || u.username || raw);
+            else UIUtils.toast(`'${raw}' 사용자를 찾을 수 없습니다. 목록에서 선택하세요.`, 'warning');
+        }
+        const box = document.getElementById(`mixSign_${line}_${role}`);
+        if (box) {
+            const inp = box.querySelector('input');
+            if (inp) inp.value = name;
+            const seal = box.querySelector('.cg-seal');
+            if (seal) seal.innerHTML = ProdStandardsModule.signInner(name);
+        }
+        return _saveMixDoc(line, role, name);
+    }
+
+    function _mixHeaderHtml(line, editable) {
+        return ProdStandardsModule.docHeaderHtml(_mixDocs[line] || _mixDocDefault(line), editable, {
+            onDoc: k => `PaintMixModule._saveMixDoc('${line}','${k}',this.value)`,
+            onSign: r => `PaintMixModule._saveMixSign('${line}','${r}',this.value)`,
+            signId: r => `mixSign_${line}_${r}`
+        });
+    }
+
+    const MIX_SHEET_CSS = `
+        .mxs { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.8rem; color:#111827; background:#fff; }
+        .mxs th, .mxs td { border:1px solid #64748b; padding:6px 7px; vertical-align:middle; line-height:1.45; }
+        .mxs thead th { text-align:center; font-weight:800; }
+        .mxs .h-base { background:#1e293b; color:#fff; font-size:.88em; }
+        .mxs .h-pri  { background:#f59e0b; color:#fff; font-size:.95em; letter-spacing:.2em; }
+        .mxs .h-col  { background:#16a34a; color:#fff; font-size:.95em; letter-spacing:.2em; }
+        .mxs .s-pri  { background:#fef3c7; color:#92400e; }
+        .mxs .s-col  { background:#dcfce7; color:#166534; }
+        .mxs td.car  { background:#e2e8f0; font-weight:900; text-align:center; font-size:1.05em; }
+        .mxs td.part { font-weight:800; }
+        .mxs td.c    { text-align:center; }
+        .mxs td.pri  { background:#fffbeb; }
+        .mxs td.col  { background:#f0fdf4; }
+        .mxs tr.alt td.part, .mxs tr.alt td.c { background-image:linear-gradient(rgba(15,23,42,.035),rgba(15,23,42,.035)); }
+        .mxs b.nm    { font-weight:800; }
+        .mxs .rt     { display:inline-block; margin-left:4px; padding:0 5px; border-radius:9px; background:#dbeafe; color:#1d4ed8; font-weight:800; font-size:.86em; white-space:nowrap; }
+        .mxs .tl     { color:#64748b; font-weight:500; font-size:.9em; }
+        .mxs .vs     { color:#b45309; font-weight:900; font-size:1.05em; }
+        .mxs .mk     { color:#64748b; font-size:.82em; }
+        .mxs .none   { color:#94a3b8; text-align:center; }
+    `;
+
+    function _mixSheetRows(line) {
+        const CAR_ORDER = ['GOLF7','GOLF-7','A3','A3(PA)','Q2','A3 PA','A8','XFD','J34A','T1XX','DECO','EMBLEM','C223','FORD','P702','C300','리비안'];
+        return _mixStds().filter(r => r.line === line).sort((a, b) => {
+            const ai = CAR_ORDER.indexOf(a.carModel), bi = CAR_ORDER.indexOf(b.carModel);
+            if (ai !== bi) return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+            return (a.partName || '').localeCompare(b.partName || '', 'ko');
+        });
+    }
+
+    function _mixSheetTableHtml(line) {
+        const rows = _mixSheetRows(line);
+        if (!rows.length) return '';
+        const ratio = (v, t) => v ? `<span class="rt">${_esc(v)}${t ? `<span style="font-weight:500;"> (${_esc(t)})</span>` : ''}</span>` : '';
+        const subj = p => (p && p.paint) ? `${p.company ? `<span class="mk">${_esc(p.company)} </span>` : ''}<b class="nm">${_esc(p.paint)}</b>${ratio(p.paintRatio, p.paintTol)}` : '<span class="none">-</span>';
+        const hard = p => (p && p.hardener && p.hardener !== '-') ? `<b class="nm">${_esc(p.hardener)}</b>${ratio(p.hardenerRatio, p.hardenerTol)}` : '<span class="none">-</span>';
+        const thin = p => (p && p.thinner) ? `<b class="nm">${_esc(p.thinner)}</b>${ratio(p.thinnerRatio, p.thinnerTol)}` : '<span class="none">-</span>';
+        const visc = p => (p && (p.viscLow || p.viscHigh))
+            ? `<span class="vs">${(p.viscHigh && p.viscHigh !== p.viscLow) ? `${_esc(String(p.viscLow || ''))}~${_esc(String(p.viscHigh))}` : _esc(String(p.viscLow || p.viscHigh))}</span><span class="tl"> 초</span>` : '<span class="none">-</span>';
+        const group = (list, i, isFirst, kind, none) => {
+            const x = list[i] || null;
+            if (!list.length && isFirst) return `<td colspan="4" class="${kind} none">${none}</td>`;
+            if (!x) return `<td colspan="4" class="${kind}"></td>`;
+            return `<td class="${kind}">${subj(x)}</td><td class="${kind}">${hard(x)}</td><td class="${kind}">${thin(x)}</td><td class="${kind} c">${visc(x)}</td>`;
+        };
+        // 같은 차종은 차종 칸을 세로로 합친다
+        const byCar = [];
+        rows.forEach(r => { const last = byCar[byCar.length - 1]; if (last && last.car === r.carModel) last.rows.push(r); else byCar.push({ car: r.carModel, rows: [r] }); });
+        let body = '', alt = false;
+        byCar.forEach(g => {
+            const span = g.rows.reduce((sum, r) => sum + Math.max((r.primers || []).length || 1, (r.colors || []).length || 1), 0);
+            let first = true;
+            g.rows.forEach(r => {
+                alt = !alt;
+                const primers = r.primers || [], colors = r.colors || [];
+                const N = Math.max(primers.length || 1, colors.length || 1);
+                for (let i = 0; i < N; i++) {
+                    body += `<tr class="${alt ? 'alt' : ''}">`
+                        + (first ? `<td class="car" rowspan="${span}">${_esc(g.car)}</td>` : '')
+                        + (i === 0 ? `<td class="part" rowspan="${N}">${_esc(r.partName || '')}</td>` : '')
+                        + group(primers, i, i === 0, 'pri', '없음 (1액형)')
+                        + group(colors, i, i === 0, 'col', '-')
+                        + '</tr>';
+                    first = false;
+                }
+            });
+        });
+        return `<table class="mxs">
+            <colgroup><col style="width:7%"><col style="width:12%"><col style="width:12.5%"><col style="width:9.5%"><col style="width:8.5%"><col style="width:7%"><col style="width:12.5%"><col style="width:9.5%"><col style="width:8.5%"><col style="width:7%"></colgroup>
+            <thead>
+                <tr><th rowspan="2" class="h-base">차종</th><th rowspan="2" class="h-base">제품명</th><th colspan="4" class="h-pri">프 라 이 머</th><th colspan="4" class="h-col">컬 러 (상 도)</th></tr>
+                <tr><th class="s-pri">주제</th><th class="s-pri">경화제</th><th class="s-pri">신너</th><th class="s-pri">점도</th><th class="s-col">주제</th><th class="s-col">경화제</th><th class="s-col">신너</th><th class="s-col">점도</th></tr>
+            </thead><tbody>${body}</tbody></table>`;
+    }
+
+    function renderStandardSheet(line) {
+        const pane = document.getElementById('pmixStdBody');
+        if (!pane) return;
+        const table = _mixSheetTableHtml(line);
+        pane.innerHTML = `<style>${MIX_SHEET_CSS}</style>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="font-size:.74rem;color:#64748b;">문서번호·제정일·제목·결재 칸은 직접 입력/선택할 수 있고 자동 저장됩니다. 표 내용은 「기준 등록·관리」의 배합기준에서 가져옵니다.</div>
+                <button class="btn btn-primary btn-sm" onclick="PaintMixModule.printStandardSheet('${line}')" style="display:inline-flex;align-items:center;gap:6px;">
+                    <span class="material-symbols-outlined" style="font-size:16px;">print</span>도장-${line} 배합 기준서 인쇄
+                </button>
+            </div>
+            <div style="max-width:1200px;margin-bottom:14px;">${_mixHeaderHtml(line, true)}</div>
+            <div style="overflow-x:auto;max-width:1200px;">${table || `<div style="text-align:center;padding:40px;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">도장-${line} 라인에 등록된 배합기준이 없습니다.</div>`}</div>`;
+    }
+
+    function printStandardSheet(line) {
+        const table = _mixSheetTableHtml(line);
+        if (!table) { UIUtils.toast('인쇄할 배합기준이 없습니다.', 'warning'); return; }
+        const doc = _mixDocs[line] || _mixDocDefault(line);
+        const win = window.open('', '_blank');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(doc.title)} - ${_esc(doc.subtitle)}</title>
+            <style>
+                @page { size: A3 landscape; margin: 8mm; }
+                * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                html,body { margin:0; padding:0; background:#fff; }
+                body { font-family:'Malgun Gothic','Inter',sans-serif; color:#111; padding:2.2vh 1.6vw 7.5vh; }
+                .mx-head { margin-bottom:2.2vh; font-size:1.05vw; }
+                ${MIX_SHEET_CSS}
+                .mxs { font-size:.98vw; }
+                .mxs th, .mxs td { padding:.55vh .5vw; }
+                .mxs thead { display:table-header-group; }
+                .mxs tr { break-inside:avoid; page-break-inside:avoid; }
+            </style></head><body>
+            <div class="mx-head">${_mixHeaderHtml(line, false)}</div>
+            ${table}
+            </body></html>`);
+        win.document.close();
+        win.focus();
+        if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
+    }
+
+    function switchStdTab(tab) {
+        _mixStdTab = tab;
+        document.querySelectorAll('.pmix-std-tab').forEach(b => b.classList.toggle('btn-primary', b.dataset.tab === tab));
+        document.querySelectorAll('.pmix-std-tab').forEach(b => b.classList.toggle('btn-outline', b.dataset.tab !== tab));
+        const manage = document.getElementById('pmixManageWrap');
+        const sheet = document.getElementById('pmixStdBody');
+        if (manage) manage.style.display = tab === 'manage' ? '' : 'none';
+        if (sheet) sheet.style.display = tab === 'manage' ? 'none' : '';
+        if (tab !== 'manage') renderStandardSheet(tab);
+    }
+
     /* 제조관리표준 > 배합기준서 탭에서 호출 — formula 내용을 targetEl 안에 렌더 */
-    function renderFormulaAsStandard(targetEl) {
+    async function renderFormulaAsStandard(targetEl) {
         if (!targetEl) return;
         targetEl.innerHTML = `
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px;" id="pmixPageActions"></div>
-            <div id="pmixPane_formula"></div>`;
+            <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+                <button class="btn btn-sm pmix-std-tab btn-primary" data-tab="manage" onclick="PaintMixModule.switchStdTab('manage')">기준 등록·관리</button>
+                <button class="btn btn-sm pmix-std-tab btn-outline" data-tab="A" onclick="PaintMixModule.switchStdTab('A')">도장-A 배합 기준서</button>
+                <button class="btn btn-sm pmix-std-tab btn-outline" data-tab="B" onclick="PaintMixModule.switchStdTab('B')">도장-B 배합 기준서</button>
+            </div>
+            <div id="pmixManageWrap">
+                <div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px;" id="pmixPageActions"></div>
+                <div id="pmixPane_formula"></div>
+            </div>
+            <div id="pmixStdBody" style="display:none;"></div>`;
         renderFormulaTab();
+        await _loadMixDocs();
+        if (_mixStdTab !== 'manage') switchStdTab(_mixStdTab);
     }
 
     /* 제조관리표준 > 사용량 기준표 탭에서 호출 */
@@ -21687,6 +21906,7 @@ var PaintMixModule = (function() {
     return {
         render, switchTab,
         filterUsage, openUsageModal, saveUsage, removeUsage, exportUsage,
+        switchStdTab, printStandardSheet, _saveMixDoc, _saveMixSign,
         renderFormulaTab, filterFormula, onFormulaCarChange, openFormulaModal, saveFormula, removeFormula, exportFormula,
         _addPrimerRow, _delPrimerRow, _addColorRow, _delColorRow,
         _onFormulaModalCarChange, viewControlPlan, showFormulaValidation,
@@ -31232,6 +31452,7 @@ var ProdEquipmentModule = (function() {
     const CONVEYOR_CHECK = '점검 C/S';
     const CONVEYOR_SHIFT_MIN = 480;   // SPINDLE CYCLE(회/day) 계산용 하루 가동 8시간
     const CONVEYOR_CHECK_TOL_PCT = 5;   // 기준 sec/M 대비 허용 편차(±%)
+    const CONVEYOR_CHECK_HZ_TOL = 0.1;  // 계산 Hz(메타값×60÷1800) 대비 인버터 표시 Hz 허용 오차(±Hz)
     let _convCheckYear = new Date().getFullYear();
     const CONVEYOR_FORMULA_STANDARD_KEY = 'conveyor_formula_standard_v3';
     const CONVEYOR_FORMULA_FIXED = {
@@ -35747,9 +35968,13 @@ var ProdEquipmentModule = (function() {
     }
 
     // 판정 기준: 기준서(터치메타값 → sec/M)로 환산. 인버터속도 칸에 메타값이 있으면 그 값으로, 없으면 라인 RPM 기준값으로 계산.
-    function _convCheckStd(line, speedText) {
+    function _convCheckMeta(speedText) {
         const nums = String(speedText ?? '').match(/\d+(?:\.\d+)?/g);
-        const meta = nums ? Number(nums[nums.length - 1]) : 0;
+        return nums ? Number(nums[nums.length - 1]) : 0;
+    }
+
+    function _convCheckStd(line, speedText) {
+        const meta = _convCheckMeta(speedText);
         if (meta > 0) {
             const secM = _conveyorFormulaStandardRow(meta).secM;
             if (secM > 0) return secM;
@@ -35769,10 +35994,26 @@ var ProdEquipmentModule = (function() {
         return { avg, dev, ok: Math.abs(dev) <= CONVEYOR_CHECK_TOL_PCT, std };
     }
 
-    function _convCheckResultHtml(j) {
-        if (j.avg === null) return '<span style="color:var(--text-muted);">-</span>';
-        const color = j.ok ? '#15803d' : '#b91c1c';
-        return `<b>${_fmtNum(j.avg, 2)}</b> <small style="color:var(--text-muted);">/ 기준 ${_fmtNum(j.std, 2)}</small> <span style="color:${color};font-weight:800;">(${j.dev > 0 ? '+' : ''}${_fmtNum(j.dev, 1)}% ${j.ok ? 'OK' : 'NG'})</span>`;
+    // 인버터 Hz 판정: 계산 Hz = 터치메타값 × 60 ÷ 1800 (기준서 공식)과 인버터 표시 Hz 비교
+    function _convCheckHzJudge(speedText, hzText) {
+        const meta = _convCheckMeta(speedText);
+        const hz = Number(hzText);
+        if (!(meta > 0) || !(hz > 0)) return null;
+        const calc = meta * CONVEYOR_FORMULA_FIXED.ratedHz / CONVEYOR_FORMULA_FIXED.conversionMax;
+        return { calc, hz, ok: Math.abs(hz - calc) <= CONVEYOR_CHECK_HZ_TOL };
+    }
+
+    function _convCheckResultHtml(j, h) {
+        const lines = [];
+        if (h) {
+            const color = h.ok ? '#15803d' : '#b91c1c';
+            lines.push(`<div><small style="color:var(--text-muted);">Hz</small> <b>${_fmtNum(h.hz, 2)}</b> <small style="color:var(--text-muted);">/ 계산 ${_fmtNum(h.calc, 2)}</small> <span style="color:${color};font-weight:800;">${h.ok ? 'OK' : 'NG'}</span></div>`);
+        }
+        if (j.avg !== null) {
+            const color = j.ok ? '#15803d' : '#b91c1c';
+            lines.push(`<div><small style="color:var(--text-muted);">sec/M</small> <b>${_fmtNum(j.avg, 2)}</b> <small style="color:var(--text-muted);">/ 기준 ${_fmtNum(j.std, 2)}</small> <span style="color:${color};font-weight:800;">(${j.dev > 0 ? '+' : ''}${_fmtNum(j.dev, 1)}% ${j.ok ? 'OK' : 'NG'})</span></div>`);
+        }
+        return lines.length ? lines.join('') : '<span style="color:var(--text-muted);">-</span>';
     }
 
     function _renderConveyorCheck(el) {
@@ -35784,11 +36025,13 @@ var ProdEquipmentModule = (function() {
             const r = _convCheckRecord(year, m) || {};
             const cell = (k, line, std) => {
                 const j = _convCheckJudge(_convCheckStd(line, r[k + 'Speed']), r[k + 'T1'], r[k + 'T2']);
+                const h = _convCheckHzJudge(r[k + 'Speed'], r[k + 'Hz']);
                 return `
                 <td style="padding:3px;">${inp(`cc_${m}_${k}Speed`, r[k + 'Speed'], '92%', 'text')}</td>
+                <td style="padding:3px;">${inp(`cc_${m}_${k}Hz`, r[k + 'Hz'], '88%')}</td>
                 <td style="padding:3px;">${inp(`cc_${m}_${k}T1`, r[k + 'T1'], '88%')}</td>
                 <td style="padding:3px;">${inp(`cc_${m}_${k}T2`, r[k + 'T2'], '88%')}</td>
-                <td id="cc_${m}_${k}Res" style="text-align:center;white-space:nowrap;font-size:.76rem;">${_convCheckResultHtml(j)}</td>`;
+                <td id="cc_${m}_${k}Res" style="text-align:center;white-space:nowrap;font-size:.76rem;line-height:1.5;">${_convCheckResultHtml(j, h)}</td>`;
             };
             return `<tr>
                 <td style="text-align:center;font-weight:800;white-space:nowrap;">${m}월</td>
@@ -35819,7 +36062,8 @@ var ProdEquipmentModule = (function() {
                     <span style="font-size:.78rem;color:var(--text-muted);">
                         기본 기준(sec/M, 기준서 공식): <b style="color:#1d4ed8;">A ${_fmtNum(stds[0], 2)}</b> <small>(메타값 ${_conveyorSetting(CONVEYOR_LINES[0]).rpm})</small> ·
                         <b style="color:#c2410c;">B ${_fmtNum(stds[1], 2)}</b> <small>(메타값 ${_conveyorSetting(CONVEYOR_LINES[1]).rpm})</small><br>
-                        월별 행의 인버터속도(터치메타값)를 입력하면 그 값으로 기준이 다시 계산되어 평균 옆에 표시됩니다. 비워 두면 위 기본 기준을 씁니다. 평균이 기준 ±${CONVEYOR_CHECK_TOL_PCT}% 이내면 OK
+                        월별 행의 터치 메타값을 입력하면 그 값으로 기준이 다시 계산되어 평균 옆에 표시됩니다. 비워 두면 위 기본 기준을 씁니다. 평균이 기준 ±${CONVEYOR_CHECK_TOL_PCT}% 이내면 OK<br>
+                        인버터 Hz 판정: 계산 Hz = <b>메타값 × 60 ÷ 1800</b> 과 인버터 표시 Hz 차이가 ±${CONVEYOR_CHECK_HZ_TOL}Hz 이내면 OK
                     </span>
                 </div>
                 <div style="overflow-x:auto;">
@@ -35828,16 +36072,18 @@ var ProdEquipmentModule = (function() {
                         <tr>
                             <th rowspan="3" style="text-align:center;">월</th>
                             <th rowspan="3" style="text-align:center;">측정일</th>
-                            <th colspan="4" style="text-align:center;background:#dbeafe;color:#1d4ed8;">A라인</th>
-                            <th colspan="4" style="text-align:center;background:#ffedd5;color:#c2410c;">B라인</th>
+                            <th colspan="5" style="text-align:center;background:#dbeafe;color:#1d4ed8;">A라인</th>
+                            <th colspan="5" style="text-align:center;background:#ffedd5;color:#c2410c;">B라인</th>
                         </tr>
                         <tr>
-                            <th rowspan="2" style="text-align:center;">인버터속도<br><small>메타값</small></th>
+                            <th rowspan="2" style="text-align:center;">터치<br>메타값</th>
+                            <th rowspan="2" style="text-align:center;">인버터<br>HZ</th>
                             <th colspan="2" style="text-align:center;">시간 기록(sec/M)</th>
-                            <th rowspan="2" style="text-align:center;">평균 · 판정</th>
-                            <th rowspan="2" style="text-align:center;">인버터속도<br><small>셋팅/메타값</small></th>
+                            <th rowspan="2" style="text-align:center;">판정<br><small>Hz · sec/M</small></th>
+                            <th rowspan="2" style="text-align:center;">터치<br>메타값</th>
+                            <th rowspan="2" style="text-align:center;">인버터<br>HZ</th>
                             <th colspan="2" style="text-align:center;">시간 기록(sec/M)</th>
-                            <th rowspan="2" style="text-align:center;">평균 · 판정</th>
+                            <th rowspan="2" style="text-align:center;">판정<br><small>Hz · sec/M</small></th>
                         </tr>
                         <tr><th style="text-align:center;">1차</th><th style="text-align:center;">2차</th><th style="text-align:center;">1차</th><th style="text-align:center;">2차</th></tr>
                     </thead>
@@ -35848,6 +36094,19 @@ var ProdEquipmentModule = (function() {
                     <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorCheck()">
                         <span class="material-symbols-outlined">save</span>${year}년 점검 저장
                     </button>
+                </div>
+                <div style="margin-top:16px;border:1px solid var(--border-color);border-radius:8px;overflow:hidden;">
+                    <div style="display:flex;gap:14px;flex-wrap:wrap;padding:10px 14px;background:#e0f2fe;font-size:.84rem;">
+                        <b style="white-space:nowrap;">▶ 측정방법</b>
+                        <div style="line-height:1.6;">
+                            1) 줄자로 100cm(1M) 표시 후 동일봉의 시작과 끝의 초시계로 시간을 측정 기록한다.<br>
+                            2) 2회 측정 후 기록한다.<br>
+                            3) 터치 패널 MAIN MOTOR SPEED(메타값)와 인버터 표시 Hz를 함께 기록한다. (계산 Hz = 메타값 × 60 ÷ 1800)
+                        </div>
+                    </div>
+                    <div style="padding:10px;background:var(--bg-primary);text-align:center;">
+                        <img src="${new URL('assets/equipment/conveyor-check-method.png?v=1', document.baseURI).href}" alt="측정방법: 시작·끝 표시, 터치 메타값, 인버터 Hz" style="max-width:100%;height:auto;display:inline-block;">
+                    </div>
                 </div>
             </div>
         </div>`;
@@ -35863,7 +36122,7 @@ var ProdEquipmentModule = (function() {
         ['a', 'b'].forEach((k, i) => {
             const v = id => document.getElementById(`cc_${m}_${k}${id}`)?.value;
             const res = document.getElementById(`cc_${m}_${k}Res`);
-            if (res) res.innerHTML = _convCheckResultHtml(_convCheckJudge(_convCheckStd(CONVEYOR_LINES[i], v('Speed')), v('T1'), v('T2')));
+            if (res) res.innerHTML = _convCheckResultHtml(_convCheckJudge(_convCheckStd(CONVEYOR_LINES[i], v('Speed')), v('T1'), v('T2')), _convCheckHzJudge(v('Speed'), v('Hz')));
         });
     }
 
@@ -35874,11 +36133,12 @@ var ProdEquipmentModule = (function() {
         for (let m = 1; m <= 12; m++) {
             const g = id => String(document.getElementById(`cc_${m}_${id}`)?.value ?? '').trim();
             const data = { _docKind: 'speedcheck', year, month: m, day: g('day'),
-                aSpeed: g('aSpeed'), aT1: g('aT1'), aT2: g('aT2'), bSpeed: g('bSpeed'), bT1: g('bT1'), bT2: g('bT2'), updatedAt: now };
+                aSpeed: g('aSpeed'), aHz: g('aHz'), aT1: g('aT1'), aT2: g('aT2'), bSpeed: g('bSpeed'), bHz: g('bHz'), bT1: g('bT1'), bT2: g('bT2'), updatedAt: now };
+            const fields = ['day', 'aSpeed', 'aHz', 'aT1', 'aT2', 'bSpeed', 'bHz', 'bT1', 'bT2'];
             const existing = _convCheckRecord(year, m);
-            const hasValue = ['day', 'aSpeed', 'aT1', 'aT2', 'bSpeed', 'bT1', 'bT2'].some(k => data[k]);
+            const hasValue = fields.some(k => data[k]);
             if (existing) {
-                const changed = ['day', 'aSpeed', 'aT1', 'aT2', 'bSpeed', 'bT1', 'bT2'].some(k => String(existing[k] ?? '') !== data[k]);
+                const changed = fields.some(k => String(existing[k] ?? '') !== data[k]);
                 if (!changed) continue;
                 await Storage.update(ST_CONVEYOR, existing.id, data);
                 saved++;
