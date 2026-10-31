@@ -4950,7 +4950,7 @@ var ProdStandardsModule = (function() {
                 onclick="${clickAction}"
                 title="${_esc(std.desc || dragHint)}"
                 style="text-align:left;border:1px solid var(--border-color);border-left:3px solid ${std.accent};
-                       border-radius:6px;background:var(--bg-primary);padding:8px 8px;cursor:${_processStandardMoveEdit && !isCommon ? 'grab' : 'pointer'};${buttonReset}">
+                       border-radius:6px;background:${process === '도장(A)' ? '#f5f9ff' : process === '도장(B)' ? '#f3fdfb' : 'var(--bg-primary)'};padding:8px 8px;cursor:${_processStandardMoveEdit && !isCommon ? 'grab' : 'pointer'};${buttonReset}">
                 <div style="display:flex;align-items:center;gap:3px;white-space:nowrap;">
                     ${_processStandardMoveEdit && !isCommon ? `<span class="material-symbols-outlined" style="font-size:12px;color:var(--text-muted);">drag_indicator</span>` : ''}
                     <span class="material-symbols-outlined" style="font-size:12px;color:${std.accent};">${std.icon}</span>
@@ -4998,25 +4998,33 @@ var ProdStandardsModule = (function() {
         const findStation = (group, station) => (group && group.stations || []).find(st => st.station === station) || { station, standards: [] };
         const paintCommonStandards = _processStandardCatalog()
             .filter(std => _paintCommonStandards.includes(std.templateId));
-        // B라인 앞 소공정 칸: A 왼쪽 칸과 같은 모양으로 B의 세부공정(순번·이름)을 보여 준다.
-        // B에 없는 세부공정이면 '소공정 없음'으로 흐리게 표시한다.
-        const stationLabelB = (groupB, station) => {
-            const list = (groupB && groupB.stations) || [];
-            const bIdx = list.findIndex(st => st.station === station);
-            const has = bIdx >= 0;
-            return `<div style="display:flex;align-items:center;gap:4px;font-size:.77rem;font-weight:800;padding:6px 8px;border-radius:6px;
-                        background:${has ? 'var(--bg-primary)' : 'transparent'};border:1px ${has ? 'solid' : 'dashed'} var(--border-color);
+        // 도장 A·B 라인 색: 소공정 칸과 기준서 카드를 라인별 색으로 구분한다 (A 파랑, B 청록)
+        const LINE_TONE = {
+            '도장(A)': { chip: '#2563eb', num: '#dbeafe', numFg: '#1d4ed8', box: '#eff6ff', boxBd: '#bfdbfe', card: '#f5f9ff', text: '#1d4ed8' },
+            '도장(B)': { chip: '#0d9488', num: '#ccfbf1', numFg: '#0f766e', box: '#f0fdfa', boxBd: '#99f6e4', card: '#f3fdfb', text: '#0f766e' }
+        };
+        // 소공정 칸: 라인 표시(A/B)·그 라인 안의 순번·세부공정 이름. 그 라인에 없는 세부공정이면 '소공정 없음'.
+        // extra: A 칸에만 붙는 드래그 손잡이·↑↓ 버튼(편집 모드)
+        const stationLabel = (process, group, station, extra = {}) => {
+            const tone = LINE_TONE[process];
+            const list = (group && group.stations) || [];
+            const pos = list.findIndex(st => st.station === station);
+            const has = pos >= 0;
+            return `<div ${extra.attrs || ''} style="display:flex;align-items:center;gap:4px;font-size:.77rem;font-weight:800;padding:6px 8px;border-radius:6px;
+                        background:${has ? tone.box : 'transparent'};border:1px ${has ? 'solid' : 'dashed'} ${has ? tone.boxBd : 'var(--border-color)'};
                         color:${has ? 'var(--text-secondary)' : 'var(--text-muted)'};align-self:stretch;"
-                        title="도장(B) 소공정${has ? ` ${bIdx + 1}번` : ' 없음'}">
-                <span style="font-size:.6rem;font-weight:900;color:#fff;background:#0d9488;border-radius:3px;padding:1px 4px;flex-shrink:0;">B</span>
-                ${has ? `<span style="min-width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#ccfbf1;color:#0f766e;font-size:10px;font-weight:900;flex-shrink:0;">${bIdx + 1}</span>` : ''}
-                <span style="min-width:0;overflow-wrap:anywhere;">${has ? _esc(station) : '소공정 없음'}</span>
+                        title="${_esc(process)} 소공정${has ? ` ${pos + 1}번` : ' 없음'}">
+                ${extra.before || ''}
+                <span style="font-size:.6rem;font-weight:900;color:#fff;background:${tone.chip};border-radius:3px;padding:1px 4px;flex-shrink:0;">${process === '도장(A)' ? 'A' : 'B'}</span>
+                ${has ? `<span style="min-width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:${tone.num};color:${tone.numFg};font-size:10px;font-weight:900;flex-shrink:0;">${pos + 1}</span>` : ''}
+                <span style="flex:1;min-width:0;word-break:keep-all;overflow-wrap:anywhere;">${has ? _esc(station) : '소공정 없음'}</span>
+                ${extra.after || ''}
             </div>`;
         };
         const renderDropZone = (process, station, standards, stationLabel = station) => `
             <div style="display:flex;flex-direction:column;gap:5px;min-width:0;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                    <span style="font-size:.72rem;font-weight:900;color:var(--text-muted);">${_esc(process)} · ${_esc(stationLabel || '소공정 없음')}</span>
+                    <span style="font-size:.72rem;font-weight:900;color:${(LINE_TONE[process] || {}).text || 'var(--text-muted)'};">${_esc(process)} · ${_esc(stationLabel || '소공정 없음')}</span>
                     ${_processStandardMoveEdit ? `<span style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
                         <button type="button" onclick="ProdStandardsModule._openProcessStandardAddMenu('${_jsArg(process)}','${_jsArg(station)}')"
                             style="border:1px dashed var(--accent-blue);background:rgba(37,99,235,.06);color:var(--accent-blue);
@@ -5078,18 +5086,16 @@ var ProdStandardsModule = (function() {
                         return `
                         <div ${_processStandardMoveEdit ? `ondragover="ProdStandardsModule._stationDragOver(event)"
                             ondrop="ProdStandardsModule._stationDrop('${_jsArg(paintStationProc)}','${_jsArg(station)}',event)"` : ''}
-                            style="display:grid;grid-template-columns:120px minmax(0,1fr) 110px minmax(0,1fr);gap:8px;align-items:center;
+                            style="display:grid;grid-template-columns:${_processStandardMoveEdit ? '170px' : '130px'} minmax(0,1fr) 130px minmax(0,1fr);gap:8px;align-items:center;
                                    ${isLast ? '' : 'border-bottom:1px dashed var(--border-color);padding-bottom:6px;'}
                                    ${_processStandardMoveEdit ? 'cursor:grab;' : ''}">
-                            <div ${_processStandardMoveEdit ? `draggable="true"
-                                        ondragstart="ProdStandardsModule._stationDragStart('${_jsArg(paintStationProc)}','${_jsArg(station)}',event)"` : ''}
-                                style="display:flex;align-items:center;gap:4px;font-size:.77rem;font-weight:800;color:var(--text-secondary);padding:6px 8px;
-                                        border-radius:6px;background:var(--bg-primary);border:1px solid var(--border-color);">
-                                ${_processStandardMoveEdit ? `<span class="material-symbols-outlined" title="세부공정 드래그로 이동" style="font-size:14px;color:var(--text-muted);cursor:grab;">drag_indicator</span><span style="min-width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:10px;font-weight:900;">${idx + 1}</span>` : ''}${_esc(station)}
-                                ${_processStandardMoveEdit ? `<span style="margin-left:auto;display:inline-flex;gap:3px;"><button type="button" title="위로 이동" onclick="event.preventDefault();event.stopPropagation();ProdStandardsModule._moveProcessStandardStation('${_jsArg(paintStationProc)}','${_jsArg(station)}',-1)" onmousedown="event.stopPropagation()" style="border:1px solid #bfdbfe;background:#fff;color:#2563eb;border-radius:4px;width:20px;height:20px;padding:0;cursor:pointer;font-weight:900;">↑</button><button type="button" title="아래로 이동" onclick="event.preventDefault();event.stopPropagation();ProdStandardsModule._moveProcessStandardStation('${_jsArg(paintStationProc)}','${_jsArg(station)}',1)" onmousedown="event.stopPropagation()" style="border:1px solid #bfdbfe;background:#fff;color:#2563eb;border-radius:4px;width:20px;height:20px;padding:0;cursor:pointer;font-weight:900;">↓</button></span>` : ''}
-                            </div>
+                            ${stationLabel('도장(A)', paintA, station, _processStandardMoveEdit ? {
+                                attrs: `draggable="true" ondragstart="ProdStandardsModule._stationDragStart('${_jsArg(paintStationProc)}','${_jsArg(station)}',event)"`,
+                                before: `<span class="material-symbols-outlined" title="세부공정 드래그로 이동 (A·B 함께)" style="font-size:14px;color:var(--text-muted);cursor:grab;">drag_indicator</span>`,
+                                after: `<span style="margin-left:auto;display:inline-flex;gap:3px;"><button type="button" title="위로 이동 (A·B 함께)" onclick="event.preventDefault();event.stopPropagation();ProdStandardsModule._moveProcessStandardStation('${_jsArg(paintStationProc)}','${_jsArg(station)}',-1)" onmousedown="event.stopPropagation()" style="border:1px solid #bfdbfe;background:#fff;color:#2563eb;border-radius:4px;width:20px;height:20px;padding:0;cursor:pointer;font-weight:900;">↑</button><button type="button" title="아래로 이동 (A·B 함께)" onclick="event.preventDefault();event.stopPropagation();ProdStandardsModule._moveProcessStandardStation('${_jsArg(paintStationProc)}','${_jsArg(station)}',1)" onmousedown="event.stopPropagation()" style="border:1px solid #bfdbfe;background:#fff;color:#2563eb;border-radius:4px;width:20px;height:20px;padding:0;cursor:pointer;font-weight:900;">↓</button></span>`
+                            } : {})}
                             ${renderDropZone('도장(A)', station, a.standards, a.station || '소공정 없음')}
-                            ${stationLabelB(paintB, station)}
+                            ${stationLabel('도장(B)', paintB, station)}
                             ${renderDropZone('도장(B)', station, b.standards, b.station || '소공정 없음')}
                         </div>`;
                     }).join('')}
@@ -5120,7 +5126,7 @@ var ProdStandardsModule = (function() {
                         return `
                         <div ${_processStandardMoveEdit ? `ondragover="ProdStandardsModule._stationDragOver(event)"
                             ondrop="ProdStandardsModule._stationDrop('${_jsArg(group.process)}','${_jsArg(st.station)}',event)"` : ''}
-                            style="display:grid;grid-template-columns:120px minmax(0,1fr);gap:8px;align-items:center;
+                            style="display:grid;grid-template-columns:${_processStandardMoveEdit ? '170px' : '120px'} minmax(0,1fr);gap:8px;align-items:center;
                                    ${isLast ? '' : 'border-bottom:1px dashed var(--border-color);padding-bottom:6px;'}
                                    ${_processStandardMoveEdit ? 'cursor:grab;' : ''}">
                             <div ${_processStandardMoveEdit ? `draggable="true"
