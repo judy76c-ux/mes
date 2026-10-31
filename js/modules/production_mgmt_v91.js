@@ -5314,7 +5314,9 @@ var ProdStandardsModule = (function() {
                 active: false,
                 onClick: `Router.navigate('work-standard')`
             },
-            ...Object.entries(STANDARD_DOC_TYPES).map(([key, cfg]) => ({
+            // 상단 메뉴는 메인 페이지 요약 카드(관리계획서·작업표준서·공정 흐름도·PFMEA)와 맞춘다.
+            // 도막두께·색차/광택·여과망·TDS·배합·사용량 같은 등록 기준서는 메인의 '기준서 현황'에서 연다.
+            ...['process-flow-chart', 'pfmea'].map(key => [key, STANDARD_DOC_TYPES[key]]).map(([key, cfg]) => ({
                 label: cfg.label,
                 icon: cfg.icon,
                 active: _curDocType === key,
