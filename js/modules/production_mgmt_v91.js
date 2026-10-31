@@ -35401,6 +35401,7 @@ var ProdEquipmentModule = (function() {
     function _renderIllumination() {
         const el = document.getElementById('equipMainContent');
         if (!el) return;
+        if (_illumDoc) { _renderIllumDoc(el); return; }
         const year = Number(document.getElementById('illumYear')?.value) || new Date().getFullYear();
         el.innerHTML = `
         <div class="card" style="overflow:hidden;margin-bottom:16px;">
@@ -35412,7 +35413,8 @@ var ProdEquipmentModule = (function() {
                     </h4>
                     <p style="margin:4px 0 0;font-size:.78rem;color:var(--text-muted);">검사·오염성 확보를 위한 조도관리 프로세스 및 월 1회 측정 기록</p>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                    ${_illumDocTabsHtml()}
                     <select class="form-select" id="illumYear" onchange="ProdEquipmentModule.renderIllumination()" style="width:110px;">
                         ${Array.from({length:5}, (_,i) => new Date().getFullYear() - 2 + i).map(y => `<option value="${y}" ${y===year?'selected':''}>${y}년</option>`).join('')}
                     </select>
@@ -35594,6 +35596,259 @@ var ProdEquipmentModule = (function() {
                 </table>
             </div>
         </div>`;
+    }
+
+    // ── 조도 관리 기준서 / 조도 측정 표준서: A3 가로 한 장 문서 (화면 = 인쇄 미리보기) ──
+    // 크기는 모두 용지 폭 기준(cqw)이라 화면 폭·인쇄 용지가 달라도 같은 비율로 보인다.
+    let _illumDoc = '';   // '' = 점검 기록 | 'criteria' = 조도 관리 기준서 | 'standard' = 조도 측정 표준서
+    const ILLUM_DOC_TITLES = { criteria: '조도 측정 관리 기준서', standard: '조도 측정 관리 표준서' };
+    const ILLUM_DOC_CSS = `
+        .il-paper { position:relative; width:100%; aspect-ratio:420 / 297; container-type:inline-size; background:#fff; overflow:hidden;
+            font-family:'맑은 고딕','Malgun Gothic','Inter',sans-serif; color:#111827; }
+        .il-paper, .il-paper * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+        .il-sheet { position:absolute; inset:2.2cqw; display:grid; grid-template-rows:auto minmax(0,1fr) auto; gap:.9cqw; font-size:.95cqw; line-height:1.45; }
+        .il-head { display:grid; border:.22cqw solid #111; }
+        .il-head.c { grid-template-columns:10% minmax(0,1fr) 13% 3% 29%; }
+        .il-head.s { grid-template-columns:10% minmax(0,1fr) 3% 37%; }
+        .il-head > div { border-right:1px solid #111; min-width:0; }
+        .il-head > div:last-child { border-right:0; }
+        .il-logo { display:flex; align-items:center; justify-content:center; padding:.5cqw; }
+        .il-logo img { width:100%; max-height:7cqw; object-fit:contain; }
+        .il-title { display:flex; align-items:center; justify-content:center; background:#adb9ca; font-size:2.3cqw; font-weight:800; letter-spacing:.15em; }
+        .il-vert { display:flex; align-items:center; justify-content:center; writing-mode:vertical-rl; letter-spacing:.3em; font-weight:800; background:#f1f5f9; font-size:.9cqw; }
+        .il-mini { width:100%; height:100%; border-collapse:collapse; table-layout:fixed; font-size:.82cqw; }
+        .il-mini th, .il-mini td { border:1px solid #111; padding:.2cqw .3cqw; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .il-mini tr:first-child th, .il-mini tr:first-child td { border-top:0; }
+        .il-mini tr:last-child th, .il-mini tr:last-child td { border-bottom:0; }
+        .il-mini th:first-child, .il-mini td:first-child { border-left:0; }
+        .il-mini th:last-child, .il-mini td:last-child { border-right:0; }
+        .il-mini th { background:#f1f5f9; font-weight:700; }
+        .il-mini .sign { color:#94a3b8; font-weight:700; }
+        .il-mini .slash { background:linear-gradient(to top right, transparent calc(50% - .5px), #111 50%, transparent calc(50% + .5px)); }
+        .il-box { border:.22cqw solid #111; display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+        .il-box > h5 { margin:0; padding:.35cqw .8cqw; font-size:1cqw; font-weight:800; background:#dbe3ec; border-bottom:1px solid #111; }
+        .il-mid { display:grid; gap:0; min-height:0; }
+        .il-mid.c { grid-template-columns:67% 33%; }
+        .il-mid.s { grid-template-columns:62% 38%; }
+        .il-mid > .il-box + .il-box { border-left:0; }
+        .il-img { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; padding:.4cqw; }
+        .il-img img { width:100%; height:100%; object-fit:contain; display:block; }
+        .il-steps { display:grid; grid-template-columns:7% 43% 7% 43%; border-top:1px solid #111; font-size:.78cqw; }
+        .il-steps > div { border-bottom:1px solid #111; border-right:1px solid #111; padding:.3cqw .4cqw; display:flex; align-items:center; }
+        .il-steps > div:nth-child(4n) { border-right:0; }
+        .il-steps > div:nth-last-child(-n+4) { border-bottom:0; }
+        .il-steps .n { justify-content:center; font-weight:800; background:#f8fafc; }
+        .il-tbl { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.95cqw; }
+        .il-tbl th, .il-tbl td { border:1px solid #111; padding:.3cqw .4cqw; text-align:center; vertical-align:middle; }
+        .il-tbl th { background:#f1f5f9; font-weight:800; }
+        .il-tbl tr > :first-child { border-left:0; }
+        .il-tbl tr > :last-child { border-right:0; }
+        .il-tbl tbody tr:last-child td { border-bottom:0; }
+        .il-tbl em { font-style:normal; font-weight:800; color:#1d4ed8; }
+        .il-text { padding:1.2cqw 1.6cqw; overflow:hidden; font-size:1.12cqw; line-height:1.6; }
+        .il-text h6 { margin:1.3cqw 0 .4cqw; font-size:1.2cqw; font-weight:800; }
+        .il-text h6:first-child { margin-top:0; }
+        .il-text p { margin:.1cqw 0 0 .8cqw; }
+        .il-law { width:100%; border-collapse:collapse; table-layout:fixed; font-size:.98cqw; margin-top:.5cqw; }
+        .il-law th, .il-law td { border:1px solid #111; padding:.45cqw .4cqw; text-align:center; }
+        .il-law caption { border:1px solid #111; border-bottom:0; background:#f1f5f9; padding:.25cqw; font-weight:700; }
+        .il-law th { background:#f8fafc; }
+        .il-law td.note { font-size:.85cqw; line-height:1.5; }
+        .il-flow { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; padding:.6cqw; }
+        .il-flow svg { width:100%; height:100%; }
+    `;
+
+    function _illumSignCells(names) {
+        return names.map(n => n === '/' ? '<td class="slash"></td>' : `<td class="sign">${_esc(n)}</td>`).join('');
+    }
+
+    function _illumDocLogo() {
+        return `<div class="il-logo"><img src="${new URL('assets/print-design/kc-logo.png', document.baseURI).href}" alt="KC 케미칼"></div>`;
+    }
+
+    function _illumCriteriaPaperHtml() {
+        const img = f => new URL(`assets/equipment/${f}?v=1`, document.baseURI).href;
+        const steps = [['1', 'Power ON'], ['2', "단위 'LUX'로 선택"], ['3', '조도 측정 위치에서 조도 측정'], ['4', '2,000 LUX 초과 시(X10) 선택'], ['5', 'Hold 후 C/Sheet 기록'], ['※', '조도 측정 위치 마크']];
+        const rows = [
+            ['1', '배합실', '#', '식별', 5, '1', 1, '500 이상', 1, '배합 작업대 캔 높이', 1, '도료 Color 확인 및 품질 확인', 1],
+            ['2', 'A라인 로딩/세척', '#1', null, 0, '1', 1, '1,000 이상', 4, '제품 거치 위치', 4, '제품 색상 식별', 4],
+            ['3', 'A라인 언로딩', '#1', null, 0, '1', 1],
+            ['4', 'B라인 로딩', '#1', null, 0, '1', 1],
+            ['5', 'B라인 세척', '#1', null, 0, '1', 1],
+            ['6', 'B라인 외관검사', '#1', '외관 검사', 4, '1', 1, '2,000 이상', 4, '검사시 제품 높이', 4, '외관 불량 선별', 4],
+            ['7', '레이저', '#1', null, 0, '3', 3],
+            ['8', null, '#2'],
+            ['9', null, '#3']
+        ];
+        const td = (v, rs) => v == null ? '' : `<td${rs > 1 ? ` rowspan="${rs}"` : ''}>${v}</td>`;
+        const body = rows.map(r => {
+            const [no, place, part, cat, catRs, cnt, cntRs, std, stdRs, pos, posRs, purpose, purRs] = r;
+            const placeRs = no === '7' ? 3 : 1;
+            return `<tr><td>${no}</td>${td(place, placeRs)}<td>${part}</td>${td(cat, catRs)}${td(cnt, cntRs)}${std ? `${td(`<em>${std}</em>`, stdRs)}${td(pos, posRs)}${td(purpose, purRs)}${td('', stdRs)}` : ''}</tr>`;
+        }).join('');
+        return `
+        <div class="il-sheet">
+            <div class="il-head c">
+                ${_illumDocLogo()}
+                <div class="il-title">조도 측정 관리 기준서</div>
+                <div><table class="il-mini">
+                    <tr><th>측정 주기</th><td>1회/월</td></tr>
+                    <tr><th>측정 시간</th><td>일몰 후</td></tr>
+                    <tr><th>측정 부서</th><td>품질팀</td></tr>
+                    <tr><th>측정 기기</th><td>조도계</td></tr>
+                </table></div>
+                <div class="il-vert">개정이력</div>
+                <div><table class="il-mini">
+                    <colgroup><col style="width:22%"><col style="width:33%"><col><col><col></colgroup>
+                    <tr><th>개정일자</th><th>개정내용</th><th>작성</th><th>검토</th><th>승인</th></tr>
+                    <tr><td>2017.01.05</td><td>최초 작성</td>${_illumSignCells(['/', '/', '주순영'])}</tr>
+                    <tr><td>2024.12.17</td><td>측정 위치별 구획화</td>${_illumSignCells(['김동현', '김도훈', '주순영'])}</tr>
+                    <tr><td></td><td></td><td></td><td></td><td></td></tr>
+                </table></div>
+            </div>
+            <div class="il-mid c">
+                <div class="il-box"><h5>■ 조도 측정 위치 - 생산 작업 현장</h5><div class="il-img"><img src="${img('illumination-site-map.png')}" alt="조도 측정 위치도"></div></div>
+                <div class="il-box"><h5>■ 조도 측정 방법</h5>
+                    <div class="il-img"><img src="${img('illumination-lux-meter.png')}" alt="조도계 사용 방법"></div>
+                    <div class="il-steps">${steps.map(([n, t]) => `<div class="n">${n}</div><div>${t}</div>`).join('')}</div>
+                </div>
+            </div>
+            <div class="il-box"><h5>■ 조도 측정 기준</h5>
+                <table class="il-tbl">
+                    <colgroup><col style="width:7%"><col style="width:13%"><col style="width:5%"><col style="width:11%"><col style="width:11%"><col style="width:11%"><col style="width:14%"><col style="width:16%"><col></colgroup>
+                    <thead>
+                        <tr><th rowspan="2">장소 No</th><th colspan="2">측정 장소</th><th rowspan="2">구분</th><th rowspan="2">개소</th><th rowspan="2">기준(LUX)</th><th rowspan="2">측정 위치</th><th rowspan="2">관리 목적</th><th rowspan="2">비고</th></tr>
+                        <tr><th>장소</th><th>PART</th></tr>
+                    </thead>
+                    <tbody>${body}</tbody>
+                </table>
+            </div>
+        </div>`;
+    }
+
+    function _illumStandardPaperHtml() {
+        const flowBox = (x, y, label, hot) => `<rect x="${x}" y="${y}" width="150" height="62" rx="10" fill="${hot ? '#fbbf24' : '#fff'}" stroke="${hot ? '#dc2626' : '#2563eb'}" stroke-width="2"/>
+            <text x="${x + 75}" y="${y + 37}" text-anchor="middle" font-size="16" font-weight="800" fill="${hot ? '#b91c1c' : '#111827'}">${label}</text>`;
+        const flow = `<svg viewBox="0 0 420 370" preserveAspectRatio="xMidYMid meet">
+            <defs><marker id="ilArrB" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+                  <marker id="ilArrR" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker></defs>
+            ${flowBox(40, 10, '1. 조도측정 계획')}${flowBox(40, 150, '2. 측정기 확인')}${flowBox(40, 290, '3. 조도 측정', true)}${flowBox(250, 290, '4. 조정 및 개선')}
+            <line x1="115" y1="72" x2="115" y2="146" stroke="#2563eb" stroke-width="2" marker-end="url(#ilArrB)"/>
+            <line x1="115" y1="212" x2="115" y2="286" stroke="#2563eb" stroke-width="2" marker-end="url(#ilArrB)"/>
+            <line x1="190" y1="321" x2="246" y2="321" stroke="#dc2626" stroke-width="2" marker-end="url(#ilArrR)"/>
+            <text x="216" y="312" text-anchor="middle" font-size="14" fill="#dc2626">NG</text>
+            <polyline points="325,290 325,181 194,181" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#ilArrB)"/>
+            <text x="300" y="172" text-anchor="middle" font-size="14" fill="#2563eb">OK</text>
+        </svg>`;
+        const proc = [
+            ['1', '측정기 확인', '측정전', '품질경영부', '검교정 계획서', '재 교정/재 구입', '계측기 관리대장'],
+            ['2', '조도 측정', '1회/월(첫째주 내)', '품질경영부', '조도계 사용', '재 측정', '조도 관리 체크시트'],
+            ['3', '조정 및 개선', '발생시', '해당공정 책임자', '개선 계획서', '식별관리', '개선보고서'],
+            ['4', '', '', '', '', '', ''],
+            ['5', '', '', '', '', '', '']
+        ];
+        return `
+        <div class="il-sheet">
+            <div class="il-head s">
+                ${_illumDocLogo()}
+                <div class="il-title">조도 측정 관리 표준서</div>
+                <div class="il-vert">개정이력</div>
+                <div><table class="il-mini">
+                    <colgroup><col style="width:9%"><col style="width:17%"><col style="width:32%"><col><col><col></colgroup>
+                    <tr><th>NO</th><th>개정일자</th><th>개정내용</th><th>작성</th><th>검토</th><th>확인</th></tr>
+                    <tr><td>0</td><td>23.08.01</td><td>최초 작성</td><td></td><td></td><td></td></tr>
+                    <tr><td>1</td><td></td><td></td><td></td><td></td><td></td></tr>
+                    <tr><td>2</td><td></td><td></td><td></td><td></td><td></td></tr>
+                </table></div>
+            </div>
+            <div class="il-mid s">
+                <div class="il-box"><h5>1. 업무 내용</h5>
+                    <div class="il-text">
+                        <h6>1. 용어의 정의</h6>
+                        <p>1) 조도: 어떤 면에 투사(投射)되는 광속을 면의 면적으로 나눈 것을 말한다.</p>
+                        <p>&nbsp;&nbsp;&nbsp;즉 조사되는 면의 생각하고있는 점에서의 광속밀도 dΦ/dS이다. 단위는 룩스(lux, 기호는 lx)이다.</p>
+                        <h6>2. 부적절한 조명이 인체에 미치는 영향</h6>
+                        <p>1) 눈의 피로, 눈부심, 눈의 긴장, 눈의 통증 등 신체의 스트레스와 통증을 유발</p>
+                        <p>→ 작업자의 실수 유발 및 불만을 야기하여 작업 속도를 저하시켜 비능률적 생산이 발생한다.</p>
+                        <h6>3. 산업안전보건 규칙 제 265조 의 인용 과 측정위치</h6>
+                        <table class="il-law">
+                            <caption>※ 산업안전보건 기준에 관한 규칙 제256조</caption>
+                            <colgroup><col style="width:32%"><col style="width:32%"><col></colgroup>
+                            <tr><th>작업 구분</th><th>조도 기준</th><th>조도 측정위치</th></tr>
+                            <tr><td>초정밀작업</td><td>750 LUX 이상</td><td rowspan="4" class="note">주로 시(視)작업면에 있어서의 수평면조도를 나타내며, 특별히 시작업면의 지정이 없을 경우에는 바닥위 85cm, 앉아서 하는 일인 경우 바닥 위 40cm, 복도 및 그 외 지면에 있어서의 수평면 조도를 나타냄</td></tr>
+                            <tr><td>정밀작업</td><td>300 LUX 이상</td></tr>
+                            <tr><td>보통작업</td><td>150 LUX 이상</td></tr>
+                            <tr><td>그밖의 작업</td><td>75 LUX 이상</td></tr>
+                        </table>
+                    </div>
+                </div>
+                <div class="il-box"><h5>2. 업무 FLOW</h5><div class="il-flow">${flow}</div></div>
+            </div>
+            <div class="il-box"><h5>3. 업무 절차</h5>
+                <table class="il-tbl">
+                    <colgroup><col style="width:5%"><col style="width:16%"><col style="width:16%"><col style="width:12%"><col style="width:18%"><col style="width:17%"><col></colgroup>
+                    <thead><tr><th>NO</th><th>관리 내용</th><th>점검주기</th><th>담당자</th><th>방법</th><th>이상 발생 시 조치</th><th>기록 관리</th></tr></thead>
+                    <tbody>${proc.map(r => `<tr>${r.map(v => `<td>${v || '&nbsp;'}</td>`).join('')}</tr>`).join('')}</tbody>
+                </table>
+            </div>
+        </div>`;
+    }
+
+    function _illumDocPaperHtml(kind) {
+        return kind === 'standard' ? _illumStandardPaperHtml() : _illumCriteriaPaperHtml();
+    }
+
+    function _illumDocTabsHtml() {
+        const tab = (key, icon, label) => `<button type="button" class="btn ${_illumDoc === key ? 'btn-primary' : 'btn-outline'}" onclick="ProdEquipmentModule.openIllumDoc('${key}')" style="padding:6px 12px;font-size:.8rem;">
+            <span class="material-symbols-outlined" style="font-size:17px;">${icon}</span>${label}</button>`;
+        return `<div style="display:flex;gap:6px;flex-wrap:wrap;">${tab('', 'fact_check', '점검 기록')}${tab('criteria', 'menu_book', '조도 관리 기준서')}${tab('standard', 'description', '조도 측정 표준서')}</div>`;
+    }
+
+    function _renderIllumDoc(el) {
+        el.innerHTML = `
+        <style>${ILLUM_DOC_CSS}</style>
+        <div class="card" style="overflow:hidden;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--border-color);background:var(--bg-primary);">
+                <h4 style="margin:0;font-size:1rem;display:flex;align-items:center;gap:6px;">
+                    <span class="material-symbols-outlined" style="font-size:20px;color:#f59e0b;">lightbulb</span>
+                    ${ILLUM_DOC_TITLES[_illumDoc]}
+                    <span style="font-size:.74rem;font-weight:500;color:var(--text-muted);">A3 가로 1장 · 아래 화면이 그대로 인쇄됩니다</span>
+                </h4>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    ${_illumDocTabsHtml()}
+                    <button class="btn btn-outline" onclick="ProdEquipmentModule.printIllumDoc()" style="padding:6px 12px;font-size:.8rem;"><span class="material-symbols-outlined" style="font-size:17px;">print</span>인쇄 (A3)</button>
+                </div>
+            </div>
+            <div style="padding:16px;background:#e2e8f0;">
+                <div class="il-paper" style="max-width:1587px;margin:0 auto;box-shadow:0 4px 20px rgba(0,0,0,.18);">${_illumDocPaperHtml(_illumDoc)}</div>
+            </div>
+        </div>`;
+    }
+
+    function openIllumDoc(kind) {
+        _illumDoc = ILLUM_DOC_TITLES[kind] ? kind : '';
+        _renderIllumination();
+    }
+
+    function printIllumDoc() {
+        if (!_illumDoc) return;
+        const title = ILLUM_DOC_TITLES[_illumDoc];
+        const win = window.open('', 'illum_doc_print', 'width=1500,height=1000');
+        if (!win) { UIUtils.toast('인쇄 창을 열 수 없습니다.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title>
+            <style>
+                @page { size: A3 landscape; margin: 0; }
+                * { margin:0; padding:0; }
+                html, body { background:#fff; }
+                @media screen { body { background:#e2e8f0; padding:10px; } .il-paper { max-width:1587px; margin:0 auto; box-shadow:0 4px 20px rgba(0,0,0,.18); } }
+                @media print { html, body { width:420mm; height:297mm; overflow:hidden; } .il-paper { width:420mm !important; height:297mm !important; } }
+                ${ILLUM_DOC_CSS}
+            </style></head>
+            <body><div class="il-paper">${_illumDocPaperHtml(_illumDoc)}</div></body></html>`);
+        win.document.close();
+        win.focus();
+        setTimeout(() => { try { win.print(); } catch (e) { /* 사용자가 직접 인쇄 */ } }, 700);
     }
 
     function _illuminationRecordTable(year) {
@@ -38890,6 +39145,8 @@ var ProdEquipmentModule = (function() {
         switchLine,
         focusProcess,
         renderIllumination,
+        openIllumDoc,
+        printIllumDoc,
         openIlluminationModal,
         saveIllumination,
         removeIllumination,
