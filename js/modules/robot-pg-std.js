@@ -26,14 +26,26 @@ var RobotPgStdModule = (function () {
             docNoB:   'KC-P-작업-11',
             revA:     '2026.01',
             revB:     '2025.03.05',
-            descA:    'A라인 도장 로봇, 컨트롤러번호 표준표',
-            descB:    'B라인 도장 로봇, 컨트롤러번호 표준표',
+            ..._docDefaults(),
             history: [
                 { no:'1', date:'2019.11.01', content:'최초 제정' },
                 { no:'2', date:'2025.03.05', content:'프로그램 추가 (RIVIAN, C223)' }
             ],
             lineA: { rows: _defaultRowsA() },
             lineB: { rows: _defaultRowsB() }
+        };
+    }
+
+    // 문서 머리글(엑셀 작업 기준서 상단과 같은 항목): 제목·부제·제정일·결재 서명
+    const OLD_DESC = { A: 'A라인 도장 로봇, 컨트롤러번호 표준표', B: 'B라인 도장 로봇, 컨트롤러번호 표준표' };
+    function _docDefaults() {
+        return {
+            titleA: '작업 기준서', titleB: '작업 기준서',
+            descA:  'A라인 도장 로봇, 도료컨트롤러 기준표',
+            descB:  'B라인 도장 로봇, 도료컨트롤러 기준표',
+            estA:   '2019.11.01', estB: '2019.11.01',
+            signA:  { writer:'', reviewer:'', approver:'' },
+            signB:  { writer:'', reviewer:'', approver:'' }
         };
     }
 
@@ -142,6 +154,10 @@ var RobotPgStdModule = (function () {
         const all = Storage.getAll(STORE) || [];
         const found = all.find(r => r.id === KEY);
         _data = found ? found : _defaultData();
+        // 머리글 항목이 없던 예전 저장본은 기본값으로 채우고, 예전 부제는 엑셀 문구로 바꾼다
+        const defs = _docDefaults();
+        Object.keys(defs).forEach(k => { if (_data[k] == null) _data[k] = defs[k]; });
+        ['A', 'B'].forEach(l => { if (_data['desc' + l] === OLD_DESC[l]) _data['desc' + l] = defs['desc' + l]; });
         if (found && found.excelSync !== EXCEL_SYNC) {
             _data.lineA = { ...(_data.lineA || {}), rows: _defaultRowsA() };
             _data.lineB = { ...(_data.lineB || {}), rows: _defaultRowsB() };
@@ -185,37 +201,20 @@ var RobotPgStdModule = (function () {
         if (!_container) return;
 
         const isA = _line === 'A';
-        const docNo  = isA ? _data.docNoA  : _data.docNoB;
-        const rev    = isA ? _data.revA    : _data.revB;
-        const desc   = isA ? _data.descA   : _data.descB;
         const nRobot = isA ? 6 : 4;
 
         _container.innerHTML = `
         <div class="fade-in-up">
 
-            <!-- 헤더 카드 -->
+            <!-- 헤더 카드: 엑셀 작업 기준서 상단 형식 (로고 · 문서번호/제정일·개정일 · 제목/부제 · 결재) -->
             <div class="card" style="margin-bottom:14px;padding:14px 18px;">
-                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-                    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-                        <span class="material-symbols-outlined" style="font-size:28px;color:#7c3aed;">precision_manufacturing</span>
-                        <div>
-                            <div style="font-size:1.05rem;font-weight:800;color:var(--text-primary);">
-                                로봇 프로그램 기준서
-                            </div>
-                            <div style="font-size:.78rem;color:var(--text-muted);margin-top:2px;">${_esc(desc)}</div>
-                        </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                    <div style="display:flex;align-items:center;gap:10px;">
+                        <span class="material-symbols-outlined" style="font-size:24px;color:#7c3aed;">precision_manufacturing</span>
+                        <div style="font-size:1rem;font-weight:800;color:var(--text-primary);">로봇 프로그램 기준서</div>
+                        <span style="font-size:.74rem;color:var(--text-muted);">점선 칸은 눌러서 수정 · 결재는 이름을 골라 서명</span>
                     </div>
-                    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
-                        <div style="font-size:.78rem;color:var(--text-secondary);">
-                            <span style="font-weight:700;">문서번호</span>
-                            <span id="rpsDocNo" style="margin-left:6px;font-family:monospace;cursor:pointer;border-bottom:1px dashed #94a3b8;"
-                                onclick="RobotPgStdModule.editDocInfo()">${_esc(docNo)}</span>
-                        </div>
-                        <div style="font-size:.78rem;color:var(--text-secondary);">
-                            <span style="font-weight:700;">개정일</span>
-                            <span id="rpsRev" style="margin-left:6px;font-family:monospace;cursor:pointer;border-bottom:1px dashed #94a3b8;"
-                                onclick="RobotPgStdModule.editDocInfo()">${_esc(rev)}</span>
-                        </div>
+                    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                         <button class="btn btn-primary btn-sm" onclick="RobotPgStdModule.addRow()">
                             <span class="material-symbols-outlined">add</span> 행 추가
                         </button>
@@ -228,6 +227,7 @@ var RobotPgStdModule = (function () {
                         </button>
                     </div>
                 </div>
+                ${_docHeaderHtml(true)}
             </div>
 
             <!-- 탭 -->
@@ -554,49 +554,121 @@ var RobotPgStdModule = (function () {
     }
 
     // ── 탭 전환 ──────────────────────────────────────────────────────────
-    // ── 인쇄: 현재 탭 라인을 A3 가로 한 장으로 (셀 합친 표 그대로, 삭제 열 제외) ──
-    // 글자·여백은 용지 폭 기준(vw)이라 용지 크기가 달라도 같은 비율로 한 장에 맞는다.
+    // ── 문서 머리글 (엑셀 작업 기준서 상단 / 다른 기준서 인쇄양식과 같은 칸 구성) ──
+    // editable=true: 화면용(점선 입력칸·결재 이름 선택), false: 인쇄용 글자
+    // withLogo=true: 화면에서만 엑셀처럼 왼쪽에 회사 로고 (인쇄는 회사 인쇄 틀 하단 로고 사용)
+    function _docHeaderHtml(editable, withLogo = editable) {
+        const L = _line;
+        const doc = {
+            docNo: _data['docNo' + L], est: _data['est' + L], rev: _data['rev' + L],
+            title: _data['title' + L], subtitle: _data['desc' + L]
+        };
+        const sign = _data['sign' + L] || {};
+        const cell = 'border:1px solid #111;padding:4px 8px;text-align:center;vertical-align:middle;';
+        const field = (key, style) => editable
+            ? `<input type="text" value="${_esc(doc[key])}" onchange="RobotPgStdModule.setDocField('${key}',this.value)"
+                   style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:3px 6px;text-align:center;font:inherit;${style || ''}">`
+            : _esc(doc[key]);
+        const logo = new URL('assets/print-design/kc-logo.png', document.baseURI).href;
+        return `<table style="width:100%;border-collapse:collapse;table-layout:fixed;background:#fff;color:#111;">
+            <colgroup>${withLogo ? '<col style="width:9%">' : ''}<col style="width:8%"><col style="width:11%"><col><col style="width:3.5%"><col style="width:7%"><col style="width:7%"><col style="width:7%"></colgroup>
+            <tr style="height:44px;">
+                ${withLogo ? `<td rowspan="2" style="${cell}padding:6px;"><img src="${logo}" alt="KC 케미칼" style="max-width:100%;max-height:70px;object-fit:contain;"></td>` : ''}
+                <td style="${cell}font-weight:800;">문서번호</td>
+                <td style="${cell}font-weight:800;">${field('docNo')}</td>
+                <td style="${cell}font-weight:900;font-size:1.7rem;letter-spacing:.08em;">${field('title', 'font-size:1.4rem;font-weight:900;')}</td>
+                <td rowspan="2" style="${cell}font-weight:700;font-size:.8rem;line-height:1.6;padding:2px;">결<br>재</td>
+                <td style="${cell}font-weight:700;font-size:.82rem;">작 성</td>
+                <td style="${cell}font-weight:700;font-size:.82rem;">검 토</td>
+                <td style="${cell}font-weight:700;font-size:.82rem;">승 인</td>
+            </tr>
+            <tr style="height:64px;">
+                <td style="${cell}font-weight:800;line-height:1.9;padding:0;">제정일<div style="border-top:1px solid #111;">개정일</div></td>
+                <td style="${cell}font-weight:800;padding:0;"><div style="padding:3px 6px;">${field('est')}</div><div style="border-top:1px solid #111;padding:3px 6px;">${field('rev')}</div></td>
+                <td style="${cell}font-weight:800;font-size:1.15rem;">${field('subtitle', 'font-size:1.05rem;font-weight:800;')}</td>
+                ${['writer', 'reviewer', 'approver'].map(role => `<td style="${cell}padding:2px;" ${editable ? `id="rpsSign_${role}"` : ''}>
+                    ${editable ? `<input type="text" list="rpsSignUserList" value="${_esc(sign[role])}" placeholder="이름 선택" onchange="RobotPgStdModule.setSign('${role}',this.value)"
+                        style="width:100%;border:1px dashed #93c5fd;background:#f8fbff;border-radius:4px;padding:2px 4px;text-align:center;font-size:.78rem;margin-bottom:2px;">` : ''}
+                    <div class="rps-seal" style="min-height:${editable ? 40 : 52}px;display:flex;flex-direction:column;align-items:center;justify-content:center;">${_signInner(sign[role])}</div>
+                </td>`).join('')}
+            </tr>
+        </table>${editable && typeof ApprovalUtils !== 'undefined' && ApprovalUtils.userDatalistHtml ? ApprovalUtils.userDatalistHtml('rpsSignUserList') : ''}`;
+    }
+
+    // 결재칸: 사용자 이름을 고르면 사용자 마스터에 등록된 서명(날인) 이미지가 나온다 (다른 기준서와 같은 방식)
+    function _signInner(name) {
+        const n = String(name || '').trim();
+        if (!n) return '';
+        const seal = (typeof ApprovalUtils !== 'undefined' && ApprovalUtils.resolveSeal) ? ApprovalUtils.resolveSeal(n, '') : '';
+        return seal
+            ? `<img src="${_esc(seal)}" alt="${_esc(n)}" style="max-width:90%;max-height:46px;object-fit:contain;display:block;margin:0 auto;"><div style="font-size:.66rem;color:#475569;">${_esc(n)}</div>`
+            : `<div style="font-weight:800;">${_esc(n)}</div>`;
+    }
+
+    const DOC_FIELD_KEYS = { docNo: 'docNo', est: 'est', rev: 'rev', title: 'title', subtitle: 'desc' };
+    function setDocField(key, value) {
+        const base = DOC_FIELD_KEYS[key];
+        if (!base) return;
+        _data[base + _line] = String(value || '').trim();
+        _save();
+    }
+
+    function setSign(role, value) {
+        if (!['writer', 'reviewer', 'approver'].includes(role)) return;
+        const raw = String(value || '').trim();
+        let name = raw;
+        if (raw && typeof ApprovalUtils !== 'undefined' && ApprovalUtils.findUserByName) {
+            const u = ApprovalUtils.findUserByName(raw);
+            if (u) name = String(u.displayName || u.name || u.username || raw);
+            else if (typeof UIUtils !== 'undefined') UIUtils.toast(`'${raw}' 사용자를 찾을 수 없습니다. 목록에서 선택하세요.`, 'warning');
+        }
+        const key = 'sign' + _line;
+        _data[key] = { ...(_data[key] || {}), [role]: name };
+        const box = document.getElementById('rpsSign_' + role);
+        if (box) {
+            const inp = box.querySelector('input');
+            if (inp) inp.value = name;
+            const seal = box.querySelector('.rps-seal');
+            if (seal) seal.innerHTML = _signInner(name);
+        }
+        _save();
+    }
+
+    // ── 인쇄: 다른 기준서(색차/광택·도막두께)와 같은 양식 ──
+    // A3 가로, 위 문서 머리글 + 아래 표가 남은 높이를 채우고, 회사 인쇄 틀(테두리·하단 로고)을 씌운다.
     function printDoc() {
         const isA = _line === 'A';
-        const docNo = isA ? _data.docNoA : _data.docNoB;
-        const rev   = isA ? _data.revA   : _data.revB;
-        const desc  = isA ? _data.descA  : _data.descB;
         const prevMerge = _merge;
         _merge = true;
         const table = _renderTable(isA ? 6 : 4);
         _merge = prevMerge;
-        const win = window.open('', 'robot_pg_std_print', 'width=1500,height=1000');
+        const win = window.open('', '_blank');
         if (!win) { alert('팝업이 차단되었습니다. 팝업을 허용해 주세요.'); return; }
         win.document.open();
-        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>로봇 프로그램 기준서 - ${isA ? 'A' : 'B'}라인</title>
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(_data['title' + _line])} - ${_esc(_data['desc' + _line])}</title>
             <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
             <style>
-                @page { size: A3 landscape; margin: 0; }
+                @page { size: A3 landscape; margin: 8mm; }
                 * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-                html, body { margin:0; padding:0; background:#fff; font-family:'맑은 고딕','Malgun Gothic','Inter',sans-serif; color:#0f172a; }
-                /* 회사 인쇄 틀(PrintDesign) 테두리와 하단 로고 자리를 비워 둔다 */
-                body { padding:3.2vw 3.4vw 8vw; }
-                .doc-head { display:grid; grid-template-columns:1fr auto; align-items:end; gap:1vw; margin-bottom:.8vw; padding-bottom:.6vw; border-bottom:.2vw solid #1e293b; }
-                .doc-head h1 { margin:0; font-size:1.7vw; letter-spacing:.1em; }
-                .doc-head p { margin:.2vw 0 0; font-size:.85vw; color:#334155; font-weight:700; }
-                .doc-meta { font-size:.75vw; color:#334155; text-align:right; line-height:1.6; }
-                .doc-meta b { display:inline-block; min-width:4.5vw; color:#0f172a; }
-                .rps-tbl { min-width:0 !important; width:100% !important; font-size:.62vw !important; border:1px solid #94a3b8; }
-                .rps-tbl th, .rps-tbl td { position:static !important; padding:.17vw .3vw !important; height:auto !important; }
-                .rps-tbl thead tr.h1 th { font-size:.72vw; padding:.35vw .3vw !important; }
-                .rps-tbl thead tr.h2 th { font-size:.55vw; }
+                html,body { margin:0; padding:0; background:#fff; }
+                body { font-family:'Malgun Gothic','Inter',sans-serif; color:#111; padding:2.2vh 1.6vw 7.5vh; height:100vh; display:flex; flex-direction:column; }
+                .rps-head { margin-bottom:2.2vh; font-size:1.05vw; }
+                .rps-wrap { flex:1; min-height:0; }
+                .rps-tbl { min-width:0 !important; width:100% !important; height:100%; font-size:.66vw !important; border:1px solid #475569; }
+                .rps-tbl th, .rps-tbl td { position:static !important; padding:.15vh .3vw !important; height:auto !important; }
+                .rps-tbl thead tr.h1 th { font-size:.78vw; }
+                .rps-tbl thead tr.h2 th { font-size:.58vw; }
                 .rps-tbl td { border-bottom:1px solid #cbd5e1 !important; }
                 .rps-tbl .del, .rps-tbl colgroup col:last-child { display:none; }
                 .rps-tbl tbody tr:hover td { background:inherit !important; }
-                .rps-dir { font-size:.6vw !important; padding:.1vw .5vw !important; }
+                .rps-dir { font-size:.62vw !important; padding:.1vw .5vw !important; }
                 .rps-dir .material-symbols-outlined { font-size:.9vw !important; }
-                tr { break-inside:avoid; }
+                .rps-tbl tr { break-inside:avoid; page-break-inside:avoid; }
+                .rps-note { margin-top:.8vh; font-size:.8vw; color:#475569; }
             </style></head><body>
-            <div class="doc-head">
-                <div><h1>작업 기준서</h1><p>${_esc(desc)}</p></div>
-                <div class="doc-meta"><div><b>문서번호</b>${_esc(docNo)}</div><div><b>개정일</b>${_esc(rev)}</div></div>
-            </div>
-            ${table}
+            <div class="rps-head">${_docHeaderHtml(false)}</div>
+            <div class="rps-wrap">${table}</div>
+            <div class="rps-note">Spindle·Driver 회전수 기준 ± 50 · X = 해당없음 · 출력일 ${new Date().toISOString().slice(0, 10)}</div>
             </body></html>`);
         win.document.close();
         win.focus();
@@ -604,7 +676,7 @@ var RobotPgStdModule = (function () {
             try {
                 if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
             } catch (e) { /* 사용자가 직접 인쇄 */ }
-        }, 900);
+        }, 700);
     }
 
     function toggleMerge() {
@@ -714,6 +786,8 @@ var RobotPgStdModule = (function () {
         setLine,
         toggleMerge,
         printDoc,
+        setDocField,
+        setSign,
         addRow,
         deleteRow,
         startEdit,
