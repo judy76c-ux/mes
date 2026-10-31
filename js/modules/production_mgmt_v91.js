@@ -1636,7 +1636,8 @@ var ProdStandardsModule = (function() {
         _openColorGlossStdViewer();
     }
 
-    function _openProcessStandardItem(kind, target, line) {
+    function _openProcessStandardItem(kind, target, line, fromList) {
+        _stdListReturn = !!fromList;   // 기준서 목록에서 연 경우에만 '← 목록' 버튼
         if (kind === 'doc') {
             selectDocType(target);
             return;
@@ -2136,13 +2137,16 @@ var ProdStandardsModule = (function() {
     }
 
     // 기준서 추가 모달의 '기존 기준서' 목록 필터 (전체 / 공정 미연결 / 중복·유사)
-    function _filterStdCatalog(key) {
-        const list = document.getElementById('stdCatalogList');
+    function _filterStdCatalog(key, listId = 'stdCatalogList') {
+        const list = document.getElementById(listId);
         if (!list) return;
+        const kw = String(document.getElementById(listId + 'Search')?.value || '').trim().toLowerCase().replace(/\s/g, '');
         list.querySelectorAll('.process-standard-catalog-item').forEach(el => {
             const show = key === 'unlinked' ? el.dataset.stdUnlinked === '1' : key === 'dup' ? el.dataset.stdDup === '1' : true;
-            el.style.display = show ? '' : 'none';
+            const hit = !kw || String(el.dataset.stdName || '').includes(kw);
+            el.style.display = show && hit ? '' : 'none';
         });
+        list.dataset.filter = key;
         list.querySelectorAll('[data-std-group]').forEach(g => {
             g.style.display = [...g.querySelectorAll('.process-standard-catalog-item')].some(el => el.style.display !== 'none') ? '' : 'none';
         });
@@ -2151,6 +2155,124 @@ var ProdStandardsModule = (function() {
             b.style.background = on ? '#1e293b' : 'var(--bg-primary)';
             b.style.color = on ? '#fff' : 'var(--text-primary)';
         });
+    }
+
+    // 기준서 목록에서 연 미리보기·편집 창에 '← 목록' 버튼을 붙여 목록으로 돌아올 수 있게 한다.
+    let _stdListReturn = false;
+    function _previewFromStdList() { _stdListReturn = true; }
+    function _stdListBackBtn() {
+        return _stdListReturn
+            ? `<button class="btn btn-outline btn-sm" onclick="ProdStandardsModule._openStandardCatalogList()" style="display:inline-flex;align-items:center;gap:4px;margin-right:auto;">
+                   <span class="material-symbols-outlined" style="font-size:15px;">arrow_back</span>목록</button>`
+            : '';
+    }
+
+    function _deleteFromStdList(templateId) {
+        const before = _customStdDefs.length;
+        _deleteCustomStandard(templateId);
+        if (_customStdDefs.length !== before) {
+            UIUtils.toast('기준서를 삭제했습니다.', 'success');
+            _openStandardCatalogList();
+        }
+    }
+
+    // ── 기준서 전체 목록: 등록된 모든 기준서를 유형별로 한 화면에 (이름을 누르면 기준서 열기) ──
+    // 각 기준서가 연결된 공정/세부공정, 공정 미연결, 이름 중복·유사를 함께 보여 준다.
+    function _openStandardCatalogList() {
+        const catalog = _processStandardCatalog().filter(std => std.templateId);
+        const where = new Map();
+        const addWhere = (tid, label) => { if (!where.has(tid)) where.set(tid, []); if (!where.get(tid).includes(label)) where.get(tid).push(label); };
+        _processStandardLayout().forEach(group => (group.stations || []).forEach(st => (st.standards || []).forEach(std => {
+            if (std.templateId) addWhere(std.templateId, `${group.process} / ${st.station}`);
+        })));
+        _paintCommonStandards.forEach(tid => addWhere(tid, '도장 운영 공통'));
+        const normName = s => String(s || '').toLowerCase().replace(/[\s\-_·.,/]/g, '');
+        const baseName = s => normName(String(s || '').replace(/\([^)]*\)?/g, '').replace(/[-–]\s*\S+$/, ''));
+        const fullCount = new Map(), baseCount = new Map();
+        catalog.forEach(std => {
+            fullCount.set(normName(std.label), (fullCount.get(normName(std.label)) || 0) + 1);
+            baseCount.set(baseName(std.label), (baseCount.get(baseName(std.label)) || 0) + 1);
+        });
+        const dupFlag = std => fullCount.get(normName(std.label)) > 1 ? 'dup' : (baseName(std.label) && baseCount.get(baseName(std.label)) > 1 ? 'similar' : '');
+        const typeOf = std => {
+            const kind = std.linkKind || String(std.templateId || '').split(':')[0];
+            if (kind === 'custom-upload') return { label: '이미지형', color: '#2563eb' };
+            if (kind === 'custom-web') return { label: 'WEB편집형', color: '#0d9488' };
+            if (kind === 'custom-db') return { label: 'DB형', color: '#7c3aed' };
+            if (kind === 'page') return { label: 'WEB형', color: '#0d9488' };
+            return { label: 'DB형', color: '#334155' };
+        };
+        _stdListReturn = false;
+        const kindOf = std => std.linkKind || String(std.templateId || '').split(':')[0] || 'page';
+        const openAction = std => {
+            const kind = kindOf(std);
+            const target = std.linkTarget || String(std.templateId || '').split(':').slice(1).join(':');
+            // 사용자 기준서(이미지·WEB편집·DB)는 미리보기 창으로 열고 '← 목록'으로 돌아온다.
+            // 등록형·WEB형은 기준서 화면으로 이동하므로 목록 창을 닫는다.
+            if (/^custom-/.test(kind)) return `ProdStandardsModule._openProcessStandardItem('${_jsArg(kind)}','${_jsArg(target)}','',true)`;
+            return `UIUtils.closeModal();${std.action || `ProdStandardsModule._openProcessStandardItem('${_jsArg(kind)}','${_jsArg(target)}')`}`;
+        };
+        const editAction = std => {
+            const act = _processStandardEditAction(std, '');
+            return /^custom-/.test(kindOf(std)) ? `ProdStandardsModule._previewFromStdList();${act}` : `UIUtils.closeModal();${act}`;
+        };
+        const iconBtn = (icon, title, color, onclick) => `<button type="button" title="${title}" onclick="event.stopPropagation();${onclick}"
+            style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:4px;background:transparent;color:${color};cursor:pointer;padding:0;flex-shrink:0;">
+            <span class="material-symbols-outlined" style="font-size:16px;">${icon}</span></button>`;
+        const chip = (txt, bg, fg) => `<span style="font-size:.58rem;background:${bg};color:${fg};border-radius:3px;padding:1px 4px;font-weight:800;white-space:nowrap;">${txt}</span>`;
+        const unlinkedCnt = catalog.filter(std => !where.has(std.templateId)).length;
+        const dupCnt = catalog.filter(std => dupFlag(std)).length;
+        const groups = ['DB형', 'WEB형', 'WEB편집형', '이미지형']
+            .map(t => ({ type: t, list: catalog.filter(std => typeOf(std).label === t).sort((a, b) => String(a.label).localeCompare(String(b.label), 'ko')) }))
+            .filter(g => g.list.length);
+        const filterBtn = (key, label, n) => `<button type="button" data-std-filter="${key}" onclick="ProdStandardsModule._filterStdCatalog('${key}','stdAllList')"
+            style="border:1px solid var(--border-color);background:${key === 'all' ? '#1e293b' : 'var(--bg-primary)'};color:${key === 'all' ? '#fff' : 'var(--text-primary)'};border-radius:999px;padding:3px 10px;font-size:.72rem;font-weight:700;cursor:pointer;">${label} ${n}</button>`;
+        const body = `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                <input id="stdAllListSearch" class="form-input" placeholder="기준서 이름 검색" oninput="ProdStandardsModule._filterStdCatalog(document.getElementById('stdAllList').dataset.filter||'all','stdAllList')"
+                       style="width:240px;height:32px;font-size:.8rem;">
+                <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                    ${filterBtn('all', '전체', catalog.length)}${filterBtn('unlinked', '공정 미연결', unlinkedCnt)}${filterBtn('dup', '중복·유사', dupCnt)}
+                </div>
+            </div>
+            <div id="stdAllList" data-filter="all" style="display:flex;flex-direction:column;gap:12px;">
+                ${groups.map(g => `
+                <div data-std-group>
+                    <div style="font-size:.7rem;font-weight:800;color:${typeOf(g.list[0]).color};margin-bottom:5px;">${g.type} <span style="color:var(--text-muted);font-weight:600;">${g.list.length}</span></div>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:5px;">
+                    ${g.list.map(std => {
+                        const flag = dupFlag(std), locs = where.get(std.templateId) || [];
+                        const canDelete = /^custom-(upload|web|db)$/.test(kindOf(std)) && _canManageCustomStd();
+                        return `
+                        <div class="process-standard-catalog-item" data-std-unlinked="${locs.length ? 0 : 1}" data-std-dup="${flag ? 1 : 0}"
+                            data-std-name="${_esc(normName(std.label))}" onclick="${openAction(std)}"
+                            title="눌러서 미리보기 — ${_esc(std.label)}${std.desc ? ' — ' + _esc(std.desc) : ''}${locs.length ? '\n연결: ' + _esc(locs.join(', ')) : ''}"
+                            style="display:flex;align-items:center;gap:4px;min-width:0;border:1px solid ${locs.length ? 'var(--border-color)' : '#fdba74'};border-left:3px solid ${std.accent || '#2563eb'};
+                                   border-radius:6px;background:${locs.length ? 'var(--bg-primary)' : '#fff7ed'};padding:5px 4px 5px 8px;cursor:pointer;">
+                            <span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;">
+                                <span style="display:flex;align-items:center;gap:5px;min-width:0;">
+                                    <span class="material-symbols-outlined" style="font-size:15px;color:${std.accent || '#2563eb'};flex-shrink:0;">${std.icon || 'description'}</span>
+                                    <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem;font-weight:700;color:var(--text-primary);">${_esc(std.label)}</span>
+                                    ${flag === 'dup' ? chip('중복', '#fee2e2', '#b91c1c') : flag === 'similar' ? chip('유사', '#fef3c7', '#92400e') : ''}
+                                    ${locs.length ? '' : chip('미연결', '#ffedd5', '#c2410c')}
+                                </span>
+                                <span style="font-size:.66rem;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                                    ${locs.length ? _esc(locs.slice(0, 2).join(' · ')) + (locs.length > 2 ? ` 외 ${locs.length - 2}곳` : '') : '연결된 공정 없음'}
+                                </span>
+                            </span>
+                            ${iconBtn('visibility', '미리보기', '#475569', openAction(std))}
+                            ${iconBtn('edit', '편집', '#2563eb', editAction(std))}
+                            ${canDelete ? iconBtn('delete', '삭제', '#dc2626', `ProdStandardsModule._deleteFromStdList('${_jsArg(std.templateId)}')`) : ''}
+                        </div>`;
+                    }).join('')}
+                    </div>
+                </div>`).join('')}
+            </div>
+            <div style="margin-top:10px;font-size:.68rem;color:var(--text-muted);">
+                눌러서 미리보기(사용자 기준서는 '← 목록'으로 돌아옴) · ✎ 편집 · 🗑 삭제(사용자 기준서만) · ${chip('미연결', '#ffedd5', '#c2410c')} 어느 공정에도 연결되지 않음 ·
+                ${chip('중복', '#fee2e2', '#b91c1c')} 이름이 같은 기준서 · ${chip('유사', '#fef3c7', '#92400e')} 괄호 안(라인 등)만 다른 기준서
+            </div>`;
+        UIUtils.showModal(`기준서 전체 목록 (${catalog.length})`, body, `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'xl');
     }
 
     // 기준서 메뉴에서 "+ 기준서"를 누른 공정에만 추가한다 (도장(A)/(B) 연동 없음).
@@ -2696,7 +2818,7 @@ var ProdStandardsModule = (function() {
         UIUtils.showModal({
             title: def.title,
             body,
-            footer: `${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
+            footer: `${_stdListBackBtn()}${printBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
             size: 'xxxl',
             replace: true
         });
@@ -3234,11 +3356,25 @@ var ProdStandardsModule = (function() {
                 <span style="color:#94a3b8;">조회 ${stamp}</span>
             </div>`;
         const desc = def.desc ? `<p style="font-size:.84rem;line-height:1.7;margin:0 0 10px;color:var(--text-primary);">${_esc(def.desc)}</p>` : '';
-        const tableHtml = table && table.rows.length
-            ? _buildDbGroupedTableHtml(table)
+        // 행이 많으면 표를 좌우 2단(가로형)으로 나눠 한눈에 보이게 한다.
+        const halves = table && table.rows.length ? _dbStdSplitHalves(table) : null;
+        const tableHtml = halves
+            ? (halves.length > 1
+                ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start;">${halves.map(h => _buildDbGroupedTableHtml(h)).join('')}</div>`
+                : _buildDbGroupedTableHtml(table))
             : `<div style="min-height:160px;display:flex;align-items:center;justify-content:center;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;">
                    ${table ? '조건에 맞는 데이터가 없습니다.' : '조회 조건이 설정되지 않았습니다.'}
                </div>`;
+        const docHeader = `<div style="margin-bottom:12px;">${_colorGlossDocHeaderHtml(_customDbDoc(def), true, {
+            onDoc: k => `ProdStandardsModule._saveCustomDbDoc('${_jsArg(id)}','${k}',this.value)`,
+            onSign: r => `ProdStandardsModule._saveCustomDbSign('${_jsArg(id)}','${r}',this.value)`,
+            signId: r => `dbSign_${r}`
+        })}</div>`;
+        const printBtn = halves
+            ? `<button class="btn btn-outline btn-sm" onclick="ProdStandardsModule._printCustomDbStd('${_jsArg(id)}')" style="display:inline-flex;align-items:center;gap:6px;">
+                   <span class="material-symbols-outlined" style="font-size:15px;">print</span>인쇄 (A3)
+               </button>`
+            : '';
         const editBtn = _processStandardMoveEdit
             ? `<button class="btn btn-primary btn-sm" onclick="ProdStandardsModule._openCustomDbStdEditor('${_jsArg(id)}')"
                    style="display:inline-flex;align-items:center;gap:6px;background:#7c3aed;border-color:#7c3aed;">
@@ -3248,11 +3384,114 @@ var ProdStandardsModule = (function() {
         // replace: 편집 창에서 넘어올 때 이전 창이 스택에 쌓여 닫기를 눌러도 편집 창이 다시 뜨는 것을 막는다.
         UIUtils.showModal({
             title: def.title,
-            body: `<div>${desc}${info}${tableHtml}</div>`,
-            footer: `${editBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
+            body: `<div>${docHeader}${desc}${info}${tableHtml}</div>`,
+            footer: `${_stdListBackBtn()}${printBtn}${editBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`,
             size: 'xl',
             replace: true
         });
+    }
+
+    // ── DB형 기준서: 문서 머리글(다른 기준서와 같은 칸)·2단 표·A3 인쇄 ──
+    function _customDbDoc(def) {
+        return { docNo: '', date: '', title: '작업기준표', subtitle: def.title || '', writer: '', reviewer: '', approver: '', ...(def.doc || {}) };
+    }
+
+    function _saveCustomDbDoc(id, field, value) {
+        const def = _customStdDefs.find(d => d.id === id);
+        if (!def || !['docNo', 'date', 'title', 'subtitle', 'writer', 'reviewer', 'approver'].includes(field)) return;
+        def.doc = { ..._customDbDoc(def), [field]: String(value || '').trim() };
+        return _saveCustomStdDefs().catch(() => UIUtils.toast('문서 머리글 저장에 실패했습니다.', 'error'));
+    }
+
+    function _saveCustomDbSign(id, role, value) {
+        const raw = String(value || '').trim();
+        let name = raw;
+        if (raw && typeof ApprovalUtils !== 'undefined') {
+            const u = ApprovalUtils.findUserByName(raw);
+            if (u) name = String(u.displayName || u.name || u.username || raw);
+            else UIUtils.toast(`'${raw}' 사용자를 찾을 수 없습니다. 목록에서 선택하세요.`, 'warning');
+        }
+        const box = document.getElementById('dbSign_' + role);
+        if (box) {
+            const inp = box.querySelector('input');
+            if (inp) inp.value = name;
+            const seal = box.querySelector('.cg-seal');
+            if (seal) seal.innerHTML = _cgSignInner(name);
+        }
+        return _saveCustomDbDoc(id, role, name);
+    }
+
+    // 행이 12행 이상이면 좌우 2단으로 나눈다. 가능하면 1차 묶음(제조사 등) 경계에서 자르고,
+    // 묶음이 너무 크면 중간에서 잘라 오른쪽 표에 묶음 이름을 다시 보여 준다.
+    function _dbStdSplitHalves(table) {
+        const n = table.rows.length;
+        if (n < 12) return [table];
+        const mid = Math.ceil(n / 2);
+        let cut = mid;
+        if (table.groupCols) {
+            const bounds = [];
+            for (let i = 1; i < n; i++) if (table.rows[i][0] !== table.rows[i - 1][0]) bounds.push(i);
+            const near = bounds.filter(b => Math.abs(b - mid) <= Math.max(2, Math.round(n * 0.1)));
+            if (near.length) cut = near.sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid))[0];
+        }
+        return [{ ...table, rows: table.rows.slice(0, cut) }, { ...table, rows: table.rows.slice(cut) }];
+    }
+
+    function _dbStdPrintTableHtml(table) {
+        const gc = table.groupCols || 0;
+        const rows = table.rows;
+        const span = rows.map(() => Array(gc).fill(0));
+        for (let c = 0; c < gc; c++) {
+            let start = 0;
+            for (let i = 1; i <= rows.length; i++) {
+                const same = i < rows.length && rows[i].slice(0, c + 1).join('\u0001') === rows[start].slice(0, c + 1).join('\u0001');
+                if (!same) { span[start][c] = i - start; start = i; }
+            }
+        }
+        return `<table class="cg-tbl"><thead><tr>${table.headers.map((h, i) => `<th${i < gc ? ' class="g"' : ''}>${_esc(h)}</th>`).join('')}</tr></thead>
+            <tbody>${rows.map((row, ri) => `<tr>${row.map((cell, ci) => ci < gc
+                ? (span[ri][ci] ? `<td rowspan="${span[ri][ci]}" class="car">${_esc(cell || '미지정')}</td>` : '')
+                : `<td class="l">${_esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    }
+
+    function _printCustomDbStd(id) {
+        const def = _customStdDefs.find(d => d.id === id);
+        if (!def) return;
+        const q = def.dbQuery || {};
+        const table = _webStdBuildDbTable(q.source, q.fields || [], q.keyword, q.groupBy, q.excludes);
+        if (!table || !table.rows.length) { UIUtils.toast('인쇄할 기준값이 없습니다.', 'warning'); return; }
+        const halves = _dbStdSplitHalves(table);
+        const doc = _customDbDoc(def);
+        const win = window.open('', '_blank');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(doc.title)} - ${_esc(doc.subtitle)}</title>
+            <style>
+                @page { size: A3 landscape; margin: 8mm; }
+                * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                html,body { margin:0; padding:0; background:#fff; }
+                body { font-family:'Malgun Gothic','Inter',sans-serif; color:#111; padding:2.2vh 1.6vw 7.5vh; height:100vh; display:flex; flex-direction:column; }
+                .cg-head { margin-bottom:2.2vh; font-size:1.05vw; }
+                .cg-desc { margin:0 0 1vh; font-size:.85vw; color:#334155; }
+                .cg-wrap { flex:1; min-height:0; display:grid; grid-template-columns:${halves.length > 1 ? '1fr 1fr' : '1fr'}; gap:1.2vw; align-items:start; }
+                .cg-tbl { width:100%; border-collapse:collapse; table-layout:auto; font-size:${table.rows.length > 60 ? '.68vw' : '.8vw'}; }
+                .cg-tbl th, .cg-tbl td { border:1px solid #475569; padding:.25vh .5vw; text-align:center; vertical-align:middle; }
+                .cg-tbl th { background:#e2e8f0; font-weight:800; }
+                .cg-tbl th.g { background:#ddd6fe; }
+                .cg-tbl td.l { text-align:left; }
+                .cg-tbl td.car { background:#f1f5f9; font-weight:800; }
+                .cg-tbl thead { display:table-header-group; }
+                .cg-tbl tr { break-inside:avoid; page-break-inside:avoid; }
+                .cg-note { margin-top:.8vh; font-size:.8vw; color:#475569; }
+            </style></head><body>
+            <div class="cg-head">${_colorGlossDocHeaderHtml(doc, false)}</div>
+            ${def.desc ? `<p class="cg-desc">${_esc(def.desc)}</p>` : ''}
+            <div class="cg-wrap">${halves.map(h => _dbStdPrintTableHtml(h)).join('')}</div>
+            <div class="cg-note">${_esc(_webStdDbSources()[q.source]?.label || '')} 실시간 조회 ${table.rows.length}건 · 출력일 ${UIUtils.today()}</div>
+            </body></html>`);
+        win.document.close();
+        win.focus();
+        if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
     }
 
     function _openCustomDbStdEditor(id) {
@@ -3324,7 +3563,7 @@ var ProdStandardsModule = (function() {
                        </div>
                    </div>`;
             UIUtils.showModal(def.title, body,
-                `${editBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`, 'xl');
+                `${_stdListBackBtn()}${editBtn}<button class="btn btn-secondary btn-sm" onclick="UIUtils.closeModal()">닫기</button>`, 'xl');
         });
     }
 
@@ -4934,6 +5173,11 @@ var ProdStandardsModule = (function() {
                             기준서 현황
                         </h3>
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <button class="btn btn-sm btn-outline" onclick="ProdStandardsModule._openStandardCatalogList()"
+                                style="display:flex;align-items:center;gap:4px;font-size:11px;" title="등록된 모든 기준서를 한 화면에서 조회">
+                                <span class="material-symbols-outlined" style="font-size:14px;">list_alt</span>
+                                기준서 목록
+                            </button>
                             ${_processStandardMoveEdit && _canManageCustomStd() ? `<button class="btn btn-sm btn-outline" onclick="ProdStandardsModule._addProcessStandardProcess()"
                                 style="display:flex;align-items:center;gap:4px;font-size:11px;">
                                 <span class="material-symbols-outlined" style="font-size:14px;">add</span>
@@ -14804,6 +15048,9 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _saveCustomStandardEdit,
         _deleteCustomStandard,
         _filterStdCatalog,
+        _openStandardCatalogList,
+        _previewFromStdList,
+        _deleteFromStdList,
         _removeProcessStandardByTemplate,
         getProcessStandardCatalog,
         _removeCommonProcessStandardMenuItem,
@@ -14853,6 +15100,9 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _dbQueryAddExclude,
         _dbQueryRemoveExclude,
         _openCustomDbStdViewer,
+        _saveCustomDbDoc,
+        _saveCustomDbSign,
+        _printCustomDbStd,
         _openCustomDbStdEditor,
         _saveCustomDbStd,
         _webStdOpenDbPicker,
