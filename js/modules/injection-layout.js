@@ -1398,10 +1398,10 @@ var InjectionLayoutModule = (function () {
                 ${defs}${lines}</svg>`;
         }
 
-        /* A4 가로(297×210mm, 96dpi) 용지에서 화면 미리보기와 같은 비율로 축소.
+        /* A3 가로(420×297mm, 96dpi) 용지에서 화면 미리보기와 같은 비율로 축소.
            세로는 제목(아래 끝 11%)과 하단 로고(위 끝 88%) 사이 74%만 쓴다 — 넘으면 맨 아래 칸이 로고에 가린다. */
-        const PRINT_SCALE = Math.min(297 / 25.4 * 96 * 0.88 / CANVAS_W,
-                                     210 / 25.4 * 96 * 0.74 / CANVAS_H).toFixed(4);
+        const PRINT_SCALE = Math.min(420 / 25.4 * 96 * 0.88 / CANVAS_W,
+                                     297 / 25.4 * 96 * 0.74 / CANVAS_H).toFixed(4);
 
         /* 현재 날짜 */
         const today = new Date().toLocaleDateString('ko-KR',
@@ -1425,8 +1425,8 @@ var InjectionLayoutModule = (function () {
     padding:10px 12px 16px;
     min-height:100vh;
   }
-  /* A4 가로 한 장에 테두리까지 맞춘다. 다른 용지를 골라도 같은 비율로 축소된다. */
-  @page { size:A4 landscape; margin:0; }
+  /* A3 가로 한 장에 테두리까지 맞춘다. 다른 용지를 골라도 같은 비율로 축소된다. */
+  @page { size:A3 landscape; margin:0; }
   .print-paper {
     position:relative;
     width:min(96vw, calc((100vh - 110px) * 297 / 210), 1587px);
@@ -1491,12 +1491,12 @@ var InjectionLayoutModule = (function () {
   }
   .btn-print:hover { background:#0e7490; }
   @media print {
-    html, body { width:297mm; height:210mm; background:#fff !important; overflow:hidden; }
+    html, body { width:420mm; height:297mm; background:#fff !important; overflow:hidden; }
     body { padding:0; display:block; min-height:0; zoom:1 !important; }
     .no-print { display:none !important; }
     .print-paper {
-      width:297mm !important; height:210mm !important;
-      min-width:297mm !important; min-height:210mm !important;
+      width:420mm !important; height:297mm !important;
+      min-width:420mm !important; min-height:297mm !important;
       box-shadow:none !important; page-break-after:avoid; break-after:avoid;
     }
     #scaleWrap {
