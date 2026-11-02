@@ -3402,9 +3402,10 @@ var InjectionWarehouseModule = (function() {
         const _renderCols = list => {
             if (!list.length) return '';
             const total = list.length;
-            // 품명을 한 줄로 보이게 하려면 카드 폭이 필요하다 — 카드 최소 폭 520px 기준으로 열 수를 정한다(최대 3열).
+            // 품명을 한 줄로 보이게 하려면 카드 폭이 필요하다 — 카드 폭 CARD_W 기준으로 열 수를 정한다(최대 3열).
+            const CARD_W = 430;
             const wide = tilesEl.clientWidth || 1560;
-            const COLS = Math.max(1, Math.min(total, 3, Math.floor(wide / 520)));
+            const COLS = Math.max(1, Math.min(total, 3, Math.floor((wide + 12) / (CARD_W + 12))));
             const cols = Array.from({ length: COLS }, () => []);
             const heights = Array(COLS).fill(0);
             for (const [carModel, items] of list) {
@@ -3413,7 +3414,7 @@ var InjectionWarehouseModule = (function() {
                 heights[minIdx] += items.length + 1; // +1: 헤더/합계 행 높이 보정
             }
             return `<div style="display:flex; gap:12px; align-items:flex-start;">` + cols.map(colCards => `
-                <div style="flex:1; min-width:0; display:flex; flex-direction:column;">
+                <div style="flex:0 1 ${CARD_W}px; width:${CARD_W}px; min-width:0; display:flex; flex-direction:column;">
                     ${colCards.map(([carModel, items]) => _buildCarCard(carModel, items)).join('')}
                 </div>
             `).join('') + `</div>`;
