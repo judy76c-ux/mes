@@ -8219,14 +8219,13 @@ var ProdStandardsModule = (function() {
                 <div>
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
                         <label class="form-label" style="margin:0;">사진 (첫 번째가 대표, 두 번째는 흐름도에 겹쳐 표시)</label>
-                        <label class="btn btn-outline btn-sm" style="margin-left:auto;cursor:pointer;">
-                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">add_a_photo</span> 사진 추가
-                            <input type="file" accept="image/*" multiple style="display:none;" onchange="ProdStandardsModule.addPfStationPhotos(this)">
-                        </label>
+                        <button type="button" class="btn btn-outline btn-sm" style="margin-left:auto;" onclick="ProdStandardsModule.pastePfStationFromClipboard()">
+                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">content_paste</span> 클립보드 사진 붙여넣기
+                        </button>
                     </div>
-                    <div id="pfStationPaste" tabindex="0" onpaste="ProdStandardsModule.pastePfStationPhoto(event)" style="border:1.5px dashed var(--border-color);border-radius:8px;padding:8px;outline:none;">
+                    <div id="pfStationPaste" tabindex="0" style="border:1.5px dashed var(--border-color);border-radius:8px;padding:8px;outline:none;">
                         <div id="pfStationPhotos" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">${_pfEditPhotosHtml()}</div>
-                        <div style="font-size:.72rem;color:var(--text-muted);text-align:center;margin-top:6px;">이 영역을 클릭한 뒤 Ctrl+V로 캡처 사진을 붙여넣을 수 있습니다.</div>
+                        <div style="font-size:.72rem;color:var(--text-muted);text-align:center;margin-top:6px;">사진을 캡처(Win+Shift+S)하거나 복사한 뒤, 이 창에서 Ctrl+V 하면 추가됩니다.</div>
                     </div>
                 </div>
             </div>`, `
@@ -8264,6 +8263,42 @@ var ProdStandardsModule = (function() {
         if (!files.length) return;
         event.preventDefault();
         _pfUploadPhotoFiles(files);
+    }
+
+    // 세부공정 사진 창이 열려 있는 동안에는 창 어디서든 Ctrl+V로 클립보드 사진을 넣는다 (글자 붙여넣기는 그대로)
+    document.addEventListener('paste', event => {
+        if (!_pfEdit || !document.getElementById('pfStationPaste')) return;
+        pastePfStationPhoto(event);
+    });
+
+    // 「클립보드 사진 붙여넣기」 버튼: 브라우저가 클립보드 읽기를 허용하면 바로 넣고,
+    // http 서버처럼 막혀 있으면 사진 영역을 강조하고 Ctrl+V를 안내한다.
+    async function pastePfStationFromClipboard() {
+        const box = document.getElementById('pfStationPaste');
+        const askCtrlV = () => {
+            if (box) {
+                box.focus();
+                box.style.borderColor = 'var(--accent-blue)';
+                setTimeout(() => { box.style.borderColor = ''; }, 2000);
+            }
+            UIUtils.toast('지금 Ctrl+V를 누르면 클립보드 사진이 추가됩니다.', 'info');
+        };
+        if (!(navigator.clipboard && navigator.clipboard.read)) { askCtrlV(); return; }
+        try {
+            const items = await navigator.clipboard.read();
+            const files = [];
+            for (const item of items) {
+                const type = item.types.find(t => t.startsWith('image/'));
+                if (type) {
+                    const blob = await item.getType(type);
+                    files.push(new File([blob], `clipboard.${type.split('/')[1] || 'png'}`, { type }));
+                }
+            }
+            if (!files.length) { UIUtils.toast('클립보드에 사진이 없습니다. 사진을 캡처하거나 복사한 뒤 다시 누르세요.', 'warning'); return; }
+            _pfUploadPhotoFiles(files);
+        } catch (e) {
+            askCtrlV();
+        }
     }
 
     function movePfStationPhoto(i, dir) {
@@ -15301,6 +15336,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         openProcessFlowStationModal,
         addPfStationPhotos,
         pastePfStationPhoto,
+        pastePfStationFromClipboard,
         movePfStationPhoto,
         removePfStationPhoto,
         saveProcessFlowStationCard,
