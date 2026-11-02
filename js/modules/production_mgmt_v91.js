@@ -38207,7 +38207,8 @@ var ProdEquipmentModule = (function() {
                     <h4 style="margin:0;font-size:1.55rem;font-weight:900;letter-spacing:.04em;text-decoration:underline;text-underline-offset:4px;">
                         ${year}년도 도장팀 급기 FILTER 교체계획/실적
                     </h4>
-                    <p style="margin:6px 0 0;font-size:.78rem;color:var(--text-muted);">범례: 계획 ○, 실적 V, 날짜기록</p>
+                    <p style="margin:6px 0 0;font-size:.78rem;color:var(--text-muted);">범례: 계획 ○, 실적 V, 날짜기록 · 빈 칸도 눌러 조기 교체 입력 가능 (다음 계획 <s>○</s> = 앞당겨 완료)</p>
+                    <style>.sf-cell:hover { outline:2px solid #0891b2; outline-offset:-2px; background:#ecfeff !important; }</style>
                     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
                         <button type="button" class="btn btn-sm btn-outline"
                             onclick="ProdStandardsModule.openCustomStandardByTitle('도장라인 급기 필터 사양')"
@@ -38284,10 +38285,16 @@ var ProdEquipmentModule = (function() {
                             ${months.map(m => {
                                 const rec = byKey[`${r.key}_${m}`];
                                 const planned = r.planMonths.includes(m);
-                                return `<td onclick="ProdEquipmentModule.openSupplyFilterModal('${r.key}', ${m})"
-                                    style="border:1px solid #111827;text-align:center;vertical-align:middle;cursor:pointer;background:${rec ? '#f0fdf4' : '#fff'};height:22px;padding:1px 2px;line-height:1;">
-                                    <div style="font-size:.88rem;line-height:1;color:${rec ? 'var(--accent-green)' : '#111827'};">${rec ? 'V' : planned ? '○' : ''}</div>
-                                    ${rec ? `<div style="font-size:.55rem;color:var(--text-muted);line-height:1;margin-top:1px;">${_esc((rec.date||'').slice(5))}</div>` : ''}
+                                // 계획보다 앞당겨 교체: 계획월 직전 주기 안(계획월 제외)에 실적이 있으면 그 ○는 조기 교체로 처리된 것으로 표시
+                                const early = !rec && planned ? _supplyFilterEarlyMonth(r, m, byKey) : 0;
+                                const tip = rec ? `${rec.date || ''} 교체 · 클릭하여 수정`
+                                    : early ? `${early}월에 앞당겨 교체함 · 클릭하여 입력`
+                                    : planned ? '계획월 · 클릭하여 실적 입력' : '계획 외 월 · 클릭하여 조기/추가 교체 입력';
+                                return `<td class="sf-cell" title="${_esc(tip)}" onclick="ProdEquipmentModule.openSupplyFilterModal('${r.key}', ${m})"
+                                    style="border:1px solid #111827;text-align:center;vertical-align:middle;cursor:pointer;background:${rec ? (planned ? '#f0fdf4' : '#ecfeff') : '#fff'};height:22px;padding:1px 2px;line-height:1;">
+                                    <div style="font-size:.88rem;line-height:1;color:${rec ? 'var(--accent-green)' : early ? '#94a3b8' : '#111827'};${early ? 'text-decoration:line-through;' : ''}">${rec ? 'V' : planned ? '○' : ''}</div>
+                                    ${rec ? `<div style="font-size:.55rem;color:var(--text-muted);line-height:1;margin-top:1px;">${_esc((rec.date||'').slice(5))}${planned ? '' : ' <b style="color:#0e7490;">조기</b>'}</div>`
+                                        : early ? `<div style="font-size:.52rem;color:#0e7490;line-height:1;margin-top:1px;">${early}월 완료</div>` : ''}
                                 </td>`;
                             }).join('')}
                         </tr>`;
@@ -38295,6 +38302,16 @@ var ProdEquipmentModule = (function() {
                 </tbody>
             </table>
         </div>`;
+    }
+
+    // 계획월 m의 ○를 대신한 조기 교체 실적월(계획월 직전 주기 안, 계획 외 월). 없으면 0
+    function _supplyFilterEarlyMonth(item, m, byKey) {
+        const cycle = parseInt(String(item.cycle || ''), 10) || 0;
+        for (let e = m - 1; e >= 1 && e > m - cycle; e--) {
+            if (item.planMonths.includes(e)) break;
+            if (byKey[`${item.key}_${e}`]) return e;
+        }
+        return 0;
     }
 
     function _supplyFilterItem(key) {
@@ -38343,6 +38360,7 @@ var ProdEquipmentModule = (function() {
         <div style="padding:10px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);margin-bottom:12px;">
             <div style="font-weight:900;white-space:pre-line;">${_esc(item.grade)} / ${_esc(item.section).replace(/\n/g,' ')} ${_esc(item.position || '')}</div>
             <div style="font-size:.78rem;color:var(--text-muted);margin-top:3px;">교체주기 ${_esc(item.cycle)} · 계획월 ${item.planMonths.map(m=>`${m}월`).join(', ') || '-'}</div>
+            ${item.planMonths.includes(Number(month)) ? '' : `<div style="font-size:.78rem;color:#0e7490;font-weight:700;margin-top:4px;">${month}월은 계획월이 아닙니다 — 조기/추가 교체로 기록되며, 다음 계획월 ○는 완료로 표시됩니다.</div>`}
         </div>
         <div class="form-row">
             <div class="form-group"><label class="form-label">실시일</label>
