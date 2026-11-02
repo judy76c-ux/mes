@@ -16,6 +16,7 @@ var RobotPgStdModule = (function () {
     let _container = null;
     let _dirty     = false;
     let _merge     = true;  // 엑셀처럼 셀 합치기 (끄면 빈 칸까지 한 칸씩 편집)
+    let _editMode  = false; // 프로그램 수정 모드 (끄면 보기 전용 — 실수로 셀을 고치지 않게)
 
     // ── 기본 데이터 ─────────────────────────────────────────────────────
     function _defaultData() {
@@ -202,6 +203,7 @@ var RobotPgStdModule = (function () {
 
         const isA = _line === 'A';
         const nRobot = isA ? 6 : 4;
+        const ed = _editMode;
 
         _container.innerHTML = `
         <div class="fade-in-up">
@@ -212,22 +214,29 @@ var RobotPgStdModule = (function () {
                     <div style="display:flex;align-items:center;gap:10px;">
                         <span class="material-symbols-outlined" style="font-size:24px;color:#7c3aed;">precision_manufacturing</span>
                         <div style="font-size:1rem;font-weight:800;color:var(--text-primary);">로봇 프로그램 기준서</div>
-                        <span style="font-size:.74rem;color:var(--text-muted);">점선 칸은 눌러서 수정 · 결재는 이름을 골라 서명</span>
+                        <span style="font-size:.74rem;color:var(--text-muted);">${ed
+                            ? '점선 칸은 눌러서 수정 · 결재는 이름을 골라 서명'
+                            : '보기 전용 — 고치려면 「프로그램 수정」을 누르세요'}</span>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                        <button class="btn btn-primary btn-sm" onclick="RobotPgStdModule.addRow()">
-                            <span class="material-symbols-outlined">add</span> 행 추가
+                        <button class="btn ${ed ? 'btn-primary' : 'btn-outline'} btn-sm" onclick="RobotPgStdModule.toggleEditMode()"
+                            title="${ed ? '수정을 마치고 보기 전용으로 돌아갑니다 (자동 저장)' : '표·머리글·개정이력을 고칠 수 있게 합니다'}"
+                            style="${ed ? 'background:#f59e0b;border-color:#f59e0b;color:#fff;' : ''}">
+                            <span class="material-symbols-outlined">${ed ? 'check' : 'edit'}</span> ${ed ? '수정 완료' : '프로그램 수정'}
                         </button>
+                        ${ed ? `<button class="btn btn-primary btn-sm" onclick="RobotPgStdModule.addRow()">
+                            <span class="material-symbols-outlined">add</span> 행 추가
+                        </button>` : ''}
                         <button class="btn btn-outline btn-sm" onclick="RobotPgStdModule.printDoc()" title="현재 탭(${isA ? 'A' : 'B'}라인) 기준서를 A3 가로 한 장으로 인쇄">
                             <span class="material-symbols-outlined">print</span> 인쇄 (A3)
                         </button>
-                        <button class="btn btn-secondary btn-sm" onclick="RobotPgStdModule.saveNow()" id="rpsSaveBtn"
+                        ${ed ? `<button class="btn btn-secondary btn-sm" onclick="RobotPgStdModule.saveNow()" id="rpsSaveBtn"
                             style="${_dirty ? '' : 'opacity:.55;'}">
                             <span class="material-symbols-outlined">save</span> 저장
-                        </button>
+                        </button>` : ''}
                     </div>
                 </div>
-                ${_docHeaderHtml(true)}
+                ${_docHeaderHtml(ed, true)}
             </div>
 
             <!-- 탭 -->
@@ -252,13 +261,14 @@ var RobotPgStdModule = (function () {
             <div style="display:flex;align-items:center;gap:14px;padding:8px 4px;font-size:.72rem;color:var(--text-muted);">
                 <span><span style="display:inline-block;width:10px;height:10px;background:rgba(14,165,233,.18);border-radius:2px;margin-right:4px;vertical-align:middle;"></span>Spindle 회전수 (기준 ± 50)</span>
                 <span><span style="color:#ef4444;font-weight:700;">X</span> = 해당없음</span>
+                ${ed ? `<span style="color:#b45309;font-weight:700;">✎ 수정 모드</span>
                 <span>셀 클릭 → 직접 편집 &nbsp;|&nbsp; 행 끝 🗑 = 삭제</span>
                 <button type="button" onclick="RobotPgStdModule.toggleMerge()"
                     style="border:1px solid var(--border-color);background:${_merge ? '#1e293b' : 'var(--bg-primary)'};color:${_merge ? '#fff' : 'var(--text-primary)'};
                            border-radius:999px;padding:2px 10px;font-size:.72rem;font-weight:700;cursor:pointer;"
                     title="합쳐진 칸 아래 빈 칸에 값을 넣으려면 셀 나누기로 바꾸세요">
                     ${_merge ? '셀 합치기 ON' : '셀 나누기 (빈 칸 편집)'}
-                </button>
+                </button>` : ''}
                 <span style="margin-left:auto;color:var(--accent-blue);font-weight:700;" id="rpsDirtyBadge"
                     style="display:${_dirty ? 'block' : 'none'};">
                     ${_dirty ? '● 저장되지 않은 변경사항' : ''}
@@ -266,7 +276,7 @@ var RobotPgStdModule = (function () {
             </div>
 
             <!-- 테이블 래퍼 -->
-            <div style="overflow-x:auto;border-radius:10px;border:1px solid var(--border-color);background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.06);">
+            <div style="overflow-x:auto;border-radius:10px;border:${ed ? '2px solid #f59e0b' : '1px solid var(--border-color)'};background:#fff;box-shadow:0 1px 3px rgba(15,23,42,.06);">
                 ${_renderTable(nRobot)}
             </div>
 
@@ -304,6 +314,7 @@ var RobotPgStdModule = (function () {
         .rps-tbl tr.g-head td { border-top:2px solid #64748b; }
         .rps-tbl tr.p-head td { border-top:1px solid #cbd5e1; }
         .rps-tbl tbody tr:hover td { background:#eef2ff !important; }
+        .rps-tbl.ro td { cursor:default; }
         .rps-tbl td.del { text-align:center; padding:0 2px; cursor:default; }
         .rps-tbl td.del button { background:none; border:none; cursor:pointer; padding:2px 4px; color:#cbd5e1; border-radius:4px; }
         .rps-tbl tr:hover td.del button { color:#ef4444; }
@@ -326,7 +337,7 @@ var RobotPgStdModule = (function () {
 
         let th = `
         <style>${RPS_CSS}</style>
-        <table class="rps-tbl" style="min-width:${isA ? 1700 : 1400}px;">
+        <table class="rps-tbl${_editMode ? '' : ' ro'}" style="min-width:${isA ? 1700 : 1400}px;">
         <colgroup>
             <col style="width:84px;"><col style="width:110px;">
             ${robots.map(() => isA
@@ -385,10 +396,10 @@ var RobotPgStdModule = (function () {
                 th += cell(row, idx, r + 's', 'sp');
                 if (!isA) th += cell(row, idx, r + 'd', 'sp');
             });
-            th += `<td class="del">
+            th += `<td class="del">${_editMode ? `
                 <button title="행 삭제" onclick="RobotPgStdModule.deleteRow('${row.id}')">
                     <span class="material-symbols-outlined" style="font-size:15px;">delete</span>
-                </button>
+                </button>` : ''}
             </td></tr>`;
         });
         th += '</tbody>';
@@ -418,6 +429,9 @@ var RobotPgStdModule = (function () {
     // 편집 가능 td
     function _editableTd(row, field, val, cls, rowspan) {
         const v = (val == null || val === '') ? '' : String(val);
+        if (!_editMode) {
+            return `<td class="${cls || ''}${v === 'X' ? ' x' : ''}"${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}>${_cellHtml(v)}</td>`;
+        }
         return `<td data-id="${row.id}" data-field="${field}" class="${cls || ''}${v === 'X' ? ' x' : ''}"${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}
                     onclick="RobotPgStdModule.startEdit(this,'${row.id}','${field}')"
                     title="클릭하여 편집">${_cellHtml(v)}</td>`;
@@ -432,9 +446,9 @@ var RobotPgStdModule = (function () {
                 <div style="font-size:.75rem;font-weight:700;color:var(--text-muted);letter-spacing:.06em;text-transform:uppercase;">
                     개정 이력
                 </div>
-                <button class="btn btn-secondary btn-sm" onclick="RobotPgStdModule.addHistory()">
+                ${_editMode ? `<button class="btn btn-secondary btn-sm" onclick="RobotPgStdModule.addHistory()">
                     <span class="material-symbols-outlined" style="font-size:14px;">add</span> 이력 추가
-                </button>
+                </button>` : ''}
             </div>
             <table style="width:100%;border-collapse:collapse;font-size:.78rem;">
                 <thead>
@@ -452,10 +466,10 @@ var RobotPgStdModule = (function () {
                         <td style="padding:5px 10px;text-align:center;border:1px solid var(--border-color);font-family:monospace;">${_esc(h.date)}</td>
                         <td style="padding:5px 10px;border:1px solid var(--border-color);">${_esc(h.content)}</td>
                         <td style="padding:5px 10px;text-align:center;border:1px solid var(--border-color);">
-                            <button onclick="RobotPgStdModule.deleteHistory(${i})"
+                            ${_editMode ? `<button onclick="RobotPgStdModule.deleteHistory(${i})"
                                 style="background:none;border:none;cursor:pointer;color:#ef4444;">
                                 <span class="material-symbols-outlined" style="font-size:14px;">delete</span>
-                            </button>
+                            </button>` : ''}
                         </td>
                     </tr>`).join('')
                 : '<tr><td colspan="4" style="padding:10px;text-align:center;color:var(--text-muted);border:1px solid var(--border-color);">이력이 없습니다.</td></tr>'}
@@ -466,6 +480,7 @@ var RobotPgStdModule = (function () {
 
     // ── 인라인 편집 ──────────────────────────────────────────────────────
     function startEdit(tdEl, rowId, field) {
+        if (!_editMode) return;
         // 이미 input이 있으면 무시
         if (tdEl.querySelector('input')) return;
 
@@ -683,6 +698,19 @@ var RobotPgStdModule = (function () {
         _renderAll();
     }
 
+    // 프로그램 수정 모드: 켜야 셀·머리글·개정이력을 고칠 수 있다. 끌 때는 셀 합치기를 되돌리고 저장한다.
+    async function toggleEditMode() {
+        // 편집 중인 입력칸이 있으면 먼저 반영(blur → commitEdit / onchange)
+        const active = document.activeElement;
+        if (active && _container && _container.contains(active)) active.blur();
+        _editMode = !_editMode;
+        if (!_editMode) {
+            _merge = true;
+            if (_dirty) { await _save(); UIUtils.toast('수정 내용이 저장되었습니다.', 'success'); }
+        }
+        _renderAll();
+    }
+
     function setLine(line) {
         if (_dirty) { _save(); }
         _line = line;
@@ -784,6 +812,7 @@ var RobotPgStdModule = (function () {
         render,
         setLine,
         toggleMerge,
+        toggleEditMode,
         printDoc,
         setDocField,
         setSign,
