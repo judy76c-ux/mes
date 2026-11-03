@@ -2643,7 +2643,9 @@ var LaserWorkModule = (function() {
     async function openAddModal(prefill) {
         // 대기품 목록에 수기 등록 재고까지 반영되도록, 모달을 열기 전에 로드를 보장한다.
         try {
-            if (typeof LaserStandbyModule !== 'undefined' && LaserStandbyModule.ensureManualOverridesLoadedForWork) {
+            if (typeof LaserStandbyModule !== 'undefined' && LaserStandbyModule.reloadSourcesForWork) {
+                await LaserStandbyModule.reloadSourcesForWork();
+            } else if (typeof LaserStandbyModule !== 'undefined' && LaserStandbyModule.ensureManualOverridesLoadedForWork) {
                 await LaserStandbyModule.ensureManualOverridesLoadedForWork();
             }
         } catch (e) { /* 무시 — 실패해도 도장 작업일지 기준 목록은 정상 표시 */ }
@@ -6664,6 +6666,7 @@ var LaserStandbyModule = (function() {
 
     async function _initStandbyView() {
         _bindCacheWarmRefreshOnce();
+        _startAutoRefresh();
         if (!_requiredStoresReady()) {
             _renderNotReadyState();
         }
@@ -7226,6 +7229,18 @@ var LaserStandbyModule = (function() {
     }
 
     // 레이져 작업 등록(LaserWorkModule) 화면에서 수기 등록 재고를 대기품 목록에 반영하기 위해 사용
+    // 레이저 작업 등록 창을 열 때: 다른 기기가 방금 등록한 작업까지 반영되도록 서버에서 다시 받는다.
+    // 네트워크가 느리면 창이 늦게 뜨지 않게 일정 시간 뒤에는 현재 캐시로 진행한다.
+    async function reloadSourcesForWork(timeoutMs = 4000) {
+        let timedOut = false;
+        await Promise.race([
+            _reloadStandbySources(),
+            new Promise(resolve => setTimeout(() => { timedOut = true; resolve(); }, timeoutMs))
+        ]);
+        if (timedOut) await ensureManualOverridesLoadedForWork();
+        else _autoRefreshLastAt = Date.now();
+    }
+
     async function ensureManualOverridesLoadedForWork() {
         await _ensureHistoryResetsLoaded();
         await _ensureUnmatchedActionsLoaded();
@@ -11233,7 +11248,8 @@ var LaserStandbyModule = (function() {
         _initStandbyView();
     }
 
-    async function refresh() {
+    // 서버에서 대기 재고 원본(도장/레이저 작업·제품·사출자재)과 CONFIG 수기 보정을 다시 받는다.
+    async function _reloadStandbySources() {
         await Promise.allSettled(_REQUIRED_STORES.map(s => Storage.refresh(s)));
         await _ensureManualOverridesLoaded(true);
         await _ensureHistoryResetsLoaded(true);
@@ -11241,8 +11257,72 @@ var LaserStandbyModule = (function() {
         await _ensureConfirmCutoverLoaded();
         await _ensureInboundConfirmLoaded(true);
         await _ensureStocktakeLogLoaded(true);
+    }
+
+    async function refresh() {
+        await _reloadStandbySources();
+        _autoRefreshLastAt = Date.now();
         renderAll();
         UIUtils.toast('재고 현황을 새로고침했습니다.', 'info');
+    }
+
+    // ── 자동 갱신: 다른 기기에서 등록한 레이저 작업·도장 입고를 반영 ──
+    // 대기 화면이 열려 있는 동안 주기적으로, 그리고 다른 창/탭에서 돌아왔을 때 서버에서 다시 받는다.
+    // 모달 입력 중이거나 화면의 입력칸에 포커스가 있으면 이번 회차는 건너뛴다.
+    const _AUTO_REFRESH_MS = 45000;
+    const _AUTO_REFRESH_ON_RETURN_MIN_MS = 10000;
+    let _autoRefreshTimer = null;
+    let _autoRefreshBusy = false;
+    let _autoRefreshLastAt = 0;
+    let _autoRefreshReturnBound = false;
+
+    function _standbyViewOpen() {
+        return !!document.getElementById('lsbInventory');
+    }
+
+    function _canAutoRefreshNow() {
+        if (document.hidden) return false;
+        if (typeof UIUtils !== 'undefined' &&
+            ((UIUtils.isPrimaryModalOpen && UIUtils.isPrimaryModalOpen()) ||
+             (UIUtils.isChildModalOpen && UIUtils.isChildModalOpen()))) return false;
+        const a = document.activeElement;
+        if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#contentArea')) return false;
+        return true;
+    }
+
+    async function _autoRefreshTick() {
+        if (!_standbyViewOpen()) { _stopAutoRefresh(); return; }
+        if (_autoRefreshBusy || !_canAutoRefreshNow()) return;
+        _autoRefreshBusy = true;
+        try {
+            await _reloadStandbySources();
+            _autoRefreshLastAt = Date.now();
+            if (_standbyViewOpen() && _canAutoRefreshNow()) renderAll();
+        } catch (e) {
+            console.warn('[LaserStandbyModule] 자동 갱신 실패:', e);
+        } finally {
+            _autoRefreshBusy = false;
+        }
+    }
+
+    function _onStandbyViewReturn() {
+        if (document.hidden || !_standbyViewOpen()) return;
+        if (Date.now() - _autoRefreshLastAt < _AUTO_REFRESH_ON_RETURN_MIN_MS) return;
+        _autoRefreshTick();
+    }
+
+    function _startAutoRefresh() {
+        _autoRefreshLastAt = Date.now();
+        if (!_autoRefreshTimer) _autoRefreshTimer = setInterval(_autoRefreshTick, _AUTO_REFRESH_MS);
+        if (!_autoRefreshReturnBound) {
+            _autoRefreshReturnBound = true;
+            document.addEventListener('visibilitychange', _onStandbyViewReturn);
+            window.addEventListener('focus', _onStandbyViewReturn);
+        }
+    }
+
+    function _stopAutoRefresh() {
+        if (_autoRefreshTimer) { clearInterval(_autoRefreshTimer); _autoRefreshTimer = null; }
     }
 
     function openLayout() {
@@ -12682,6 +12762,7 @@ var LaserStandbyModule = (function() {
         clearListFilter,
         applyFlowDateFilter,
         ensureManualOverridesLoadedForWork,
+        reloadSourcesForWork,
         ensureInboundConfirmLoaded: _ensureInboundConfirmLoaded,
         isLaserInboundConfirmed,
         isPaintingWorkLaserStandbyInbound: _isPaintingWorkLaserStandbyInbound,

@@ -624,6 +624,9 @@ var SalesDeliveryModule = (function() {
         const delivery = await Storage.add(STORE, { ...data, lotAllocations: allocations });
         try {
             await _addInventoryOutRecords(delivery.id, data, allocations);
+            if (typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
+                await SalesDeliveryPlanModule.applyDeliveryShortfall(delivery);
+            }
         } catch (err) {
             await Storage.remove(STORE, delivery.id).catch(() => {});
             throw err;
@@ -737,8 +740,12 @@ var SalesDeliveryModule = (function() {
         }
 
         await _removeInventoryOutRecords(id);
-        await Storage.update(STORE, id, { ...data, lotAllocations: allocations });
+        const updatedDelivery = { ...data, lotAllocations: allocations };
+        await Storage.update(STORE, id, updatedDelivery);
         await _addInventoryOutRecords(id, data, allocations);
+        if (typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
+            await SalesDeliveryPlanModule.applyDeliveryShortfall({ ...updatedDelivery, id });
+        }
         UIUtils.closeModal();
         UIUtils.toast('제품 출고가 수정되었습니다.', 'success');
         search();
@@ -3137,6 +3144,12 @@ var SalesDeliveryPlanModule = (function() {
             await SalesDeliveryPlanModule.removeTodayShipmentForDelivery(existingDelivery.id);
         }
 
+        await applyDeliveryShortfall({
+            ...delivData,
+            id: savedDelivery?.id || existingDelivery?.id || '',
+            qty: delivQty
+        });
+
         UIUtils.closeModal();
         UIUtils.toast(delivQty > 0 ? `납품 실적 ${UIUtils.formatNumber(delivQty)}개 저장되었습니다.` : '계획이 저장되었습니다.', 'success');
         search();
@@ -4021,6 +4034,63 @@ var SalesDeliveryPlanModule = (function() {
     // salesDeliveryId를 양쪽에 기록해 중복 표시와 누락을 방지한다.
     const TODAY_SHIPMENT_CONFIG_KEY = 'sales_today_shipment_v1';
 
+    // 계획보다 실제 납품이 적으면 부족분을 다음 날 계획으로 자동 이월한다.
+    // 자동 이월 레코드는 출발일·품목 키를 남겨 두어, 같은 출고를 수정할 때
+    // 기존 이월분에 다시 더하지 않고 현재 부족분으로 재계산한다.
+    async function applyDeliveryShortfall(delivery) {
+        if (!delivery || !delivery.date) return { shortfall: 0, nextDate: '' };
+
+        const base = {
+            productId: delivery.productId || '',
+            customer: delivery.customer || '',
+            carModel: delivery.carModel || '',
+            partName: delivery.partName || '',
+            color: delivery.color || '',
+            packUnit: delivery.packUnit || ''
+        };
+        if (!base.partName) return { shortfall: 0, nextDate: '' };
+
+        const planQty = _planQtyForCell(base, delivery.date);
+        const deliveredQty = _num(delivery.qty ?? delivery.quantity);
+        const shortfall = Math.max(0, planQty - deliveredQty);
+        const nextDate = _addDays(String(delivery.date).slice(0, 10), 1);
+        // 수기 출고 화면은 productId를 저장하지 않는 구버전 레코드도 있으므로
+        // 이월 식별자는 화면에서 공통으로 쓰는 품목·납품처 값으로 만든다.
+        const sourceKey = [nextDate, base.customer, base.carModel, base.partName, base.color]
+            .map(_norm).join('||');
+        const allPlans = Storage.getAll(STORE) || [];
+        const autoPlans = allPlans.filter(plan => plan && plan.autoCarryover && plan.carryoverSourceKey === sourceKey);
+
+        if (shortfall > 0) {
+            const data = {
+                date: nextDate,
+                productId: base.productId,
+                customer: base.customer,
+                carModel: base.carModel,
+                partName: base.partName,
+                color: base.color,
+                packUnit: base.packUnit,
+                planQty: shortfall,
+                note: '전일 미출고 자동 이월',
+                autoCarryover: true,
+                carryoverFromDate: String(delivery.date).slice(0, 10),
+                carryoverSourceKey: sourceKey,
+                carryoverQty: shortfall,
+                updatedAt: new Date().toISOString()
+            };
+            if (autoPlans[0]) {
+                await Storage.update(STORE, autoPlans[0].id, { ...autoPlans[0], ...data });
+                for (const extra of autoPlans.slice(1)) await Storage.remove(STORE, extra.id);
+            } else {
+                await Storage.add(STORE, data);
+            }
+        } else {
+            for (const plan of autoPlans) await Storage.remove(STORE, plan.id);
+        }
+
+        return { shortfall, nextDate };
+    }
+
     async function syncTodayShipmentFromDelivery(delivery) {
         if (!delivery || !delivery.id) return;
         const records = (await Storage.getConfigValue(TODAY_SHIPMENT_CONFIG_KEY).catch(() => ([]))) || [];
@@ -4142,7 +4212,8 @@ var SalesDeliveryPlanModule = (function() {
         _deleteCurrentPreset,
         _confirmExcelImport,
         syncTodayShipmentFromDelivery,
-        removeTodayShipmentForDelivery
+        removeTodayShipmentForDelivery,
+        applyDeliveryShortfall
     };
 })();
 
@@ -5787,10 +5858,17 @@ var SalesTodayShipmentModule = (function () {
             updatedAt: new Date().toISOString()
         };
         if (existing) {
-            await Storage.update(DB.STORES.SALES_DELIVERY, existing.id, { ...existing, ...data, salesDeliveryId: existing.id });
+            const updated = { ...existing, ...data, salesDeliveryId: existing.id };
+            await Storage.update(DB.STORES.SALES_DELIVERY, existing.id, updated);
+            if (typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
+                await SalesDeliveryPlanModule.applyDeliveryShortfall(updated);
+            }
             return existing.id;
         }
         const created = await Storage.add(DB.STORES.SALES_DELIVERY, data);
+        if (created && typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
+            await SalesDeliveryPlanModule.applyDeliveryShortfall(created);
+        }
         return created && created.id;
     }
 
@@ -5801,7 +5879,12 @@ var SalesTodayShipmentModule = (function () {
             (record.salesDeliveryId && String(d.id) === String(record.salesDeliveryId)) ||
             (d.todayShipmentId && String(d.todayShipmentId) === String(record.id))
         );
-        for (const delivery of linked) await Storage.remove(DB.STORES.SALES_DELIVERY, delivery.id);
+        for (const delivery of linked) {
+            if (typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
+                await SalesDeliveryPlanModule.applyDeliveryShortfall({ ...delivery, qty: 0 });
+            }
+            await Storage.remove(DB.STORES.SALES_DELIVERY, delivery.id);
+        }
     }
 
     async function saveForm(id) {

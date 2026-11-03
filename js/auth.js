@@ -921,6 +921,10 @@ const AuthModule = (function () {
             .replace(/'/g, '&#39;');
     }
     function _openPageRolePermissionWindow(permissionType) {
+        if (!isAdminUser()) {
+            UIUtils.toast('MES 관리자만 역할별 권한을 확인할 수 있습니다.', 'warning');
+            return;
+        }
         const pageId = (typeof Router !== 'undefined' && Router.getCurrentPage) ? Router.getCurrentPage() : '';
         if (!pageId) {
             UIUtils.toast('현재 페이지를 확인할 수 없습니다.', 'warning');

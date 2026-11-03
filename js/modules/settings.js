@@ -7874,6 +7874,7 @@ const SettingsModule = (function() {
         const uniqueManufacturers = [...new Set(paints.map(p => p.manufacturer).filter(Boolean))].sort();
         const unsetCount = paints.filter(p => !_normPaintItemType(p.itemType)).length;
         const inferCandidates = unsetCount ? _inferPaintItemTypesFromProducts() : [];
+        const usageMap = _paintProductUsageMap();
 
         el.innerHTML = `
             <div class="card">
@@ -7928,11 +7929,13 @@ const SettingsModule = (function() {
                                         <th>매입 단가</th>
                                         <th>KG당 단가</th>
                                         <th>유효기한</th>
+                                        <th style="white-space:nowrap;">도료 사용제품</th>
                                         <th>작업</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     ${paints.map((p, i) => {
+                                        const usedCount = (usageMap[p.id] || []).length;
                                         const packUnitNum = Number(p.packUnit) || 0;
                                         const priceNum = Number(String(p.purchasePrice || '').replace(/,/g, '')) || 0;
                                         const perKg = packUnitNum > 0 && priceNum > 0 ? Math.round(priceNum / packUnitNum) : 0;
@@ -7952,6 +7955,9 @@ const SettingsModule = (function() {
                                             <td style="text-align:right;">${priceNum ? priceNum.toLocaleString() : '-'}</td>
                                             <td style="text-align:right;color:var(--text-secondary);">${perKg ? perKg.toLocaleString() + ' 원' : '-'}</td>
                                             <td>${p.shelfLife || '-'}</td>
+                                            <td style="text-align:center;white-space:nowrap;">${usedCount
+                                                ? `<button class="btn btn-sm btn-outline" style="border-color:#059669;color:#059669;" onclick="SettingsModule.viewPaintProducts('${p.id}')" title="이 도료가 연결된 제품 목록">${usedCount}개</button>`
+                                                : '<span style="color:var(--text-muted);" title="제품정보에 연결되지 않은 도료">0</span>'}</td>
                                             <td>
                                                 <button class="btn btn-sm btn-outline" onclick="SettingsModule.viewPaint('${p.id}')">보기</button>
                                             </td>
@@ -7964,6 +7970,72 @@ const SettingsModule = (function() {
                 </div>
             </div>
         `;
+    }
+
+    // 도료 id → 연결 제품 목록 [{ product, rows: [{ processTag, paintSpec, slot }] }]
+    // 제품정보 > 도료 구성(paintMaterials)의 주제/경화제/희석제 칸 기준. 같은 제품은 1개로 센다.
+    function _paintProductUsageMap() {
+        const map = {};
+        (Storage.getAll(DB.STORES.PRODUCTS) || []).forEach(product => {
+            (product.paintMaterials || []).forEach(row => {
+                [
+                    ['주제', row.mainId || row.paintMaterialId || ''],
+                    ['경화제', row.hardId || ''],
+                    ['희석제', row.thinnerId || '']
+                ].forEach(([slot, id]) => {
+                    if (!id || _isNoNeedPaintSelection(id)) return;
+                    const list = map[id] || (map[id] = []);
+                    let entry = list.find(e => e.product === product);
+                    if (!entry) list.push(entry = { product, rows: [] });
+                    entry.rows.push({ processTag: row.processTag || '', paintSpec: row.paintSpec || '', slot });
+                });
+            });
+        });
+        return map;
+    }
+
+    function viewPaintProducts(id) {
+        const p = Storage.getById(PAINT_STORE, id);
+        if (!p) return;
+        const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        const list = (_paintProductUsageMap()[id] || []).slice().sort((a, b) =>
+            String(a.product.carModel || '').localeCompare(String(b.product.carModel || ''), 'ko') ||
+            String(a.product.partName || '').localeCompare(String(b.product.partName || ''), 'ko') ||
+            String(a.product.color || '').localeCompare(String(b.product.color || ''), 'ko'));
+        const rowsHtml = list.map((e, i) => {
+            const seen = {};
+            e.rows.forEach(r => {
+                const key = `${r.processTag}|${r.paintSpec}|${r.slot}`;
+                seen[key] = (seen[key] || 0) + 1;
+            });
+            const usage = Object.entries(seen).map(([key, n]) => {
+                const [processTag, paintSpec, slot] = key.split('|');
+                const dup = n > 1 ? ` <span style="color:#dc2626;font-weight:600;" title="같은 공정·사양·역할에 중복 등록">중복 ${n}행</span>` : '';
+                return `<div>${esc(processTag || '-')} · ${esc(paintSpec || '-')} · ${slot}${dup}</div>`;
+            }).join('');
+            return `
+                <tr>
+                    <td>${i + 1}</td>
+                    <td style="white-space:nowrap;">${esc(e.product.carModel || '-')}</td>
+                    <td style="white-space:nowrap;"><strong>${esc(e.product.partName || '-')}</strong></td>
+                    <td style="white-space:nowrap;">${esc(e.product.color || '-')}</td>
+                    <td style="white-space:nowrap;font-size:0.8rem;">${usage}</td>
+                    <td style="white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="SettingsModule.editProduct('${e.product.id}', true)">제품 수정</button></td>
+                </tr>`;
+        }).join('');
+
+        UIUtils.showModal(`도료 사용제품 — ${p.name || '-'} (${list.length}개)`, `
+            <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:8px;">
+                ${esc(p.supplier || '-')} / ${esc(p.manufacturer || '-')} · 제품정보의 도료 구성(주제·경화제·희석제)에 연결된 제품입니다.
+            </div>
+            ${list.length ? `
+            <div class="data-table-wrapper">
+                <table class="data-table" style="width:auto;min-width:100%;">
+                    <thead><tr><th>No</th><th>차종</th><th>품명</th><th>컬러</th><th>공정 · 사양 · 역할</th><th>작업</th></tr></thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </div>` : `<p style="color:var(--text-muted);text-align:center;padding:24px;">연결된 제품이 없습니다.</p>`}
+        `);
     }
 
     function _normPaintText(value) {
@@ -14312,6 +14384,7 @@ const SettingsModule = (function() {
         openAddPaintModal,
         savePaint,
         viewPaint,
+        viewPaintProducts,
         editPaint,
         updatePaint,
         autoFillPaintItemTypes,

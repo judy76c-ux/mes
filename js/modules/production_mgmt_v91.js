@@ -366,6 +366,7 @@ var ProdStandardsModule = (function() {
     const PROCESS_FLOW_TEMPLATE_KIND = 'process_flow_template';
     const PROCESS_FLOW_STATION_KIND = 'process_flow_station_card';   // 세부공정 사진·설명 (프리셋 공정흐름도에 사용)
     const PFMEA_TEMPLATE_KIND = 'pfmea_template';
+    const STANDARD_VIEW_STATE_KEY = 'mes_prod_standards_view_v1';
     const STANDARD_DOC_TYPES = {
         'film-thickness': {
             label: '도막두께 기준서',
@@ -5540,16 +5541,43 @@ var ProdStandardsModule = (function() {
     }
 
     function render(container) {
+        let saved = null;
+        try { saved = JSON.parse(sessionStorage.getItem(STANDARD_VIEW_STATE_KEY) || 'null'); } catch (e) { saved = null; }
+        if (saved && saved.view === 'detail' && STANDARD_DOC_TYPES[saved.docType]) {
+            _curDocType = saved.docType;
+            _stdView = 'detail';
+            _renderStandardsDetail(container);
+            return;
+        }
         _stdView = 'summary';
         if (!_cpSelectedFlow || _cpSelectedFlow.length === 0) _cpSelectedFlow = _defaultCpFlow();
         _renderStandardsSummary(container);
+    }
+
+    function _backToSummary(container) {
+        try { sessionStorage.removeItem(STANDARD_VIEW_STATE_KEY); } catch (e) { /* sessionStorage unavailable */ }
+        _stdView = 'summary';
+        _curDocType = DOC_CONTROL_PLAN;
+        render(container || document.getElementById('contentArea'));
+    }
+
+    // 새 창 저장 알림 등으로 다시 그릴 때: 요약으로 돌아가지 않고 보던 기준서(공정 흐름도 등) 화면을 유지한다.
+    function refreshInPlace(container) {
+        // 공정 흐름도에서 별도 창/모달로 사진을 저장해도 현재 기준서 화면을 유지한다.
+        // _stdView가 외부 갱신 과정에서 summary로 바뀐 경우에도 현재 문서 종류를 우선한다.
+        if (_stdView === 'detail' || _curDocType === 'process-flow-chart') {
+            _stdView = 'detail';
+            _renderStandardsDetail(container);
+        } else {
+            render(container);
+        }
     }
 
     function _renderStandardsDetail(container) {
         _stdView = 'detail';
         if (!_cpSelectedFlow || _cpSelectedFlow.length === 0) _cpSelectedFlow = _defaultCpFlow();
         if (window.Router && typeof Router.setPageTitle === 'function') {
-            Router.setPageTitle(`<button class="topbar-back-link" onclick="ProdStandardsModule.render(document.getElementById('contentArea'))"><span class="material-symbols-outlined">arrow_back</span> 제조 관리 표준 돌아가기</button>`);
+            Router.setPageTitle(`<button class="topbar-back-link" onclick="ProdStandardsModule._backToSummary(document.getElementById('contentArea'))"><span class="material-symbols-outlined">arrow_back</span> 제조 관리 표준 돌아가기</button>`);
         }
         const { cars } = _productOptions();
         const carOpts = cars.map(c => `<option value="${c}" ${c === _curCarModel ? 'selected' : ''}>${c}</option>`).join('');
@@ -6387,8 +6415,8 @@ var ProdStandardsModule = (function() {
         win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>도막두께 기준서</title><style>
             @page { size:A3 landscape; margin:8mm; } * { box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact; }
             html,body { margin:0;padding:0;background:#fff; } body { height:100vh;padding:2.2vh 1.6vw 6vh;font-family:'Malgun Gothic','Inter',sans-serif;color:#111;display:flex;flex-direction:column; }
-            .film-head { margin-bottom:2.2vh;font-size:1.05vw; } .film-wrap { flex:1;min-height:0; } .film-tbl { width:100%;height:100%;border-collapse:collapse;table-layout:fixed;font-size:1.15vw; }
-            .film-tbl th,.film-tbl td { border:1px solid #475569;padding:.35vh .7vw;text-align:center;vertical-align:middle;height:3.4vh; } .film-tbl th { background:#e2e8f0;font-weight:800; } .film-tbl td.car { background:#f1f5f9;font-weight:800;text-align:left; }
+            .film-head { margin-bottom:2.2vh;font-size:1.05vw; } .film-wrap { flex:1;min-height:0; } .film-cols { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1.2vw;align-items:start; } .film-tbl { width:100%;border-collapse:collapse;table-layout:fixed;font-size:.82vw; }
+            .film-tbl th,.film-tbl td { border:1px solid #475569;padding:.2vh .4vw;text-align:center;vertical-align:middle;height:var(--film-row-h,3.4vh);white-space:nowrap;overflow:hidden; } .film-tbl th { background:#e2e8f0;font-weight:800; } .film-tbl td.car { background:#f1f5f9;font-weight:800;text-align:left; }
             .film-tbl thead { display:table-header-group; } .film-tbl tr { break-inside:avoid;page-break-inside:avoid; } .film-note { margin-top:.8vh;font-size:.8vw;color:#475569; }
         </style></head><body><div class="film-head">${_colorGlossDocHeaderHtml(FILM_THICKNESS_DOC, false)}</div><div class="film-wrap">${_filmPrintTableHtml}</div><div class="film-note">도막두께 기준은 초중종물 관리 &gt; 품목별 기준 DB에서 조회 · 출력일 ${UIUtils.today()}</div></body></html>`);
         win.document.close(); win.focus();
@@ -6594,16 +6622,39 @@ var ProdStandardsModule = (function() {
             return;
         }
         const cars = [];
-        rows.forEach(r => { const last = cars[cars.length - 1]; if (last && last.carModel === r.carModel) last.rows.push(r); else cars.push({ carModel:r.carModel, rows:[r] }); });
+        rows.forEach(r => {
+            // 같은 차종에 양산과 A/S 품목이 함께 있으면 표에서도 별도 묶음으로 표시한다.
+            const typeGroup = (r.itemTypes || []).some(t => String(t).startsWith('A')) ? 'A/S'
+                : (r.itemTypes || []).some(t => t === '양산품') ? '양산품' : '기타';
+            const last = cars[cars.length - 1];
+            if (last && last.carModel === r.carModel && last.typeGroup === typeGroup) last.rows.push(r);
+            else cars.push({ carModel:r.carModel, typeGroup, rows:[r] });
+        });
         const cell = (value, conflict) => `<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;white-space:nowrap;"${conflict ? ` title="품명별 기준값 불일치: ${_esc(conflict.join(' | '))}"` : ''}>${value ? _esc(value) : '<span style="color:#cbd5e1;">-</span>'}${conflict ? '<span style="margin-left:4px;color:#dc2626;font-size:.7rem;font-weight:800;">⚠</span>' : ''}</td>`;
-        const body = cars.map(g => g.rows.map((r,i) => {
-            const types = [...new Set(r.itemTypes || [])].map(badge).join('');
-            const state = Object.keys(r.conflicts || {}).length ? '<span style="padding:1px 6px;border-radius:6px;background:#fee2e2;color:#b91c1c;font-size:.7rem;font-weight:800;">불일치</span>' : (r.values.under || r.values.top) ? '<span style="padding:1px 6px;border-radius:6px;background:#dcfce7;color:#15803d;font-size:.7rem;font-weight:800;">완료</span>' : '-';
-            return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" style="padding:7px 12px;border:1px solid #e2e8f0;background:#f1f5f9;font-weight:800;vertical-align:middle;white-space:nowrap;">${_esc(g.carModel)}${types}</td>` : ''}<td style="padding:7px 12px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">${_esc(r.color)}</td>${cell(r.values.under, r.conflicts.under)}${cell(r.values.top, r.conflicts.top)}${cell(r.values.total, null)}<td style="padding:7px 12px;border:1px solid #e2e8f0;text-align:center;">${state}</td></tr>`;
-        }).join('')).join('');
+        const renderTable = groups => `<table class="data-table data-table--content" style="width:100%;table-layout:fixed;border-collapse:collapse;">
+            <colgroup><col style="width:18%"><col style="width:17%"><col style="width:21%"><col style="width:21%"><col style="width:13%"><col style="width:10%"></colgroup>
+            <thead><tr><th style="padding:7px 8px;">차종</th><th style="padding:7px 8px;">컬러</th><th style="padding:7px 8px;">하도 도막두께</th><th style="padding:7px 8px;">상도 도막두께</th><th style="padding:7px 8px;">합계</th><th style="padding:7px 8px;">상태</th></tr></thead>
+            <tbody>${groups.map(g => g.rows.map((r,i) => {
+                const types = [...new Set(r.itemTypes || [])].map(badge).join('');
+                const state = Object.keys(r.conflicts || {}).length ? '<span style="padding:1px 6px;border-radius:6px;background:#fee2e2;color:#b91c1c;font-size:.7rem;font-weight:800;">불일치</span>' : (r.values.under || r.values.top) ? '<span style="padding:1px 6px;border-radius:6px;background:#dcfce7;color:#15803d;font-size:.7rem;font-weight:800;">완료</span>' : '-';
+                const groupBadge = g.typeGroup === 'A/S' ? badge('A/S') : g.typeGroup === '양산품' ? badge('양산') : '';
+                return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" style="padding:7px 8px;border:1px solid #e2e8f0;background:#f1f5f9;font-weight:800;vertical-align:middle;white-space:nowrap;">${_esc(g.carModel)}${groupBadge || types}</td>` : ''}<td style="padding:7px 8px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">${_esc(r.color)}</td>${cell(r.values.under, r.conflicts.under)}${cell(r.values.top, r.conflicts.top)}${cell(r.values.total, null)}<td style="padding:7px 8px;border:1px solid #e2e8f0;text-align:center;">${state}</td></tr>`;
+            }).join('')).join('')}</tbody>
+        </table>`;
+        const targetRows = Math.ceil(rows.length / 2);
+        let leftRows = 0, splitIndex = 0;
+        while (splitIndex < cars.length && (leftRows < targetRows || splitIndex === 0)) {
+            leftRows += cars[splitIndex].rows.length;
+            splitIndex += 1;
+        }
+        const leftCars = cars.slice(0, splitIndex);
+        const rightCars = cars.slice(splitIndex);
         const filled = rows.filter(r => r.values.under || r.values.top).length;
-        _filmPrintTableHtml = `<table class="film-tbl"><colgroup><col style="width:18%"><col style="width:17%"><col style="width:21%"><col style="width:21%"><col style="width:23%"></colgroup><thead><tr><th>차종</th><th>컬러</th><th>하도 도막두께</th><th>상도 도막두께</th><th>합계</th></tr></thead><tbody>${cars.map(g => g.rows.map((r,i) => `<tr>${i === 0 ? `<td class="car" rowspan="${g.rows.length}">${_esc(g.carModel)}</td>` : ''}<td>${_esc(r.color)}</td><td>${_esc(r.values.under || '-')}</td><td>${_esc(r.values.top || '-')}</td><td>${_esc(r.values.total || '-')}</td></tr>`).join('')).join('')}</tbody></table>`;
-        el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;"><div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><span class="material-symbols-outlined" style="font-size:14px;">link</span>데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 도막두께(하도/상도)<span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filled}건</span></div><button class="btn btn-outline btn-sm" onclick="ProdStandardsModule.printFilmThicknessStandard()" style="display:inline-flex;align-items:center;gap:6px;"><span class="material-symbols-outlined" style="font-size:15px;">print</span>기준서 인쇄</button></div><div style="overflow-x:auto;"><table class="data-table data-table--content" style="width:100%;min-width:720px;table-layout:fixed;border-collapse:collapse;"><colgroup><col style="width:18%"><col style="width:17%"><col style="width:21%"><col style="width:21%"><col style="width:13%"><col style="width:10%"></colgroup><thead><tr><th style="padding:7px 12px;">차종</th><th style="padding:7px 12px;">컬러</th><th style="padding:7px 12px;">하도 도막두께</th><th style="padding:7px 12px;">상도 도막두께</th><th style="padding:7px 12px;">합계</th><th style="padding:7px 12px;">상태</th></tr></thead><tbody>${body}</tbody></table></div><div style="margin-top:8px;font-size:.72rem;color:#94a3b8;">하도·상도·합계는 품목별 기준에 입력된 규격을 표시합니다. ⚠ 표시는 동일 차종·컬러 내 품명별 기준값이 서로 다른 경우입니다.</div>`;
+        // 인쇄도 화면과 같이 좌/우 두 열로 나눠 A3 한 장에 들어가게 한다(행 높이는 긴 쪽 열 기준으로 맞춤).
+        const printTable = list => `<table class="film-tbl"><colgroup><col style="width:15%"><col style="width:17%"><col style="width:25%"><col style="width:25%"><col style="width:18%"></colgroup><thead><tr><th>차종</th><th>컬러</th><th>하도 도막두께</th><th>상도 도막두께</th><th>합계</th></tr></thead><tbody>${list.map(g => g.rows.map((r,i) => `<tr>${i === 0 ? `<td class="car" rowspan="${g.rows.length}">${_esc(g.carModel)}</td>` : ''}<td>${_esc(r.color)}</td><td>${_esc(r.values.under || '-')}</td><td>${_esc(r.values.top || '-')}</td><td>${_esc(r.values.total || '-')}</td></tr>`).join('')).join('')}</tbody></table>`;
+        const maxColRows = Math.max(leftRows, rows.length - leftRows, 1);
+        _filmPrintTableHtml = `<div class="film-cols" style="--film-row-h:${Math.min(3.4, 74 / (maxColRows + 1)).toFixed(2)}vh;">${printTable(leftCars)}${rightCars.length ? printTable(rightCars) : '<div></div>'}</div>`;
+        el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;"><div style="font-size:.8rem;color:#0369a1;display:flex;align-items:center;gap:5px;flex-wrap:wrap;"><span class="material-symbols-outlined" style="font-size:14px;">link</span>데이터 출처: <strong>초중종물 관리 &gt; 품목별 기준</strong> · 도막두께(하도/상도)<span style="color:#64748b;">— 차종·컬러 ${rows.length}건 중 기준값 입력 ${filled}건</span></div><button class="btn btn-outline btn-sm" onclick="ProdStandardsModule.printFilmThicknessStandard()" style="display:inline-flex;align-items:center;gap:6px;"><span class="material-symbols-outlined" style="font-size:15px;">print</span>기준서 인쇄</button></div><div class="film-standard-columns" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;">${renderTable(leftCars)}${renderTable(rightCars)}</div><div style="margin-top:8px;font-size:.72rem;color:#94a3b8;">하도·상도·합계는 품목별 기준에 입력된 규격을 표시합니다. ⚠ 표시는 동일 차종·컬러 내 품명별 기준값이 서로 다른 경우입니다.</div>`;
     }
 
     async function _renderFilmThicknessPage(el) {
@@ -7799,9 +7850,11 @@ var ProdStandardsModule = (function() {
 
     function _processFlowProductSignature(product) {
         const sig = _pfmeaProductSignature(product);
+        const toFlow = p => p === '도장-A' ? '도장(A)' : p === '도장-B' ? '도장(B)' : p;
         return {
             ...sig,
-            flowProcesses: sig.processes.map(p => p === '도장-A' ? '도장(A)' : p === '도장-B' ? '도장(B)' : p)
+            flowProcesses: sig.processes.map(toFlow),
+            flowText: _pfmeaProductProcessText(product, toFlow)
         };
     }
 
@@ -7815,13 +7868,32 @@ var ProdStandardsModule = (function() {
         return score;
     }
 
+    // 대체 라인 조합별 추천 프리셋 (예: 도장-B 또는 도장-A → 'B 2도' 또는 'A 2도'). 조합이 하나면 기존과 같다.
+    function _processFlowRecommendedTemplates(product, templates = _processFlowTemplates()) {
+        if (!templates.length) return [];
+        const out = [];
+        _processFlowProductSignature(product).variants.forEach(v => {
+            const best = templates
+                .map(t => ({ t, score: _processFlowPresetScore(t, v) }))
+                .sort((a, b) => b.score - a.score || String(b.t.updatedAt || '').localeCompare(String(a.t.updatedAt || '')))[0];
+            if (best && best.score >= 4 && !out.includes(best.t)) out.push(best.t);
+        });
+        return out;
+    }
+
     function _processFlowRecommendedTemplate(product, templates = _processFlowTemplates()) {
-        if (!templates.length) return null;
-        const sig = _processFlowProductSignature(product);
-        const best = templates
-            .map(t => ({ t, score: _processFlowPresetScore(t, sig) }))
-            .sort((a, b) => b.score - a.score || String(b.t.updatedAt || '').localeCompare(String(a.t.updatedAt || '')))[0];
-        return best && best.score >= 4 ? best.t : null;
+        return _processFlowRecommendedTemplates(product, templates)[0] || null;
+    }
+
+    // 제품 적용 현황 필터 (차종 → 품명). 재렌더링해도 선택을 유지한다.
+    const _pfProductFilter = { car: '', part: '' };
+
+    function onPfProductFilterChange(which) {
+        const car = (document.getElementById('pfProdFilterCar') || {}).value || '';
+        const part = (document.getElementById('pfProdFilterPart') || {}).value || '';
+        _pfProductFilter.car = car;
+        _pfProductFilter.part = which === 'car' ? '' : part;
+        _renderProcessFlowPresetPage();
     }
 
     function _renderProcessFlowPresetPage(container = document.getElementById('psParamContent')) {
@@ -7829,8 +7901,31 @@ var ProdStandardsModule = (function() {
         if (!el) return;
         const cfg = STANDARD_DOC_TYPES['process-flow-chart'];
         const templates = _processFlowTemplates();
-        const products = _allProductRows();
-        const matched = products.filter(p => _processFlowRecommendedTemplate(p, templates)).length;
+        const allProducts = _allProductRows();
+        const pfCars = [...new Set(allProducts.map(p => String(p.carModel || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+        if (_pfProductFilter.car && !pfCars.includes(_pfProductFilter.car)) _pfProductFilter.car = '';
+        const pfParts = [...new Set(allProducts
+            .filter(p => !_pfProductFilter.car || String(p.carModel || '').trim() === _pfProductFilter.car)
+            .map(p => String(p.partName || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+        if (_pfProductFilter.part && !pfParts.includes(_pfProductFilter.part)) _pfProductFilter.part = '';
+        const products = allProducts.filter(p =>
+            (!_pfProductFilter.car || String(p.carModel || '').trim() === _pfProductFilter.car) &&
+            (!_pfProductFilter.part || String(p.partName || '').trim() === _pfProductFilter.part));
+        const pfFilterHtml = `
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:.78rem;color:var(--text-muted);white-space:nowrap;">차종</span>
+                <select id="pfProdFilterCar" class="form-input" style="width:130px;padding:4px 8px;" onchange="ProdStandardsModule.onPfProductFilterChange('car')">
+                    <option value="">전체</option>
+                    ${pfCars.map(c => `<option value="${_esc(c)}" ${c === _pfProductFilter.car ? 'selected' : ''}>${_esc(c)}</option>`).join('')}
+                </select>
+                <span style="font-size:.78rem;color:var(--text-muted);white-space:nowrap;">품명</span>
+                <select id="pfProdFilterPart" class="form-input" style="width:240px;padding:4px 8px;" onchange="ProdStandardsModule.onPfProductFilterChange('part')">
+                    <option value="">전체</option>
+                    ${pfParts.map(n => `<option value="${_esc(n)}" ${n === _pfProductFilter.part ? 'selected' : ''}>${_esc(n)}</option>`).join('')}
+                </select>
+                <span style="font-size:.78rem;color:var(--text-muted);white-space:nowrap;">${products.length} / ${allProducts.length}건</span>
+            </div>`;
+        const matched = allProducts.filter(p => _processFlowRecommendedTemplate(p, templates)).length;
         const templateRows = templates.length ? templates.map((t, idx) => {
             const meta = t.meta || _processFlowAnalyzeSteps(t.steps);
             return `
@@ -7856,7 +7951,8 @@ var ProdStandardsModule = (function() {
             </td></tr>`;
         const productRows = products.length ? products.map((p, idx) => {
             const sig = _processFlowProductSignature(p);
-            const rec = _processFlowRecommendedTemplate(p, templates);
+            const recs = _processFlowRecommendedTemplates(p, templates);
+            const rec = recs[0] || null;
             return `
                 <tr>
                     <td style="text-align:center;font-weight:800;">${idx + 1}</td>
@@ -7865,16 +7961,16 @@ var ProdStandardsModule = (function() {
                         <strong>${_esc(p.partName)}</strong>
                         ${p.color ? `<div style="font-size:.74rem;color:var(--text-muted);margin-top:2px;">${_esc(p.color)}</div>` : ''}
                     </td>
-                    <td>${_esc(sig.flowProcesses.length ? sig.flowProcesses.join(' → ') : '-')}</td>
+                    <td>${_esc(sig.flowText)}</td>
                     <td>${_esc(sig.signature)}</td>
                     <td>
                         ${rec ? `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;background:#dcfce7;color:#15803d;font-weight:850;font-size:.75rem;">매칭</span>
-                                <div style="font-size:.75rem;color:var(--text-muted);margin-top:4px;">${_esc(rec.presetName || '공정 흐름 프리셋')}</div>`
+                                <div style="font-size:.75rem;color:var(--text-muted);margin-top:4px;">${recs.map(r => _esc(r.presetName || '공정 흐름 프리셋')).join('<br>또는 ')}</div>`
                               : `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-weight:850;font-size:.75rem;">미매칭</span>`}
                     </td>
                 </tr>`;
         }).join('') : `
-            <tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-muted);">제품 기본 정보가 없습니다.</td></tr>`;
+            <tr><td colspan="6" style="text-align:center;padding:30px;color:var(--text-muted);">${allProducts.length ? "조건에 맞는 제품이 없습니다." : "제품 기본 정보가 없습니다."}</td></tr>`;
         el.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
                 <div>
@@ -7902,7 +7998,7 @@ var ProdStandardsModule = (function() {
                 </div>
                 <div style="border:1px solid var(--border-color);border-radius:8px;background:#fff;padding:12px;">
                     <div style="font-size:.75rem;color:var(--text-muted);font-weight:800;">제품 추천 매칭</div>
-                    <div style="font-size:22px;font-weight:900;color:#16a34a;margin-top:5px;">${UIUtils.formatNumber(matched)} / ${UIUtils.formatNumber(products.length)}</div>
+                    <div style="font-size:22px;font-weight:900;color:#16a34a;margin-top:5px;">${UIUtils.formatNumber(matched)} / ${UIUtils.formatNumber(allProducts.length)}</div>
                 </div>
                 <div style="border:1px solid var(--border-color);border-radius:8px;background:#fff;padding:12px;">
                     <div style="font-size:.75rem;color:var(--text-muted);font-weight:800;">관리 방식</div>
@@ -7932,7 +8028,7 @@ var ProdStandardsModule = (function() {
                 </div>
             </div>
             <div class="card">
-                <div class="card-header"><h3 style="margin:0;font-size:15px;">제품 적용 현황</h3></div>
+                <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"><h3 style="margin:0;font-size:15px;">제품 적용 현황</h3>${pfFilterHtml}</div>
                 <div class="card-body" style="padding:0;">
                     <div class="data-table-wrapper" style="overflow-x:auto;">
                         <table class="data-table" style="min-width:980px;font-size:12px;">
@@ -7953,30 +8049,50 @@ var ProdStandardsModule = (function() {
             </div>`;
     }
 
+    // 프리셋 편집 순서: 저장된 단계 순서를 먼저, 나머지는 표준 순서(CANONICAL_PROCESS_ORDER / stations)로 뒤에 붙인다.
+    function _pfpOrderedProcesses(template) {
+        const steps = (template && template.steps) || [];
+        const order = [];
+        steps.forEach(s => { if (CANONICAL_PROCESS_ORDER.includes(s.process) && !order.includes(s.process)) order.push(s.process); });
+        CANONICAL_PROCESS_ORDER.forEach(proc => { if (!order.includes(proc)) order.push(proc); });
+        return order.map(proc => {
+            const cfg = PROCESS_CONFIG[proc];
+            const all = cfg && cfg.stations ? Object.keys(cfg.stations) : [proc];
+            const stations = [];
+            steps.forEach(s => { if (s.process === proc && all.includes(s.station) && !stations.includes(s.station)) stations.push(s.station); });
+            all.forEach(st => { if (!stations.includes(st)) stations.push(st); });
+            return { proc, stations };
+        });
+    }
+
     function _processFlowPresetFormHtml(template) {
         const selected = new Set((template && template.steps || []).map(s => `${s.process}||${s.station}`));
         const selectedProcesses = new Set((template && template.steps || []).map(s => s.process));
-        const processBlocks = CANONICAL_PROCESS_ORDER.map((proc, pIdx) => {
-            const cfg = PROCESS_CONFIG[proc];
-            const stations = cfg && cfg.stations ? Object.keys(cfg.stations) : [proc];
+        const arrowBtn = (dir, icon, title) => `<button type="button" class="btn btn-sm btn-outline" title="${title}" style="padding:2px 4px;min-width:0;line-height:1;"
+                onclick="event.preventDefault();event.stopPropagation();ProdStandardsModule.movePfpProcess(this, ${dir})"><span class="material-symbols-outlined" style="font-size:18px;">${icon}</span></button>`;
+        const processBlocks = _pfpOrderedProcesses(template).map(({ proc, stations }, pIdx) => {
             const procChecked = selectedProcesses.has(proc);
             return `
-                <div style="border:1px solid var(--border-color);border-radius:8px;background:#fff;margin-bottom:8px;overflow:hidden;">
-                    <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--bg-secondary);font-weight:900;cursor:pointer;">
-                        <input id="pfp_proc_${pIdx}" type="checkbox" ${procChecked ? 'checked' : ''} style="width:18px;height:18px;">
-                        <span>${String(pIdx + 1).padStart(2, '0')}</span>
-                        <span>${_esc(proc)}</span>
-                    </label>
-                    <div style="padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;">
-                        ${stations.map((station, sIdx) => {
+                <div class="pfp-proc-block" data-proc="${_esc(proc)}" style="border:1px solid var(--border-color);border-radius:8px;background:#fff;margin-bottom:8px;overflow:hidden;">
+                    <div style="display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--bg-secondary);">
+                        <span class="material-symbols-outlined pfp-proc-handle" title="끌어서 주공정 순서 변경" style="cursor:grab;color:var(--text-muted);font-size:20px;">drag_indicator</span>
+                        <label style="display:flex;align-items:center;gap:8px;flex:1;font-weight:900;cursor:pointer;padding:4px 0;">
+                            <input class="pfp-proc-chk" type="checkbox" ${procChecked ? 'checked' : ''} style="width:18px;height:18px;">
+                            <span class="pfp-proc-no">${String(pIdx + 1).padStart(2, '0')}</span>
+                            <span>${_esc(proc)}</span>
+                        </label>
+                        ${arrowBtn(-1, 'arrow_upward', '위로')}
+                        ${arrowBtn(1, 'arrow_downward', '아래로')}
+                    </div>
+                    <div class="pfp-st-list" style="padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px;">
+                        ${stations.map(station => {
                             const checked = selected.has(`${proc}||${station}`);
-                            return `<label style="display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--border-color);border-radius:999px;background:${checked ? '#eff6ff' : '#fff'};font-size:.78rem;font-weight:800;cursor:pointer;">
-                                <input id="pfp_st_${pIdx}_${sIdx}" data-proc="${_esc(proc)}" data-station="${_esc(station)}" type="checkbox" ${checked ? 'checked' : ''} style="width:16px;height:16px;">
+                            return `<label class="pfp-st-chip" draggable="true" title="끌어서 세부공정 순서 변경" style="display:inline-flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid var(--border-color);border-radius:999px;background:${checked ? '#eff6ff' : '#fff'};font-size:.78rem;font-weight:800;cursor:grab;">
+                                <input class="pfp-st-chk" data-station="${_esc(station)}" type="checkbox" ${checked ? 'checked' : ''} style="width:16px;height:16px;">
                                 ${_esc(station)}
                                 ${_pfHasMedia(_pfStationCard(proc, station)) ? `<span class="material-symbols-outlined" title="사진·설명 등록됨" style="font-size:14px;color:#2563eb;">photo_camera</span>` : ''}
                             </label>`;
                         }).join('')}
-                    </div>
                     </div>
                 </div>`;
         }).join('');
@@ -7990,9 +8106,75 @@ var ProdStandardsModule = (function() {
                     <label style="display:block;font-size:.78rem;font-weight:850;margin-bottom:5px;">설명</label>
                     <input id="pfpDesc" class="form-input" value="${_esc(template && template.desc || '')}" placeholder="적용 공법이나 구분 메모">
                 </div>
-                <div style="font-size:.78rem;color:var(--text-muted);">주공정과 하위 세부공정을 선택하면 저장 시 현재 표시 순서대로 공정 흐름이 생성됩니다.</div>
-                <div style="max-height:56vh;overflow:auto;padding-right:4px;">${processBlocks}</div>
+                <div style="font-size:.78rem;color:var(--text-muted);">주공정과 하위 세부공정을 선택하면 저장 시 현재 표시 순서대로 공정 흐름이 생성됩니다. 주공정은 ↑↓ 버튼이나 <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">drag_indicator</span> 끌기로, 세부공정은 칩을 끌어서 순서를 바꿀 수 있습니다.</div>
+                <div id="pfpProcList" style="max-height:56vh;overflow:auto;padding-right:4px;">${processBlocks}</div>
             </div>`;
+    }
+
+    function _renumberPfpProcesses() {
+        document.querySelectorAll('#pfpProcList .pfp-proc-block .pfp-proc-no').forEach((el, i) => {
+            el.textContent = String(i + 1).padStart(2, '0');
+        });
+    }
+
+    function movePfpProcess(btn, dir) {
+        const block = btn && btn.closest('.pfp-proc-block');
+        if (!block) return;
+        const sibling = dir < 0 ? block.previousElementSibling : block.nextElementSibling;
+        if (!sibling) return;
+        if (dir < 0) block.parentNode.insertBefore(block, sibling);
+        else block.parentNode.insertBefore(sibling, block);
+        _renumberPfpProcesses();
+        block.scrollIntoView({ block: 'nearest' });
+    }
+
+    // 주공정 블록(손잡이로만 끌기)과 세부공정 칩(같은 주공정 안에서만) 드래그 정렬
+    function _bindPfpReorder() {
+        const list = document.getElementById('pfpProcList');
+        if (!list || list.dataset.reorderBound) return;
+        list.dataset.reorderBound = '1';
+        let dragEl = null;
+        list.addEventListener('mousedown', e => {
+            const handle = e.target.closest('.pfp-proc-handle');
+            if (handle) handle.closest('.pfp-proc-block').setAttribute('draggable', 'true');
+        });
+        list.addEventListener('mouseup', () => {
+            list.querySelectorAll('.pfp-proc-block[draggable="true"]').forEach(b => b.removeAttribute('draggable'));
+        });
+        list.addEventListener('dragstart', e => {
+            const chip = e.target.closest && e.target.closest('.pfp-st-chip');
+            const block = e.target.closest && e.target.closest('.pfp-proc-block[draggable="true"]');
+            dragEl = chip || block;
+            if (!dragEl) return;
+            e.dataTransfer.effectAllowed = 'move';
+            try { e.dataTransfer.setData('text/plain', ''); } catch (err) {}
+            dragEl.style.opacity = '0.45';
+        });
+        list.addEventListener('dragover', e => {
+            if (!dragEl) return;
+            if (dragEl.classList.contains('pfp-st-chip')) {
+                const target = e.target.closest('.pfp-st-chip');
+                if (!target || target === dragEl || target.parentNode !== dragEl.parentNode) return;
+                e.preventDefault();
+                const r = target.getBoundingClientRect();
+                const after = e.clientY > r.bottom || (e.clientY >= r.top && e.clientX > r.left + r.width / 2);
+                target.parentNode.insertBefore(dragEl, after ? target.nextSibling : target);
+            } else {
+                const target = e.target.closest('.pfp-proc-block');
+                if (!target || target === dragEl) return;
+                e.preventDefault();
+                const r = target.getBoundingClientRect();
+                list.insertBefore(dragEl, e.clientY > r.top + r.height / 2 ? target.nextSibling : target);
+            }
+        });
+        list.addEventListener('drop', e => { if (dragEl) e.preventDefault(); });
+        list.addEventListener('dragend', () => {
+            if (!dragEl) return;
+            dragEl.style.opacity = '';
+            if (dragEl.classList.contains('pfp-proc-block')) dragEl.removeAttribute('draggable');
+            dragEl = null;
+            _renumberPfpProcesses();
+        });
     }
 
     function openProcessFlowPresetModal(id = '') {
@@ -8004,6 +8186,7 @@ var ProdStandardsModule = (function() {
              <button class="btn btn-primary" onclick="ProdStandardsModule.saveProcessFlowPreset('${_jsArg(id)}')">저장</button>`,
             'xl'
         );
+        _bindPfpReorder();
     }
 
     async function saveProcessFlowPreset(id = '') {
@@ -8013,16 +8196,15 @@ var ProdStandardsModule = (function() {
             UIUtils.toast('프리셋명을 입력하세요.', 'warning');
             return;
         }
+        // 화면에 보이는 순서(사용자가 바꾼 순서) 그대로 단계를 만든다
         const steps = [];
-        CANONICAL_PROCESS_ORDER.forEach((proc, pIdx) => {
-            const procEl = document.getElementById(`pfp_proc_${pIdx}`);
+        document.querySelectorAll('#pfpProcList .pfp-proc-block').forEach(block => {
+            const procEl = block.querySelector('.pfp-proc-chk');
             if (!procEl || !procEl.checked) return;
-            const cfg = PROCESS_CONFIG[proc];
-            const stations = cfg && cfg.stations ? Object.keys(cfg.stations) : [proc];
-            stations.forEach((station, sIdx) => {
-                const stEl = document.getElementById(`pfp_st_${pIdx}_${sIdx}`);
-                if (!stEl || !stEl.checked) return;
-                steps.push({ orderNo: steps.length + 1, process: proc, station, input: '', output: '', equipment: '', controlPoint: '', note: '' });
+            const proc = block.dataset.proc;
+            block.querySelectorAll('.pfp-st-chk').forEach(stEl => {
+                if (!stEl.checked) return;
+                steps.push({ orderNo: steps.length + 1, process: proc, station: stEl.dataset.station, input: '', output: '', equipment: '', controlPoint: '', note: '' });
             });
         });
         if (!steps.length) {
@@ -8220,7 +8402,7 @@ var ProdStandardsModule = (function() {
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
                         <label class="form-label" style="margin:0;">사진 (첫 번째가 대표, 두 번째는 흐름도에 겹쳐 표시)</label>
                         <button type="button" class="btn btn-outline btn-sm" style="margin-left:auto;" onclick="ProdStandardsModule.pastePfStationFromClipboard()">
-                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">content_paste</span> 클립보드 사진 붙여넣기
+                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:-3px;">content_paste</span> 사진 붙여넣기
                         </button>
                     </div>
                     <div id="pfStationPaste" tabindex="0" style="border:1.5px dashed var(--border-color);border-radius:8px;padding:8px;outline:none;">
@@ -8258,11 +8440,41 @@ var ProdStandardsModule = (function() {
         _pfUploadPhotoFiles(files);
     }
 
+    // 클립보드 붙여넣기는 한 번에 사진 1장만 넣고, 이 창에서 이미 붙여넣은 같은 사진은 다시 넣지 않는다.
+    async function _pfClipboardKey(blob) {
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        let h = 2166136261;
+        const step = Math.max(1, Math.floor(buf.length / 4096));
+        for (let i = 0; i < buf.length; i += step) { h ^= buf[i]; h = Math.imul(h, 16777619) >>> 0; }
+        return `${blob.type}|${buf.length}|${h}`;
+    }
+
+    async function _pfAddClipboardPhoto(blob) {
+        if (!_pfEdit || !blob) return;
+        const key = await _pfClipboardKey(blob);
+        _pfEdit.pastedKeys = _pfEdit.pastedKeys || new Set();
+        if (_pfEdit.pastedKeys.has(key)) { UIUtils.toast('이미 붙여넣은 사진입니다. 새 사진을 캡처하거나 복사한 뒤 붙여넣으세요.', 'warning'); return; }
+        _pfEdit.pastedKeys.add(key);
+        const type = blob.type || 'image/png';
+        _pfUploadPhotoFiles([new File([blob], `clipboard.${type.split('/')[1] || 'png'}`, { type })]);
+    }
+
     function pastePfStationPhoto(event) {
-        const files = Array.from(event.clipboardData?.files || []).filter(f => f.type && f.type.startsWith('image/'));
-        if (!files.length) return;
+        const target = event.target;
+        // 제목·간략 설명 입력창에서는 클립보드 이미지를 가로채지 않고
+        // 브라우저의 기본 텍스트 붙여넣기를 그대로 허용한다.
+        if (target && (target.matches('input, textarea, [contenteditable="true"]') || target.closest('input, textarea, [contenteditable="true"]'))) return;
+        const clipboard = event.clipboardData;
+        if (!clipboard) return;
+        // 글자 복사 시 일부 브라우저/프로그램이 image/* 표현을 함께 제공하는 경우가 있어
+        // 실제 파일 클립보드(Files)가 아니면 사진으로 처리하지 않는다.
+        const types = Array.from(clipboard.types || []).map(String);
+        if (!types.includes('Files')) return;
+        const item = Array.from(clipboard.items || []).find(i => i.kind === 'file' && /^image\//i.test(i.type || ''));
+        const file = item ? item.getAsFile() : null;
+        if (!file) return;
         event.preventDefault();
-        _pfUploadPhotoFiles(files);
+        _pfAddClipboardPhoto(file);
     }
 
     // 세부공정 사진 창이 열려 있는 동안에는 창 어디서든 Ctrl+V로 클립보드 사진을 넣는다 (글자 붙여넣기는 그대로)
@@ -8271,34 +8483,16 @@ var ProdStandardsModule = (function() {
         pastePfStationPhoto(event);
     });
 
-    // 「클립보드 사진 붙여넣기」 버튼: 브라우저가 클립보드 읽기를 허용하면 바로 넣고,
-    // http 서버처럼 막혀 있으면 사진 영역을 강조하고 Ctrl+V를 안내한다.
-    async function pastePfStationFromClipboard() {
+    // 「사진 붙여넣기」 버튼: 다른 화면과 같이 클립보드를 직접 읽지 않고(권한 팝업 없음),
+    // 사진 영역을 강조한 뒤 Ctrl+V를 안내한다. 실제 추가는 paste 이벤트에서 1장씩 처리한다.
+    function pastePfStationFromClipboard() {
         const box = document.getElementById('pfStationPaste');
-        const askCtrlV = () => {
-            if (box) {
-                box.focus();
-                box.style.borderColor = 'var(--accent-blue)';
-                setTimeout(() => { box.style.borderColor = ''; }, 2000);
-            }
-            UIUtils.toast('지금 Ctrl+V를 누르면 클립보드 사진이 추가됩니다.', 'info');
-        };
-        if (!(navigator.clipboard && navigator.clipboard.read)) { askCtrlV(); return; }
-        try {
-            const items = await navigator.clipboard.read();
-            const files = [];
-            for (const item of items) {
-                const type = item.types.find(t => t.startsWith('image/'));
-                if (type) {
-                    const blob = await item.getType(type);
-                    files.push(new File([blob], `clipboard.${type.split('/')[1] || 'png'}`, { type }));
-                }
-            }
-            if (!files.length) { UIUtils.toast('클립보드에 사진이 없습니다. 사진을 캡처하거나 복사한 뒤 다시 누르세요.', 'warning'); return; }
-            _pfUploadPhotoFiles(files);
-        } catch (e) {
-            askCtrlV();
+        if (box) {
+            box.focus();
+            box.style.borderColor = 'var(--accent-blue)';
+            setTimeout(() => { box.style.borderColor = ''; }, 2000);
         }
+        UIUtils.toast('이미지를 복사한 후 Ctrl+V를 눌러주세요.', 'info');
     }
 
     function movePfStationPhoto(i, dir) {
@@ -8502,6 +8696,35 @@ var ProdStandardsModule = (function() {
             .filter(Boolean);
     }
 
+    // 제품 공정을 순서대로 묶는다. processAlt{n}(대체 라인: 앞 칸과 다른 도장 라인 중 하나)은 앞 그룹에 합친다.
+    // 예) process1=도장-B, process2=도장-A(processAlt2), process3=외관검사 → [['도장-B','도장-A'], ['외관검사']]
+    function _pfmeaProductProcessGroups(product) {
+        const lines = ['도장-A', '도장-B'];
+        const groups = [];
+        let prev = '';
+        [1, 2, 3, 4].forEach(n => {
+            const proc = _pfmeaNormalizeProcess(product && product['process' + n]);
+            if (!proc) return;
+            const isAlt = n >= 2 && product['processAlt' + n] && lines.includes(prev) && lines.includes(proc) && prev !== proc;
+            if (isAlt && groups.length) groups[groups.length - 1].push(proc);
+            else groups.push([proc]);
+            prev = proc;
+        });
+        return groups;
+    }
+
+    // 대체 라인 조합별 실제 공정 순서 목록 (대체 라인이 없으면 1개)
+    function _pfmeaProductVariants(product) {
+        return _pfmeaProductProcessGroups(product)
+            .reduce((acc, group) => acc.flatMap(seq => group.map(proc => seq.concat(proc))), [[]])
+            .filter(seq => seq.length);
+    }
+
+    function _pfmeaProductProcessText(product, mapProc = p => p) {
+        const groups = _pfmeaProductProcessGroups(product);
+        return groups.length ? groups.map(g => g.map(mapProc).join(' 또는 ')).join(' → ') : '-';
+    }
+
     function _pfmeaPaintLineFromRow(row, index) {
         const raw = [
             row && row.linkedProcess,
@@ -8526,6 +8749,8 @@ var ProdStandardsModule = (function() {
 
     function _pfmeaProductSignature(product) {
         const processes = _pfmeaProductProcesses(product);
+        const groups = _pfmeaProductProcessGroups(product);
+        const hasAlt = groups.some(g => g.length > 1);
         const hasA = processes.includes('도장-A');
         const hasB = processes.includes('도장-B');
         const hasLaser = processes.includes('레이져');
@@ -8539,12 +8764,30 @@ var ProdStandardsModule = (function() {
         });
         const aLayers = layers['도장-A'] || [];
         const bLayers = layers['도장-B'] || [];
-        const parts = [];
-        if (hasA) parts.push(`도장-A ${Math.max(aLayers.length, 1)}도`);
-        if (hasLaser) parts.push('레이져');
-        if (hasB) parts.push(`도장-B ${Math.max(bLayers.length, 1)}도`);
+        const coatLabel = proc => proc === '도장-A' ? `도장-A ${Math.max(aLayers.length, 1)}도`
+            : proc === '도장-B' ? `도장-B ${Math.max(bLayers.length, 1)}도`
+            : proc === '레이져' ? '레이져' : '';
+        let parts = [];
+        if (hasAlt) {
+            // 대체 라인이 있으면 실제 공정 순서대로, 둘 중 한 라인은 '또는'으로 표시
+            parts = groups.map(g => g.map(coatLabel).filter(Boolean).join(' 또는 ')).filter(Boolean);
+        } else {
+            if (hasA) parts.push(coatLabel('도장-A'));
+            if (hasLaser) parts.push('레이져');
+            if (hasB) parts.push(coatLabel('도장-B'));
+        }
+        // 매칭용: 대체 라인 조합별 공정 구성 (대체 라인이 없으면 자기 자신 1개)
+        const variants = _pfmeaProductVariants(product).map(seq => ({
+            processes: seq,
+            hasA: seq.includes('도장-A'),
+            hasB: seq.includes('도장-B'),
+            hasLaser: seq.includes('레이져')
+        }));
         return {
             processes,
+            processText: _pfmeaProductProcessText(product),
+            hasAlt,
+            variants: variants.length ? variants : [{ processes, hasA, hasB, hasLaser }],
             hasA,
             hasB,
             hasLaser,
@@ -8571,13 +8814,21 @@ var ProdStandardsModule = (function() {
         return score;
     }
 
+    // 대체 라인 조합별 추천 PFMEA (중복 제거). 조합이 하나면 기존과 같다.
+    function _pfmeaRecommendedTemplates(product, templates = _pfmeaTemplates()) {
+        if (!templates.length) return [];
+        const out = [];
+        _pfmeaProductSignature(product).variants.forEach(v => {
+            const best = templates
+                .map(t => ({ t, score: _pfmeaPresetScore(t, v) }))
+                .sort((a, b) => b.score - a.score || String(b.t.updatedAt || '').localeCompare(String(a.t.updatedAt || '')))[0];
+            if (best && best.score >= 2 && !out.includes(best.t)) out.push(best.t);
+        });
+        return out;
+    }
+
     function _pfmeaRecommendedTemplate(product, templates = _pfmeaTemplates()) {
-        if (!templates.length) return null;
-        const sig = _pfmeaProductSignature(product);
-        const best = templates
-            .map(t => ({ t, score: _pfmeaPresetScore(t, sig) }))
-            .sort((a, b) => b.score - a.score || String(b.t.updatedAt || '').localeCompare(String(a.t.updatedAt || '')))[0].t;
-        return best && _pfmeaPresetScore(best, sig) >= 2 ? best : null;
+        return _pfmeaRecommendedTemplates(product, templates)[0] || null;
     }
 
     function _pfmeaRpnMax(rows) {
@@ -8733,8 +8984,9 @@ var ProdStandardsModule = (function() {
             </td></tr>`;
         const productRows = products.length ? products.map((p, idx) => {
             const sig = _pfmeaProductSignature(p);
-            const rec = _pfmeaRecommendedTemplate(p, templates);
-            const processes = sig.processes.length ? sig.processes.join(' → ') : '-';
+            const recs = _pfmeaRecommendedTemplates(p, templates);
+            const rec = recs[0] || null;
+            const processes = sig.processText;
             return `
                 <tr>
                     <td style="text-align:center;font-weight:800;">${idx + 1}</td>
@@ -8751,7 +9003,7 @@ var ProdStandardsModule = (function() {
                     <td>${_esc(sig.signature)}</td>
                     <td>
                         ${rec ? `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;background:#dcfce7;color:#15803d;font-weight:850;font-size:.75rem;">매칭</span>
-                                <div style="font-size:.75rem;color:var(--text-muted);margin-top:4px;">${_esc(rec.presetName || rec.templateName || 'PFMEA')}</div>`
+                                <div style="font-size:.75rem;color:var(--text-muted);margin-top:4px;">${recs.map(r => _esc(r.presetName || r.templateName || 'PFMEA')).join('<br>또는 ')}</div>`
                               : `<span style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;font-weight:850;font-size:.75rem;">미매칭</span>`}
                     </td>
                 </tr>`;
@@ -10182,6 +10434,9 @@ body {
 
     function selectDocType(type) {
         _curDocType = (STANDARD_DOC_TYPES[type] || type === DOC_CP_STATUS) ? type : DOC_CONTROL_PLAN;
+        try {
+            sessionStorage.setItem(STANDARD_VIEW_STATE_KEY, JSON.stringify({ view: 'detail', docType: _curDocType }));
+        } catch (e) { /* sessionStorage unavailable */ }
         _pendingDrawing = null;
         _extraRows = [];
         _renderStandardsDetail(document.getElementById('contentArea'));
@@ -15121,6 +15376,7 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
 
     return {
         render,
+        _backToSummary,
         onCarChange,
         onPartChange,
         selectDocType,
@@ -15330,10 +15586,13 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         deletePaintTds,
         seedProcessFlowPresets,
         openProcessFlowPresetModal,
+        movePfpProcess,
+        onPfProductFilterChange,
         saveProcessFlowPreset,
         openProcessFlowPresetDetail,
         printProcessFlowPreset,
         openProcessFlowStationModal,
+        refreshInPlace,
         addPfStationPhotos,
         pastePfStationPhoto,
         pastePfStationFromClipboard,
@@ -17721,8 +17980,14 @@ var PaintMixModule = (function() {
             </div>
             <div class="form-group">
                 <label class="form-label">차종</label>
-                <select class="form-select" id="pmixHistCar">
+                <select class="form-select" id="pmixHistCar" onchange="PaintMixModule.onMixHistCarChange()">
                     <option value="">전체</option>${_carOptions('')}
+                </select>
+            </div>
+            <div class="form-group">
+                <label class="form-label">품명</label>
+                <select class="form-select" id="pmixHistPart" onchange="PaintMixModule.searchMixHist()" style="min-width:180px;">
+                    ${_mixHistPartOptions('', '')}
                 </select>
             </div>
             <div class="form-group" style="align-self:flex-end;">
@@ -17749,13 +18014,32 @@ var PaintMixModule = (function() {
         searchMixHist();
     }
 
+    // 품명 선택지: 실제 사용 이력에 있는 품명 (차종을 고르면 그 차종 품명만)
+    function _mixHistPartOptions(car, selected) {
+        const parts = [...new Set(_mixes()
+            .filter(m => !car || m.carModel === car)
+            .map(m => String(m.partName || '').trim())
+            .filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+        return `<option value="">전체</option>` + parts.map(p =>
+            `<option value="${_esc(p)}" ${p === selected ? 'selected' : ''}>${_esc(p)}</option>`).join('');
+    }
+
+    function onMixHistCarChange() {
+        const car = document.getElementById('pmixHistCar')?.value || '';
+        const partSel = document.getElementById('pmixHistPart');
+        if (partSel) partSel.innerHTML = _mixHistPartOptions(car, partSel.value);
+        searchMixHist();
+    }
+
     function searchMixHist() {
         const start = document.getElementById('pmixHistStart')?.value || '';
         const end   = document.getElementById('pmixHistEnd')?.value   || '';
         const car   = document.getElementById('pmixHistCar')?.value   || '';
+        const part  = document.getElementById('pmixHistPart')?.value  || '';
         const mixes = _mixes()
             .filter(m => (!start || (m.date||'') >= start) && (!end || (m.date||'') <= end))
             .filter(m => !car || m.carModel === car)
+            .filter(m => !part || String(m.partName || '').trim() === part)
             .sort((a, b) => (b.date||'').localeCompare(a.date||''));
 
         const statsEl = document.getElementById('pmixHistStats');
@@ -19171,6 +19455,8 @@ var PaintMixModule = (function() {
             (m.usages || []).forEach(u => {
                 if ((Number(u.usageG) || 0) > 0 || (Number(u.warehouseCans) || 0) > 0) {
                     if (u.materialId) map.get(m.workId).add(u.materialId);
+                    // 주제는 사양(paintSpec)도 함께 기록 — 제품 도료가 바뀐 뒤에도 당시 등록을 인정하기 위해
+                    if (u.paintSpec && u.role !== '경화제' && u.role !== '희석제') map.get(m.workId).add('spec:' + u.paintSpec);
                 }
             });
         });
@@ -19200,12 +19486,21 @@ var PaintMixModule = (function() {
         return Object.values(groups);
     }
 
+    // 사양 그룹 등록 여부: 현재 구성 도료 중 하나가 등록됐거나, 같은 사양의 주제가 등록됐으면 충족.
+    // 제품 도료를 바꾸면(예: SHIELDING BLACK → UT678) 예전 작업의 등록 도료 ID가 현재 구성에 없어
+    // "부분등록 0/1"로 남던 문제를 막는다.
+    function _isSpecGroupRegistered(group, regged) {
+        if (group.some(c => regged.has(c.materialId))) return true;
+        const spec = group[0] && group[0].paintSpec;
+        return !!spec && regged.has('spec:' + spec);
+    }
+
     // 작업 라인의 모든 도료(사양 그룹)가 등록됐으면 true
     function _isWorkFullyReg(work, regMap) {
         const comps = _paintComponentsForWork(work);
         if (!comps.length) return regMap.has(work.id); // 도료 구성 미설정이면 기존 기준
         const regged = regMap.get(work.id) || new Set();
-        return _groupCompsBySpec(comps).every(group => group.some(c => regged.has(c.materialId)));
+        return _groupCompsBySpec(comps).every(group => _isSpecGroupRegistered(group, regged));
     }
 
     function search() {
@@ -19291,7 +19586,7 @@ var PaintMixModule = (function() {
                     ? 'background:rgba(234,179,8,0.05);border-left:3px solid #eab308;'
                     : 'background:rgba(239,68,68,0.05);border-left:3px solid #ef4444;';
             const compGroups = _groupCompsBySpec(comps);
-            const reggedCount = compGroups.length ? compGroups.filter(g => g.some(c => regged.has(c.materialId))).length : (hasAny ? 1 : 0);
+            const reggedCount = compGroups.length ? compGroups.filter(g => _isSpecGroupRegistered(g, regged)).length : (hasAny ? 1 : 0);
             const compGroupCount = compGroups.length || 1;
             let statusBadge = '';
             if (isUnreg) {
@@ -22354,7 +22649,7 @@ var PaintMixModule = (function() {
         renderFormulaTab, filterFormula, onFormulaCarChange, openFormulaModal, saveFormula, removeFormula, exportFormula,
         _addPrimerRow, _delPrimerRow, _addColorRow, _delColorRow,
         _onFormulaModalCarChange, viewControlPlan, showFormulaValidation,
-        renderHistoryTab, renderResidualTab, renderMixHistTab, search, searchMixHist,
+        renderHistoryTab, renderResidualTab, renderMixHistTab, search, searchMixHist, onMixHistCarChange,
         openFromWork, openManualModal, removeWork, removeAllWork,
         getMixingRoomResiduals: _calcMixingRoomResiduals,
         toggleAsResidual, deleteAsResidual,
@@ -22529,6 +22824,58 @@ var ProdSubMaterialsModule = (function() {
         }).catch(() => UIUtils.toast('파일을 열 수 없습니다.', 'error'));
     }
 
+    /** 선정 기준서의 등록 PDF·이미지를 A3 가로 인쇄용 페이지로 출력한다. */
+    async function printSelectionStandard() {
+        if (!_selectionStandardFiles.length) {
+            UIUtils.toast('인쇄할 기준서가 없습니다.', 'warning');
+            return;
+        }
+        const win = window.open('', 'psm_selection_standard_print', 'width=1400,height=1000');
+        if (!win) {
+            UIUtils.toast('인쇄 창을 열 수 없습니다. 팝업 차단을 확인해 주세요.', 'warning');
+            return;
+        }
+
+        try {
+            // 아직 PDF 미리보기가 끝나지 않았어도 인쇄용 이미지 캐시를 준비한다.
+            await _renderSelectionStandardPdfPreviews();
+            const pages = [];
+            _selectionStandardFiles.forEach(function (f) {
+                if (_isSelectionStandardPdf(f.dataUrl)) {
+                    (_selectionStandardPdfPages[f.id] || []).forEach(function (src) { pages.push(src); });
+                } else if (f.dataUrl) {
+                    pages.push(f.dataUrl);
+                }
+            });
+            if (!pages.length) {
+                win.close();
+                UIUtils.toast('인쇄할 기준서 페이지를 준비하지 못했습니다.', 'warning');
+                return;
+            }
+
+            win.document.open();
+            win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>부자재 및 예비품 선정 기준서</title>
+                <style>
+                    @page { size: A3 landscape; margin: 0; }
+                    * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                    html, body { margin:0; padding:0; background:#fff; }
+                    .print-page { width:420mm; height:297mm; display:flex; align-items:center; justify-content:center;
+                        page-break-after:always; break-after:page; overflow:hidden; }
+                    .print-page:last-child { page-break-after:auto; break-after:auto; }
+                    .print-page img { display:block; width:100%; height:100%; object-fit:fill; }
+                </style></head><body>
+                ${pages.map(function (src) { return `<section class="print-page"><img src="${src}" alt="부자재 및 예비품 선정 기준서"></section>`; }).join('')}
+                </body></html>`);
+            win.document.close();
+            win.focus();
+            setTimeout(function () { win.print(); }, 250);
+        } catch (e) {
+            try { win.close(); } catch (ignore) {}
+            console.error('[부자재 기준서] 인쇄 준비 실패', e);
+            UIUtils.toast('기준서 인쇄 준비에 실패했습니다.', 'error');
+        }
+    }
+
     async function _loadSelectionStandardImage() {
         try {
             const doc = await Storage.getConfigDoc(SELECTION_STANDARD_FILES_KEY);
@@ -22600,6 +22947,9 @@ var ProdSubMaterialsModule = (function() {
             <div id="psmStdPreview" style="border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);padding:10px;max-height:78vh;overflow:auto;">${_selectionStandardPreviewAreaHtml()}</div>`, `
             <button class="btn btn-outline" onclick="ProdSubMaterialsModule.openSelectionStandardEditModal()">
                 <span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px;">edit</span> 편집
+            </button>
+            <button class="btn btn-primary" onclick="ProdSubMaterialsModule.printSelectionStandard()">
+                <span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px;">print</span> 인쇄
             </button>
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'xxl');
         _renderSelectionStandardPdfPreviews();
@@ -23504,6 +23854,7 @@ var ProdSubMaterialsModule = (function() {
         openProcessEquipmentModal,
         saveProcessEquipment,
         openSelectionStandardImageModal,
+        printSelectionStandard,
         selectSelectionStandardImage,
         pasteSelectionStandardImage,
         openSelectionStandardEditModal,
@@ -28406,8 +28757,11 @@ var ProdQualityModule = (function() {
             const under = value(pick(items, FIELDS[0]));
             const top = value(pick(items, FIELDS[1]));
             if (!under.text && !top.text) return;
-            const key = `${p.carModel}||${p.color}`;
-            if (!groups.has(key)) groups.set(key, { carModel:p.carModel, color:p.color, itemTypes:new Set(), parts:[] });
+            // 같은 차종·컬러라도 양산과 A/S 기준은 화면에서 별도 묶음으로 관리한다.
+            const typeGroup = String(p.itemType || '').startsWith('A') ? 'A/S'
+                : p.itemType === '양산품' ? '양산품' : '기타';
+            const key = `${p.carModel}||${p.color}||${typeGroup}`;
+            if (!groups.has(key)) groups.set(key, { carModel:p.carModel, color:p.color, typeGroup, itemTypes:new Set(), parts:[] });
             const g = groups.get(key);
             if (p.itemType) g.itemTypes.add(p.itemType);
             if (!g.parts.some(x => x.partName === p.partName && x.itemType === (p.itemType || '') && x.paintProcess === (p.paintProcess || ''))) {
@@ -28426,7 +28780,7 @@ var ProdQualityModule = (function() {
             const chosenUnder = g.parts.find(p => p.under.text === values.under)?.under || { lo:null, hi:null };
             const chosenTop = g.parts.find(p => p.top.text === values.top)?.top || { lo:null, hi:null };
             values.total = sum(chosenUnder, chosenTop);
-            return { carModel:g.carModel, color:g.color, itemTypes:[...g.itemTypes], parts:g.parts.sort((a,b) => a.partName.localeCompare(b.partName, 'ko')), values, conflicts };
+            return { carModel:g.carModel, color:g.color, typeGroup:g.typeGroup, itemTypes:[...g.itemTypes], parts:g.parts.sort((a,b) => a.partName.localeCompare(b.partName, 'ko')), values, conflicts };
         });
     }
 
@@ -37350,6 +37704,13 @@ var ProdEquipmentModule = (function() {
                                 return html;
                             })()}
                             <td colspan="2"></td>
+                        </tr>
+                        <tr style="background:#f0fdf4;">
+                            <td colspan="3" style="${lb}font-size:.92em;color:#475569;">구간 길이 ÷ PITCH ${_fmtNum(pitchMm,0)} mm</td>
+                            <th style="${lb}background:#bbf7d0;color:#14532d;">봉갯수(EA)</th>
+                            ${cells(r => pitchMm > 0 ? (Number(r.distance) || 0) / pitchMm : 0, 1, true)}
+                            <td style="${lb}font-weight:900;">${_fmtNum(spindleTotal,0)}</td>
+                            <td style="${lb}">EA</td>
                         </tr>
                     </tbody>
                 </table>

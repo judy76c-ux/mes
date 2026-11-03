@@ -25,9 +25,25 @@ const PaintInventoryModule = (function() {
     let _pageOut    = 1;
     let _pageSizeOut = 50;
     let _outListupManualRows = [];
+
+    function _historyDateValue(date) {
+        return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    }
+
+    function _defaultHistoryFilter() {
+        const today = new Date();
+        const to = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+        const targetMonth = to.getMonth() - 1;
+        const targetYear = to.getFullYear() + Math.floor(targetMonth / 12);
+        const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+        const lastDayOfTargetMonth = new Date(targetYear, normalizedMonth + 1, 0).getDate();
+        const from = new Date(targetYear, normalizedMonth, Math.min(to.getDate(), lastDayOfTargetMonth));
+        return { from: _historyDateValue(from), to: _historyDateValue(to), manufacturer: '', supplier: '', materialName: '' };
+    }
+
     const _historyFilters = {
-        incoming: { from: '', to: '', manufacturer: '', supplier: '' },
-        outgoing: { from: '', to: '', manufacturer: '', supplier: '' }
+        incoming: _defaultHistoryFilter(),
+        outgoing: _defaultHistoryFilter()
     };
     const MIX_STORE = DB.STORES.PROD_CONDITIONS;
     const PAINT_MIX_DOC_KIND = 'paint_mix';
@@ -139,12 +155,22 @@ const PaintInventoryModule = (function() {
         const filter = _historyFilters[tab];
         const materials = Storage.getAll(MATERIALS_STORE) || [];
         const filterOptions = function (field, label) {
-            const values = [...new Set(materials.map(function (m) {
-                return String(m && m[field] || '').trim();
+            const sourceMaterials = field === 'materialName' && filter.supplier
+                ? materials.filter(function (m) {
+                    return String(m && m.supplier || '').trim() === filter.supplier;
+                })
+                : materials;
+            const values = [...new Set(sourceMaterials.map(function (m) {
+                const value = field === 'materialName' ? (m && m.name) : (m && m[field]);
+                return String(value || '').trim();
             }).filter(Boolean))].sort(function (a, b) { return a.localeCompare(b, 'ko'); });
-            const idPart = field === 'manufacturer' ? 'Manufacturer' : 'Supplier';
+            const idPart = field === 'manufacturer' ? 'Manufacturer'
+                : field === 'supplier' ? 'Supplier' : 'MaterialName';
+            const changeHandler = field === 'supplier'
+                ? ` onchange="PaintInventoryModule.syncHistoryMaterialFilter('${tab}')"`
+                : '';
             return `<select class="form-select" id="paintInv${idPart}${suffix}"
-                        aria-label="${title} ${label}" style="width:150px;font-size:0.82rem;padding:5px 8px;">
+                        aria-label="${title} ${label}" style="width:150px;font-size:0.82rem;padding:5px 8px;"${changeHandler}>
                         <option value="">${label} 전체</option>
                         ${values.map(function (v) { return `<option value="${_escapeHtml(v)}"${filter[field] === v ? ' selected' : ''}>${_escapeHtml(v)}</option>`; }).join('')}
                     </select>`;
@@ -166,6 +192,7 @@ const PaintInventoryModule = (function() {
                             aria-label="${title} 종료일" style="width:145px;font-size:0.82rem;padding:5px 8px;">
                         ${filterOptions('manufacturer', '도료사')}
                         ${filterOptions('supplier', '구매처')}
+                        ${filterOptions('materialName', '도료 품목')}
                         <button type="button" class="btn btn-sm btn-primary" onclick="PaintInventoryModule.applyHistoryFilter('${tab}')">조회</button>
                         <button type="button" class="btn btn-sm btn-outline" onclick="PaintInventoryModule.resetHistoryFilter('${tab}')">전체</button>
                     </div>
@@ -234,6 +261,7 @@ const PaintInventoryModule = (function() {
         if (f.from || f.to) parts.push(`${f.from || '전체'} ~ ${f.to || '전체'}`);
         if (f.manufacturer) parts.push(`도료사: ${f.manufacturer}`);
         if (f.supplier) parts.push(`구매처: ${f.supplier}`);
+        if (f.materialName) parts.push(`도료 품목: ${f.materialName}`);
         return parts.length ? `(${parts.join(' · ')})` : '';
     }
 
@@ -244,11 +272,13 @@ const PaintInventoryModule = (function() {
         const to = document.getElementById('paintInvDateTo' + suffix);
         const manufacturer = document.getElementById('paintInvManufacturer' + suffix);
         const supplier = document.getElementById('paintInvSupplier' + suffix);
+        const materialName = document.getElementById('paintInvMaterialName' + suffix);
         const next = {
             from: from ? from.value : '',
             to: to ? to.value : '',
             manufacturer: manufacturer ? manufacturer.value : '',
-            supplier: supplier ? supplier.value : ''
+            supplier: supplier ? supplier.value : '',
+            materialName: materialName ? materialName.value : ''
         };
         if (next.from && next.to && next.from > next.to) {
             UIUtils.toast('시작일은 종료일보다 늦을 수 없습니다.', 'warning');
@@ -262,14 +292,40 @@ const PaintInventoryModule = (function() {
         _renderHistoryTable(tab);
     }
 
+    /** 구매처 선택값에 맞춰 도료 품목 필터의 후보를 즉시 좁힌다. */
+    function syncHistoryMaterialFilter(tab) {
+        if (tab !== 'incoming' && tab !== 'outgoing') return;
+        const suffix = tab === 'incoming' ? 'In' : 'Out';
+        const supplierEl = document.getElementById('paintInvSupplier' + suffix);
+        const materialEl = document.getElementById('paintInvMaterialName' + suffix);
+        if (!supplierEl || !materialEl) return;
+
+        const supplier = String(supplierEl.value || '').trim();
+        const current = String(materialEl.value || '').trim();
+        const materials = Storage.getAll(MATERIALS_STORE) || [];
+        const names = [...new Set(materials
+            .filter(function (m) {
+                return !supplier || String(m && m.supplier || '').trim() === supplier;
+            })
+            .map(function (m) { return String(m && m.name || '').trim(); })
+            .filter(Boolean))]
+            .sort(function (a, b) { return a.localeCompare(b, 'ko'); });
+
+        materialEl.innerHTML = '<option value="">도료 품목 전체</option>' + names.map(function (name) {
+            return `<option value="${_escapeHtml(name)}">${_escapeHtml(name)}</option>`;
+        }).join('');
+        if (names.indexOf(current) !== -1) materialEl.value = current;
+    }
+
     function resetHistoryFilter(tab) {
         if (tab !== 'incoming' && tab !== 'outgoing') return;
-        _historyFilters[tab] = { from: '', to: '', manufacturer: '', supplier: '' };
+        _historyFilters[tab] = { from: '', to: '', manufacturer: '', supplier: '', materialName: '' };
         const suffix = tab === 'incoming' ? 'In' : 'Out';
-        ['DateFrom', 'DateTo', 'Manufacturer', 'Supplier'].forEach(function (part) {
+        ['DateFrom', 'DateTo', 'Manufacturer', 'Supplier', 'MaterialName'].forEach(function (part) {
             const el = document.getElementById('paintInv' + part + suffix);
             if (el) el.value = '';
         });
+        syncHistoryMaterialFilter(tab);
         if (tab === 'incoming') _pageIn = 1;
         else _pageOut = 1;
         const summary = document.getElementById('paintInvFilterSummary' + suffix);
@@ -805,6 +861,7 @@ const PaintInventoryModule = (function() {
             if (filter.to && (!date || date > filter.to)) return false;
             if (filter.manufacturer && String(mat.manufacturer || '').trim() !== filter.manufacturer) return false;
             if (filter.supplier && String(mat.supplier || '').trim() !== filter.supplier) return false;
+            if (filter.materialName && String(mat.name || '').trim() !== filter.materialName) return false;
             return true;
         });
         arr.sort(function (a, b) {
@@ -816,6 +873,14 @@ const PaintInventoryModule = (function() {
         let page = isIn ? _pageIn : _pageOut;
         let pageSize = isIn ? _pageSizeIn : _pageSizeOut;
         const total = arr.length;
+        const totalQty = arr.reduce(function (sum, d) {
+            return sum + (Number(d.quantity) || 0);
+        }, 0);
+        const summary = document.getElementById('paintInvFilterSummary' + suffix);
+        if (summary) {
+            const qtyLabel = isIn ? '총 입고 수량' : '총 출고 수량';
+            summary.textContent = `${_filterSummary(tab)}${_filterSummary(tab) ? ' · ' : ''}${qtyLabel}: ${UIUtils.formatNumber(totalQty)}캔 · ${total}건`;
+        }
         const totalPages = Math.max(1, Math.ceil(total / pageSize));
         const safePage = Math.min(Math.max(1, page), totalPages);
         if (isIn) _pageIn = safePage;
@@ -6342,6 +6407,7 @@ const PaintInventoryModule = (function() {
         render,
         _switchTab,
         applyHistoryFilter,
+        syncHistoryMaterialFilter,
         resetHistoryFilter,
         loadData,
         diagnosePaintStandby,

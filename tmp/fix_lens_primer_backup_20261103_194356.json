@@ -1,0 +1,754 @@
+{
+ "original_mixes": [
+  {
+   "id": "mrbr75avttw7fe4q",
+   "createdAt": "2026-07-08T07:25:44.217Z",
+   "_docKind": "paint_mix",
+   "workId": "mrbqi9tmgct6htah",
+   "date": "2026-07-08",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260522",
+   "productionQty": 1983,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "250722",
+     "warehouseProdLot": "250722",
+     "prodLot": "250722",
+     "lotNo": "250722",
+     "warehouseCans": 1,
+     "residualUseG": 0,
+     "warehouseUseG": 12000,
+     "usageG": 12000,
+     "quantity": 15
+    }
+   ],
+   "updatedAt": "2026-08-10T03:06:31.210Z"
+  },
+  {
+   "id": "mrj3hyj4vkfy2oke",
+   "createdAt": "2026-07-13T10:44:27.292Z",
+   "_docKind": "paint_mix",
+   "workId": "mrj1n9vwjd5awdav",
+   "date": "2026-07-11",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260713",
+   "productionQty": 283,
+   "operator": "디팍",
+   "note": "생산수량 17882",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "250722",
+     "prodLot": "250722",
+     "lotNo": "250722",
+     "warehouseCans": 1,
+     "residualUseG": 10000,
+     "warehouseUseG": 5000,
+     "usageG": 15000,
+     "quantity": 15
+    }
+   ],
+   "updatedAt": "2026-08-10T03:07:08.363Z"
+  },
+  {
+   "id": "mrogh728eawduf0i",
+   "createdAt": "2026-07-17T04:46:37.571Z",
+   "_docKind": "paint_mix",
+   "workId": "mrob2mz6dkaa87c3",
+   "date": "2026-07-16",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260628",
+   "productionQty": 8063,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "250722",
+     "warehouseProdLot": "260313",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 10000,
+     "warehouseUseG": 0,
+     "usageG": 10000,
+     "quantity": 0
+    },
+    {
+     "materialId": "mnjwcl03v049wxf1",
+     "paintName": "RUT-1210하도신나",
+     "supplier": "로얄페인트",
+     "role": "희석제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260204",
+     "warehouseProdLot": "260204",
+     "prodLot": "260204",
+     "lotNo": "260204",
+     "warehouseCans": 0,
+     "residualUseG": 6000,
+     "warehouseUseG": 0,
+     "usageG": 6000,
+     "quantity": 0
+    }
+   ]
+  },
+  {
+   "id": "mryo7cbanyccbbqd",
+   "createdAt": "2026-07-24T08:20:36.506Z",
+   "_docKind": "paint_mix",
+   "workId": "mryo143ujtj8c24t",
+   "date": "2026-07-24",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260628",
+   "productionQty": 10063,
+   "operator": "",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 8000,
+     "warehouseUseG": 0,
+     "usageG": 8000,
+     "quantity": 0
+    }
+   ]
+  },
+  {
+   "id": "mryo7qlw2d8fqcm7",
+   "createdAt": "2026-07-24T08:20:55.031Z",
+   "_docKind": "paint_mix",
+   "workId": "mryo3nxh78t8cd5t",
+   "date": "2026-07-24",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260628",
+   "productionQty": 668,
+   "operator": "",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 2000,
+     "warehouseUseG": 0,
+     "usageG": 2000,
+     "quantity": 0
+    }
+   ]
+  },
+  {
+   "id": "ms4hwyj0jxbxp9u4",
+   "createdAt": "2026-07-28T10:11:11.442Z",
+   "_docKind": "paint_mix",
+   "workId": "ms2iq2k3u7cfnqcg",
+   "date": "2026-07-24",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260708",
+   "productionQty": 3959,
+   "operator": "",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 3000,
+     "warehouseUseG": 0,
+     "usageG": 3000,
+     "quantity": 0
+    }
+   ]
+  },
+  {
+   "id": "msie3cg61bghd0d6",
+   "createdAt": "2026-08-07T03:32:57.420Z",
+   "_docKind": "paint_mix",
+   "workId": "msgvb9e8w5tzqtln",
+   "date": "2026-07-31",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260630",
+   "productionQty": 10780,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "250722",
+     "warehouseProdLot": "",
+     "prodLot": "250722",
+     "lotNo": "250722",
+     "warehouseCans": 0,
+     "residualUseG": 6000,
+     "warehouseUseG": 0,
+     "usageG": 6000,
+     "quantity": 0
+    }
+   ],
+   "updatedAt": "2026-08-10T03:04:40.759Z"
+  },
+  {
+   "id": "msie3j127wpvsoip",
+   "createdAt": "2026-08-07T03:33:05.948Z",
+   "_docKind": "paint_mix",
+   "workId": "ms8jffxp1qq7bhd8",
+   "date": "2026-07-31",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260630",
+   "productionQty": 6092,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "250722",
+     "warehouseProdLot": "",
+     "prodLot": "250722",
+     "lotNo": "250722",
+     "warehouseCans": 0,
+     "residualUseG": 3000,
+     "warehouseUseG": 0,
+     "usageG": 3000,
+     "quantity": 0
+    }
+   ],
+   "updatedAt": "2026-08-10T03:04:35.678Z"
+  },
+  {
+   "id": "mss9oliuuqbjp8xb",
+   "createdAt": "2026-08-14T01:27:12.645Z",
+   "_docKind": "paint_mix",
+   "workId": "msr6at0e14jhi4u7",
+   "date": "2026-08-13",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260717",
+   "productionQty": 10052,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 10000,
+     "warehouseUseG": 0,
+     "usageG": 10000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260717",
+     "mixId": "mss9oliuuqbjp8xb",
+     "workId": "msr6at0e14jhi4u7",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260313",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-08-14T01:27:12.638Z"
+    },
+    "updatedAt": "2026-08-14T01:27:12.638Z"
+   }
+  },
+  {
+   "id": "mswyrjzb0ykt6lhj",
+   "createdAt": "2026-08-17T08:20:25.710Z",
+   "_docKind": "paint_mix",
+   "workId": "mstzle02wjyks54z",
+   "date": "2026-08-15",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260731",
+   "productionQty": 10065,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260722",
+     "warehouseProdLot": "",
+     "prodLot": "260722",
+     "lotNo": "260722",
+     "warehouseCans": 0,
+     "residualUseG": 7800,
+     "warehouseUseG": 0,
+     "usageG": 7800,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260731",
+     "mixId": "mswyrjzb0ykt6lhj",
+     "workId": "mstzle02wjyks54z",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260722",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-08-17T08:20:25.703Z"
+    },
+    "updatedAt": "2026-08-17T08:20:25.703Z"
+   }
+  },
+  {
+   "id": "mt6o4pt0q7xn91ph",
+   "createdAt": "2026-08-24T03:20:25.779Z",
+   "_docKind": "paint_mix",
+   "workId": "mt6jbnz552dw918v",
+   "date": "2026-08-21",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260810",
+   "productionQty": 19398,
+   "operator": "디팍",
+   "note": "배합 페인트 바꿔야함",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 12000,
+     "warehouseUseG": 0,
+     "usageG": 12000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260810",
+     "mixId": "mt6o4pt0q7xn91ph",
+     "workId": "mt6jbnz552dw918v",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260313",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-08-24T03:20:25.770Z"
+    },
+    "updatedAt": "2026-08-24T03:20:25.770Z"
+   }
+  },
+  {
+   "id": "mtgtn0vypmhuxikm",
+   "createdAt": "2026-08-31T05:52:19.785Z",
+   "_docKind": "paint_mix",
+   "workId": "mtgi2irb6nv7l0ns",
+   "date": "2026-08-28",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260818",
+   "productionQty": 9720,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 8000,
+     "warehouseUseG": 0,
+     "usageG": 8000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260818",
+     "mixId": "mtgtn0vypmhuxikm",
+     "workId": "mtgi2irb6nv7l0ns",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260313",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-08-31T05:52:40.437Z"
+    },
+    "updatedAt": "2026-08-31T05:52:40.437Z"
+   },
+   "updatedAt": "2026-08-31T05:52:40.446Z"
+  },
+  {
+   "id": "mtqo1h6u23affax5",
+   "createdAt": "2026-09-07T03:13:18.163Z",
+   "_docKind": "paint_mix",
+   "workId": "mtqiy00gcmn0ygdg",
+   "date": "2026-09-04",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260821",
+   "productionQty": 12556,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 12000,
+     "warehouseUseG": 0,
+     "usageG": 12000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260821",
+     "mixId": "mtqo1h6u23affax5",
+     "workId": "mtqiy00gcmn0ygdg",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260313",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-09-07T03:13:18.151Z"
+    },
+    "updatedAt": "2026-09-07T03:13:18.151Z"
+   }
+  },
+  {
+   "id": "mu23sevuealpe8id",
+   "createdAt": "2026-09-15T03:19:37.062Z",
+   "_docKind": "paint_mix",
+   "workId": "mtwdmikh84peidv7",
+   "date": "2026-09-10",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260828",
+   "productionQty": 12948,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 8000,
+     "warehouseUseG": 0,
+     "usageG": 8000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260828",
+     "mixId": "mu23sevuealpe8id",
+     "workId": "mtwdmikh84peidv7",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260313",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-09-15T03:19:37.051Z"
+    },
+    "updatedAt": "2026-09-15T03:19:37.051Z"
+   }
+  },
+  {
+   "id": "mu84gn7eak810ur4",
+   "createdAt": "2026-09-19T08:25:04.646Z",
+   "_docKind": "paint_mix",
+   "workId": "mu84apq86l9yyiee",
+   "date": "2026-09-18",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260904",
+   "productionQty": 9311,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260313",
+     "warehouseProdLot": "",
+     "prodLot": "260313",
+     "lotNo": "260313",
+     "warehouseCans": 0,
+     "residualUseG": 8000,
+     "warehouseUseG": 0,
+     "usageG": 8000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260904",
+     "mixId": "mu84gn7eak810ur4",
+     "workId": "mu84apq86l9yyiee",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260313",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-09-19T08:25:04.634Z"
+    },
+    "updatedAt": "2026-09-19T08:25:04.634Z"
+   }
+  },
+  {
+   "id": "mupcwzr1e16mqvvr",
+   "createdAt": "2026-10-01T09:53:49.331Z",
+   "_docKind": "paint_mix",
+   "workId": "mup4t8t5wqt63fkh",
+   "date": "2026-09-30",
+   "line": "도장-A",
+   "carModel": "T1XX",
+   "partName": "LENS",
+   "color": "BK",
+   "productionLot": "260909",
+   "productionQty": 8272,
+   "operator": "디팍",
+   "note": "",
+   "usages": [
+    {
+     "materialId": "mnjwcl0307cnszju",
+     "paintName": "SHIELDING BLACK",
+     "supplier": "로얄페인트",
+     "role": "주제",
+     "paintSpec": "Primer",
+     "packUnit": 15,
+     "residualProdLot": "260722",
+     "warehouseProdLot": "",
+     "prodLot": "260722",
+     "lotNo": "260722",
+     "warehouseCans": 0,
+     "residualUseG": 7000,
+     "warehouseUseG": 0,
+     "usageG": 7000,
+     "quantity": 0
+    }
+   ],
+   "trace": {
+    "paint": {
+     "lot": "260909",
+     "mixId": "mupcwzr1e16mqvvr",
+     "workId": "mup4t8t5wqt63fkh",
+     "line": "도장-A",
+     "color": "BK",
+     "materials": [
+      {
+       "materialId": "mnjwcl0307cnszju",
+       "name": "SHIELDING BLACK",
+       "supplier": "로얄페인트",
+       "role": "주제",
+       "prodLot": "260722",
+       "inspDate": "",
+       "inspId": ""
+      }
+     ],
+     "capturedAt": "2026-10-27T23:37:55.247Z"
+    },
+    "updatedAt": "2026-10-27T23:37:55.247Z"
+   },
+   "updatedAt": "2026-10-27T23:37:55.271Z"
+  }
+ ],
+ "added_adjust_ids": [
+  "mw0k8k1rws996yvc",
+  "mw0k8k1t2p5kbrlc",
+  "mw0k8k1wjsytn393",
+  "mw0k8k1y3a4kh4up",
+  "mw0k8k21l0wb8kpv"
+ ]
+}

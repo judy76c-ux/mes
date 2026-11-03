@@ -5545,3 +5545,7 @@ body.monitor-mode .dash-notification-list.is-tv { max-height:none !important;hei
 .conv-horizontal-table tbody tr:nth-child(n+2) td { background: #fff; }
 .conv-horizontal-table tbody tr:hover td { background: #f1f5f9; }
 .conv-horizontal-table input { font-size: 0.78rem !important; }
+.film-standard-columns { min-width: 0; }
+@media (max-width: 900px) {
+    .film-standard-columns { grid-template-columns: 1fr !important; }
+}

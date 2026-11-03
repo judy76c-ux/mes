@@ -43,7 +43,13 @@ const Router = (function() {
         const page = currentPage;
         try {
             await Promise.all(stores.map(function(store) { return Storage.refresh(store); }));
-            if (currentPage === page) renderModule(page);
+            if (currentPage === page) {
+                // 상세 화면(탭 등)을 들고 있는 모듈은 refreshInPlace로 보던 화면 그대로 다시 그린다.
+                const mod = modules[page];
+                const contentArea = document.getElementById('contentArea');
+                if (mod && typeof mod.refreshInPlace === 'function' && contentArea) mod.refreshInPlace(contentArea);
+                else renderModule(page);
+            }
         } catch (e) {
             console.warn('[Router] 새 창 변경사항 갱신 실패:', e);
         } finally {
@@ -388,10 +394,12 @@ const Router = (function() {
         const writeBadge = `<span class="topbar-perm-status ${canWrite ? 'is-ok' : 'is-deny'}" title="현재 페이지 내 입력·등록 권한">입력 ${canWrite ? '✓' : '✗'}</span>`;
         const adjustBadge = `<span class="topbar-perm-status ${canAdjust ? 'is-ok' : 'is-deny'}" title="현재 페이지 내 수정/보정 권한">수정/보정 ${canAdjust ? '✓' : '✗'}</span>`;
 
-        const html = accessBadge + writeBadge + adjustBadge
-            + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'access\')" title="이 페이지 접근 가능 역할 보기">역할별 접근</button>'
-            + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'write\')" title="이 페이지 입력 가능 역할 보기">역할별 입력</button>'
-            + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'adjust\')" title="이 페이지 수정/보정 가능 역할 보기">역할별 수정/보정</button>';
+        const rolePermissionLinks = (typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser())
+            ? '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'access\')" title="이 페이지 접근 가능 역할 보기">역할별 접근</button>'
+                + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'write\')" title="이 페이지 입력 가능 역할 보기">역할별 입력</button>'
+                + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'adjust\')" title="이 페이지 수정/보정 가능 역할 보기">역할별 수정/보정</button>'
+            : '';
+        const html = accessBadge + writeBadge + adjustBadge + rolePermissionLinks;
 
         if (tools.getAttribute('data-perm-html') === html) return;
         tools.setAttribute('data-perm-html', html);
