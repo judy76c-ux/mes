@@ -8389,11 +8389,14 @@ var LaserStandbyModule = (function() {
                 row.qty = available - used;
                 remaining -= used;
             }
-            // ② 정확히 못 뺐거나 남았으면, 이 사출LOT의 나머지 도장LOT 버킷에서 오래된
-            //    것부터 FIFO로 뺀다
-            if (remaining > 0) {
-                _bucketsForInj(requested).forEach(function(k) {
-                    if (remaining <= 0 || k === exactKey) return;
+            // ② 도장LOT을 알면 같은 도장 배치의 다른 사출LOT 버킷에서 먼저 뺀다.
+            //    (도장 배치는 실물이 확실하고, 사출LOT별 배분은 입고 확인·FIFO 배분 반올림으로
+            //    1~2개씩 어긋나기 쉽다. 예전 순서(사출LOT 우선)는 부족분을 같은 사출LOT의 "다른
+            //    도장 배치"(나중 입고분)에서 빼서, 다 쓴 옛 도장LOT에 1~2개가 유령 재고로 남고
+            //    새 도장LOT은 그만큼 적게 보였다 — XFD SEESAW BK 261013 2개 사례.)
+            if (remaining > 0 && paintLot) {
+                _bucketsForPaint(paintLot).forEach(function(k) {
+                    if (remaining <= 0) return;
                     const row = balanceMap[k];
                     const available = Math.max(0, Number(row.qty) || 0);
                     if (available <= 0) return;
@@ -8402,10 +8405,11 @@ var LaserStandbyModule = (function() {
                     remaining -= used;
                 });
             }
-            // ③ 사출LOT을 특정 못 하는 출고라도 도장LOT은 알면 그 배치 안에서만 뺀다
-            if (remaining > 0 && paintLot) {
-                _bucketsForPaint(paintLot).forEach(function(k) {
-                    if (remaining <= 0) return;
+            // ③ 그래도 남았으면(또는 도장LOT을 모르면), 이 사출LOT의 나머지 도장LOT 버킷에서
+            //    오래된 것부터 FIFO로 뺀다
+            if (remaining > 0) {
+                _bucketsForInj(requested).forEach(function(k) {
+                    if (remaining <= 0 || k === exactKey) return;
                     const row = balanceMap[k];
                     const available = Math.max(0, Number(row.qty) || 0);
                     if (available <= 0) return;
