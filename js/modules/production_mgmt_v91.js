@@ -37263,6 +37263,10 @@ var ProdEquipmentModule = (function() {
         .cs-input span { font-weight:800; font-size:.95cqw; }
         .cs-input b { font-size:2.8cqw; line-height:1.15; text-align:right; }
         .cs-input small { color:#64748b; font-size:.75cqw; }
+        .cs-input input { width:100%; font:inherit; font-size:2.8cqw; font-weight:800; line-height:1.15; text-align:right; color:inherit;
+            background:#fff; border:0; border-bottom:.15cqw dashed #2563eb; border-radius:.3cqw; padding:0 .3cqw; outline:none; -moz-appearance:textfield; }
+        .cs-input input:focus { background:#fef9c3; border-bottom-style:solid; }
+        .cs-input input::-webkit-outer-spin-button, .cs-input input::-webkit-inner-spin-button { -webkit-appearance:none; margin:0; }
         .cs-specs { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.6cqw; }
         .cs-spec { border:1px solid #cbd5e1; border-radius:.5cqw; padding:.5cqw .8cqw; background:#f8fafc; display:flex; flex-direction:column; justify-content:center; }
         .cs-spec small { color:#64748b; font-size:.78cqw; }
@@ -37287,7 +37291,8 @@ var ProdEquipmentModule = (function() {
         .cs-cad ul { margin:.5cqw 0 0; padding-left:1.2cqw; font-size:.85cqw; line-height:1.55; }
     `;
 
-    function _conveyorStdPaperHtml(touchValue) {
+    // editable: 화면에서는 문서 안의 메타값 칸에서 바로 수정한다(인쇄본은 숫자만 출력).
+    function _conveyorStdPaperHtml(touchValue, editable) {
         const r = _conveyorFormulaStandardRow(touchValue);
         const f = CONVEYOR_FORMULA_FIXED;
         const cad = new URL('assets/equipment/conveyor-drive-cad.png?v=1', document.baseURI).href;
@@ -37300,7 +37305,9 @@ var ProdEquipmentModule = (function() {
         <div class="cs-title">컨베이어 속도 기준서 <small>설정 터치메타값 → Hz → RPM → M/min · sec/M</small></div>
         <div class="cs-body">
             <div class="cs-row1">
-                <div class="cs-input"><span>설정 터치메타값</span><b>${_fmtNum(r.touchValue, 0)}</b><small>이 값으로 아래 항목을 자동 계산</small></div>
+                <div class="cs-input"><span>설정 터치메타값</span>${editable
+                    ? `<input type="number" step="1" min="0" id="convStdPaperTouch" value="${_esc(r.touchValue || '')}" title="값을 바꾸면 아래 항목이 자동 계산됩니다" oninput="ProdEquipmentModule.setConveyorStdTouch(this.value, 'paper')">`
+                    : `<b>${_fmtNum(r.touchValue, 0)}</b>`}<small>${editable ? '여기서 바로 수정 → 아래 항목 자동 계산' : '이 값으로 아래 항목을 자동 계산'}</small></div>
                 <div class="cs-specs">${spec.map(([k, v]) => `<div class="cs-spec"><small>${k}</small><b>${v}</b></div>`).join('')}</div>
             </div>
             <table class="cs-tbl">
@@ -37364,7 +37371,7 @@ var ProdEquipmentModule = (function() {
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                     <label style="font-weight:800;font-size:.86rem;">설정 터치메타값
                         <input type="number" step="1" min="0" class="form-input" id="convStdTouchValue" value="${_esc(std.touchValue)}"
-                            style="width:110px;display:inline-block;margin-left:6px;font-weight:850;text-align:right;" oninput="ProdEquipmentModule.recalcConveyorFormulaStandard()">
+                            style="width:110px;display:inline-block;margin-left:6px;font-weight:850;text-align:right;" oninput="ProdEquipmentModule.setConveyorStdTouch(this.value, 'header')">
                     </label>
                     <button class="btn btn-primary" onclick="ProdEquipmentModule.saveConveyorFormulaStandard()"><span class="material-symbols-outlined">save</span>기준서 저장</button>
                     <button class="btn btn-outline" onclick="ProdEquipmentModule.printConveyorFormulaStandard()"><span class="material-symbols-outlined">print</span>인쇄 (A3)</button>
@@ -37419,7 +37426,22 @@ var ProdEquipmentModule = (function() {
     function recalcConveyorFormulaStandard() {
         const paper = document.getElementById('convStdPaper');
         if (!paper) return;
-        paper.innerHTML = _conveyorStdPaperHtml(_collectConveyorFormulaStandard().touchValue);
+        paper.innerHTML = _conveyorStdPaperHtml(_collectConveyorFormulaStandard().touchValue, true);
+    }
+
+    // 상단 입력칸과 문서 안 입력칸을 서로 맞춘다. 입력 중인 칸은 다시 그리지 않아 커서가 유지된다.
+    function setConveyorStdTouch(value, from) {
+        const header = document.getElementById('convStdTouchValue');
+        const inPaper = document.getElementById('convStdPaperTouch');
+        if (from !== 'header' && header) header.value = value;
+        if (from !== 'paper' && inPaper) inPaper.value = value;
+        const paper = document.getElementById('convStdPaper');
+        const tbl = paper && paper.querySelector('.cs-tbl');
+        if (!tbl) { recalcConveyorFormulaStandard(); return; }
+        const tmp = document.createElement('div');
+        tmp.innerHTML = _conveyorStdPaperHtml(Number(value) || 0, true);
+        const next = tmp.querySelector('.cs-tbl');
+        if (next) tbl.replaceWith(next);
     }
 
     async function saveConveyorFormulaStandard() {
@@ -39977,6 +39999,7 @@ var ProdEquipmentModule = (function() {
         switchConveyorLine,
         openConveyorFormulaStandard,
         recalcConveyorFormulaStandard,
+        setConveyorStdTouch,
         saveConveyorFormulaStandard,
         renameConveyorSection,
         printConveyorFormulaStandard,

@@ -6486,6 +6486,11 @@ var LaserStandbyModule = (function() {
     const STOCKTAKE_LOG_KEY = 'laser_standby_stocktake_log_v1';
     // 정기 실사 주기(일). 마지막 실사 이후 이 일수가 지나면 실사 필요로 표시한다.
     const STOCKTAKE_CYCLE_DAYS = 30;
+    // 수기조정(재고 감소) 배지를 관리자가 확인한 기록 — 조정 자체(재고)는 그대로 두고 표시만 지운다.
+    // 키는 보정 id+시점+수량이라, 같은 품목을 다시 보정하면 새 배지가 다시 뜬다.
+    const MANUAL_ADJUST_ACK_KEY = 'laser_standby_manual_adjust_ack_v1';
+    let _manualAdjustAcks = {};
+    let _manualAdjustAcksLoaded = false;
     let _manualOverrides = [];
     let _manualOverridesLoaded = false;
     let _stocktakeLog = [];
@@ -6677,6 +6682,7 @@ var LaserStandbyModule = (function() {
             await _ensureConfirmCutoverLoaded();
             await _ensureInboundConfirmLoaded();
             await _ensureStocktakeLogLoaded();
+            await _ensureManualAdjustAcksLoaded();
         } catch (e) {
             console.warn('[LaserStandbyModule] CONFIG 수기조정/리셋/미차감/입고확인 로드 실패:', e);
         }
@@ -6953,6 +6959,14 @@ var LaserStandbyModule = (function() {
 
     async function _saveManualOverrides() {
         await Storage.setConfigValue(MANUAL_OVERRIDE_KEY, _manualOverrides);
+    }
+
+    async function _ensureManualAdjustAcksLoaded(forceReload = false) {
+        if (_manualAdjustAcksLoaded && !forceReload) return _manualAdjustAcks;
+        const v = await Storage.getConfigValue(MANUAL_ADJUST_ACK_KEY);
+        _manualAdjustAcks = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+        _manualAdjustAcksLoaded = true;
+        return _manualAdjustAcks;
     }
 
     async function _ensureStocktakeLogLoaded(forceReload = false) {
@@ -9059,10 +9073,68 @@ var LaserStandbyModule = (function() {
     }
 
     // 품목 하나의 수기조정 손실 합계 — 재공현황 목록의 인라인 배지·소진 품목 칩에서 공용으로 쓴다.
+    function _manualAdjustAckKey(r) {
+        return [r.sourceId || '', r.eventStamp || r.date || '', _normalizeQty(r.qty)].join('|');
+    }
+
+    function _isManualAdjustAcked(r) {
+        return !!_manualAdjustAcks[_manualAdjustAckKey(r)];
+    }
+
+    // 관리자가 확인한 수기조정은 배지·건수에서 빠진다.
     function _manualLossQtyForItem(item) {
-        return ((item && item.outRecords) || []).reduce(function(s, r) {
-            return s + (r && r.sourceType === 'manual_override' ? (Number(r.qty) || 0) : 0);
-        }, 0);
+        return _pendingManualLossRecords(item).reduce(function(s, r) { return s + (Number(r.qty) || 0); }, 0);
+    }
+
+    function _pendingManualLossRecords(item) {
+        return ((item && item.outRecords) || []).filter(function(r) {
+            return r && r.sourceType === 'manual_override' && !_isManualAdjustAcked(r);
+        });
+    }
+
+    async function _ackManualAdjustRecords(records) {
+        const user = (typeof AuthModule !== 'undefined' && typeof AuthModule.getCurrentUser === 'function') ? AuthModule.getCurrentUser() : null;
+        const by = (user && (user.name || user.username || user.id)) || '관리자';
+        const at = new Date().toISOString();
+        await _ensureManualAdjustAcksLoaded(true);
+        records.forEach(function(r) { _manualAdjustAcks[_manualAdjustAckKey(r)] = { by: by, at: at }; });
+        await Storage.setConfigValue(MANUAL_ADJUST_ACK_KEY, _manualAdjustAcks);
+    }
+
+    // 품목 배지에서 바로 확인 — 재고 수량은 바뀌지 않고 "수기조정으로 감소" 표시만 지운다.
+    function ackManualAdjustForItem(encodedKey, event) {
+        if (event) event.stopPropagation();
+        if (!_isAdminUser()) { UIUtils.toast('관리자만 수기조정 감소 표시를 확인·삭제할 수 있습니다.', 'warning'); return; }
+        const key = decodeURIComponent(encodedKey);
+        const item = (_buildInventorySnapshot().allItems || []).find(function(i) {
+            return (i.key || (i.carModel + '||' + i.partName + '||' + (i.color || ''))) === key;
+        });
+        const records = _pendingManualLossRecords(item);
+        if (!records.length) { renderAll(); return; }
+        const total = records.reduce(function(s, r) { return s + (Number(r.qty) || 0); }, 0);
+        const reasons = [...new Set(records.map(function(r) { return r.note || '(사유 미입력)'; }))].join(', ');
+        UIUtils.confirm(
+            item.partName + (item.color && item.color !== '-' ? ' (' + item.color + ')' : '') + '\n' +
+            '수기조정 감소 ' + _fmtStockQty(total) + ' EA · 사유: ' + reasons + '\n\n' +
+            '관리자 확인 처리하고 표시를 삭제하시겠습니까? (재고 수량은 바뀌지 않습니다)',
+            async function() {
+                await _ackManualAdjustRecords(records);
+                UIUtils.toast('수기조정 감소 표시를 확인 처리했습니다.', 'success');
+                renderAll();
+            }
+        );
+    }
+
+    async function ackManualAdjustEntry(idx) {
+        if (!_isAdminUser()) { UIUtils.toast('관리자만 확인할 수 있습니다.', 'warning'); return; }
+        const entries = _collectManualAdjustEntries(_buildInventorySnapshot().allItems);
+        const target = idx === 'all' ? entries : (entries[idx] ? [entries[idx]] : []);
+        if (!target.length) return;
+        await _ackManualAdjustRecords(target.map(function(e) { return e.record; }));
+        UIUtils.toast('수기조정 ' + target.length + '건을 확인 처리했습니다.', 'success');
+        renderAll();
+        if (_collectManualAdjustEntries(_buildInventorySnapshot().allItems).length) openManualAdjustList();
+        else UIUtils.closeModal();
     }
 
     // 전체 품목의 수기조정(재고 감소) 이력을 이벤트 단위로 평탄화 — 통계 카드 클릭 시 리스트로 보여준다.
@@ -9070,8 +9142,9 @@ var LaserStandbyModule = (function() {
         const result = [];
         (allItems || []).forEach(function(item) {
             ((item.outRecords) || []).forEach(function(r) {
-                if (!r || r.sourceType !== 'manual_override') return;
+                if (!r || r.sourceType !== 'manual_override' || _isManualAdjustAcked(r)) return;
                 result.push({
+                    record: r,
                     key: item.key || (item.carModel + '||' + item.partName + '||' + (item.color || '')),
                     carModel: item.carModel || '',
                     partName: item.partName || '',
@@ -9088,10 +9161,11 @@ var LaserStandbyModule = (function() {
     }
 
     function openManualAdjustList() {
+        const isAdmin = _isAdminUser();
         const { allItems } = _buildInventorySnapshot();
         const entries = _collectManualAdjustEntries(allItems);
         const rows = entries.length
-            ? entries.map(function(e) {
+            ? entries.map(function(e, idx) {
                 const label = [e.carModel, e.partName, e.color && e.color !== '-' ? e.color : '']
                     .filter(Boolean).join(' · ');
                 const enc = encodeURIComponent(e.key);
@@ -9101,13 +9175,15 @@ var LaserStandbyModule = (function() {
                     <td style="text-align:right;padding:8px 10px;font-weight:700;color:#ea580c;white-space:nowrap;">-${_fmtStockQty(e.qty)}</td>
                     <td style="padding:8px 10px;font-size:0.82rem;color:var(--text-secondary);">${_escapeHtml(e.note || '(사유 미입력)')}</td>
                     <td style="padding:8px 10px;font-size:0.8rem;color:var(--text-muted);white-space:nowrap;">${_escapeHtml(e.author || '-')}</td>
+                    ${isAdmin ? `<td style="padding:6px 10px;white-space:nowrap;"><button class="btn btn-sm btn-outline" onclick="event.stopPropagation();LaserStandbyModule.ackManualAdjustEntry(${idx})">확인·삭제</button></td>` : ''}
                 </tr>`;
             }).join('')
-            : `<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">수기조정으로 감소한 이력이 없습니다.</td></tr>`;
+            : `<tr><td colspan="${isAdmin ? 6 : 5}" style="text-align:center;padding:24px;color:var(--text-muted);">확인 대기 중인 수기조정 감소 이력이 없습니다.</td></tr>`;
 
         UIUtils.showModal('수기조정(재고 감소) 이력', `
             <div style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:10px;">
                 관리자가 수량 보정으로 재고를 낮춘 이력입니다. 행을 클릭하면 해당 품목 상세로 이동합니다.
+                ${isAdmin ? '<br>관리자가 <b>확인·삭제</b>하면 목록과 품목 배지에서 사라집니다(재고 수량은 그대로).' : ''}
             </div>
             <div class="data-table-wrapper" style="overflow-x:auto;max-height:60vh;overflow-y:auto;">
                 <table class="data-table" style="width:max-content;min-width:100%;border-collapse:collapse;">
@@ -9118,12 +9194,13 @@ var LaserStandbyModule = (function() {
                             <th style="text-align:right;white-space:nowrap;">감소 수량</th>
                             <th style="white-space:nowrap;">사유</th>
                             <th style="white-space:nowrap;">작성자</th>
+                            ${isAdmin ? '<th style="white-space:nowrap;">관리자 확인</th>' : ''}
                         </tr>
                     </thead>
                     <tbody>${rows}</tbody>
                 </table>
             </div>
-        `, `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');
+        `, `${isAdmin && entries.length ? `<button class="btn btn-primary" onclick="LaserStandbyModule.ackManualAdjustEntry('all')">전체 확인·삭제</button>` : ''}<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');
     }
 
     // 미기록 소진(레이저 작업은 했지만 MES에 로그를 남기지 않은 경우)은 시스템 이력만으로는
@@ -10224,8 +10301,10 @@ var LaserStandbyModule = (function() {
                         let manualLossBadge = '';
                         const manualLossQty = _manualLossQtyForItem(item);
                         if (manualLossQty > 0.001) {
-                            manualLossBadge = `<span title="수기조정으로 감소 ${_fmtStockQty(manualLossQty)} EA — 클릭하면 상세에서 사유를 볼 수 있습니다."
-                                style="margin-left:4px;font-size:0.64rem;font-weight:700;color:#ea580c;background:rgba(234,88,12,.10);border:1px solid rgba(234,88,12,.35);border-radius:4px;padding:0 4px;white-space:nowrap;vertical-align:middle;">✎ 수기조정으로 -${_fmtStockQty(manualLossQty)}개 감소</span>`;
+                            const ackable = _isAdminUser();
+                            manualLossBadge = `<span title="수기조정으로 감소 ${_fmtStockQty(manualLossQty)} EA — ${ackable ? '클릭하면 관리자 확인 후 표시를 삭제합니다.' : '관리자 확인 대기 중입니다.'}"
+                                ${ackable ? `onclick="LaserStandbyModule.ackManualAdjustForItem('${encodeURIComponent(itemKey)}', event)"` : ''}
+                                style="${ackable ? 'cursor:pointer;' : ''}margin-left:4px;font-size:0.64rem;font-weight:700;color:#ea580c;background:rgba(234,88,12,.10);border:1px solid rgba(234,88,12,.35);border-radius:4px;padding:0 4px;white-space:nowrap;vertical-align:middle;">✎ 수기조정으로 -${_fmtStockQty(manualLossQty)}개 감소</span>`;
                         }
 
                         return `
@@ -12772,6 +12851,8 @@ var LaserStandbyModule = (function() {
         resolveInboundConfirmDiff,
         getStockSnapshotSync,
         openManualAdjustList,
+        ackManualAdjustForItem,
+        ackManualAdjustEntry,
         openStocktakeBoard,
         openStocktakeHistory,
         openBulkStocktake,
