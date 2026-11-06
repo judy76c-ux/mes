@@ -1182,6 +1182,14 @@ var JigModule = (function () {
         }
         const logs = _usageLogsForJig(jigId);
         const total = logs.reduce(function (s, l) { return s + (Number(l.useCount) || 0); }, 0);
+        // 같은 작업일에 여러 품목/LOT 이력이 있으면 그 날짜의 실제 사용 횟수를 합산해 표시한다.
+        // 누적 보정 로그는 사용 실적이 아니므로 작업일 사용 횟수에서 제외한다.
+        const dailyUsage = {};
+        logs.forEach(function (log) {
+            if (_isCountAdjustLog(log)) return;
+            const date = String(log.date || '').trim() || '-';
+            dailyUsage[date] = (dailyUsage[date] || 0) + (Number(log.useCount) || 0);
+        });
         const baseline = _preMesBaselineLog(jigId);
         const adjustDelta = Number(baseline && baseline.useCount) || 0;
         const mesActual = _mesActualCount(jigId);
@@ -1216,6 +1224,8 @@ var JigModule = (function () {
             const cvt = work ? _getProductCvt(work.carModel, work.partName, _normalizeLine(work.line)) : 0;
             const spindle = (work && cvt && inputQty) ? Math.ceil(inputQty / cvt) : 0;
             const lotText = _workLotText(work);
+            const workDate = String(log.date || (work && work.date) || '-');
+            const dailyUse = dailyUsage[workDate] || 0;
             const sourceLabel = _isCountAdjustLog(log)
                 ? '누적 보정'
                 : (log.source === 'auto_painting' ? '도장 작업일보' : (log.workType || '수동 등록'));
@@ -1225,7 +1235,8 @@ var JigModule = (function () {
                 : '<span style="color:var(--text-muted);">-</span>';
             return '<tr>' +
                 '<td style="' + td + 'text-align:center;color:var(--text-muted);">' + (idx + 1) + '</td>' +
-                '<td style="' + td + '">' + _esc(log.date || (work && work.date) || '-') + '</td>' +
+                '<td style="' + td + '">' + _esc(workDate) + '</td>' +
+                '<td style="' + td + 'text-align:right;font-weight:700;color:#0f766e;">' + _fmt(dailyUse) + '회</td>' +
                 '<td style="' + td + '">' + _esc((work && work.line) || jig.line || '-') + '</td>' +
                 '<td style="' + td + '">' + _esc((work && work.carModel) || jig.carModel || '-') + '</td>' +
                 '<td style="' + td + '">' + _esc((work && work.partName) || jig.partName || '-') + '</td>' +
@@ -1239,7 +1250,7 @@ var JigModule = (function () {
                 '<td style="' + td + 'white-space:normal;max-width:220px;" class="wrap" title="' + _esc(log.note || '') + '">' + _esc(log.note || '-') + '</td>' +
                 '<td style="' + td + 'text-align:center;">' + viewBtn + '</td>' +
                 '</tr>';
-        }).join('') : '<tr><td colspan="14" style="padding:28px 12px;text-align:center;color:var(--text-muted);">이전 교체일 이후 사용 이력이 없습니다.</td></tr>';
+        }).join('') : '<tr><td colspan="15" style="padding:28px 12px;text-align:center;color:var(--text-muted);">이전 교체일 이후 사용 이력이 없습니다.</td></tr>';
 
         UIUtils.showModal(
             '지그 사용 이력 — 생산일보',
@@ -1267,6 +1278,7 @@ var JigModule = (function () {
                     '<thead><tr style="background:var(--bg-secondary);">' +
                         '<th style="' + th + '">No</th>' +
                         '<th style="' + th + '">작업일</th>' +
+                        '<th style="' + th + '">작업일 사용</th>' +
                         '<th style="' + th + '">라인</th>' +
                         '<th style="' + th + '">차종</th>' +
                         '<th style="' + th + '">품명</th>' +

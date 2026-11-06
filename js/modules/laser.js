@@ -1334,6 +1334,21 @@ var LaserWorkModule = (function() {
         return `<span style="display:inline-flex;align-items:center;gap:2px;"><span class="badge badge-success" style="padding:1px 5px;font-size:0.72rem;">${shortLabel}</span>${thumb}</span>`;
     }
 
+    // 이력 품질확인 칸: 등록된 단계는 배지+썸네일, 수량 기준상 필요한데 미등록이면 깜박임 배지
+    function _qcHistoryStages(d) {
+        const req = _qcRequiredStages(d.quantity);
+        const stages = [
+            ['first', d.qcFirst, d.qcFirstPhotoUrl, '초', '초품'],
+            ['middle', d.qcMiddle, d.qcMiddlePhotoUrl, '중', '중품'],
+            ['last', d.qcLast, d.qcLastPhotoUrl, '종', '종품']
+        ];
+        return stages.map(([key, done, photoUrl, shortLabel, fullLabel]) => {
+            if (done) return _qcStageCell(done, photoUrl, shortLabel, fullLabel);
+            if (req[key]) return `<span class="lw-qc-missing" title="${fullLabel} 미등록 (${req.label})">${shortLabel} 미등록</span>`;
+            return '';
+        }).join('');
+    }
+
     function renderTable(data) {
         const tbody = document.getElementById('lwTableBody');
         const isAdmin = _isAdminUser();
@@ -1359,9 +1374,7 @@ var LaserWorkModule = (function() {
                 <td style="font-size:0.8rem; font-family:monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${d.paintLot || '-'}</td>
                 <td style="overflow:hidden;">
                     <div style="display:flex; gap:4px; flex-wrap:nowrap; align-items:center;">
-                        ${_qcStageCell(d.qcFirst, d.qcFirstPhotoUrl, '초', '초품')}
-                        ${d.qcMiddle ? _qcStageCell(d.qcMiddle, d.qcMiddlePhotoUrl, '중', '중품') : ''}
-                        ${d.qcLast ? _qcStageCell(d.qcLast, d.qcLastPhotoUrl, '종', '종품') : ''}
+                        ${_qcHistoryStages(d)}
                     </div>
                 </td>
                 <td style="font-size:0.8rem;white-space:nowrap;">${[d.worker1, d.worker2, d.worker3].filter(Boolean).join(', ') || '-'}</td>
@@ -2224,8 +2237,7 @@ var LaserWorkModule = (function() {
 
     function _qcRequiredStages(qty = _currentWorkQtyForQc()) {
         const n = Number(qty) || 0;
-        if (n > 0 && n <= 4000) return { first: true, middle: false, last: false, label: '4,000개 이하: 초품' };
-        if (n > 0 && n <= 8000) return { first: true, middle: false, last: true, label: '4,001~8,000개: 초품 + 종품' };
+        if (n > 0 && n <= 8000) return { first: true, middle: false, last: true, label: '8,000개 이하: 초품 + 종품' };
         return { first: true, middle: true, last: true, label: '8,000개 초과: 초품 + 중품 + 종품' };
     }
 
@@ -6489,8 +6501,13 @@ var LaserStandbyModule = (function() {
     // 수기조정(재고 감소) 배지를 관리자가 확인한 기록 — 조정 자체(재고)는 그대로 두고 표시만 지운다.
     // 키는 보정 id+시점+수량이라, 같은 품목을 다시 보정하면 새 배지가 다시 뜬다.
     const MANUAL_ADJUST_ACK_KEY = 'laser_standby_manual_adjust_ack_v1';
+    // LOT 미지정 경고를 관리자가 확인한 기록 — 실제 재고/LOT 데이터는 변경하지 않고 경고만 숨긴다.
+    // 품목 키와 현재 미지정 수량을 함께 묶어, 수량이 바뀌면 새 경고가 다시 표시된다.
+    const UNASSIGNED_LOT_ACK_KEY = 'laser_standby_unassigned_lot_ack_v1';
     let _manualAdjustAcks = {};
     let _manualAdjustAcksLoaded = false;
+    let _unassignedLotAcks = {};
+    let _unassignedLotAcksLoaded = false;
     let _manualOverrides = [];
     let _manualOverridesLoaded = false;
     let _stocktakeLog = [];
@@ -6683,6 +6700,7 @@ var LaserStandbyModule = (function() {
             await _ensureInboundConfirmLoaded();
             await _ensureStocktakeLogLoaded();
             await _ensureManualAdjustAcksLoaded();
+            await _ensureUnassignedLotAcksLoaded();
         } catch (e) {
             console.warn('[LaserStandbyModule] CONFIG 수기조정/리셋/미차감/입고확인 로드 실패:', e);
         }
@@ -6967,6 +6985,53 @@ var LaserStandbyModule = (function() {
         _manualAdjustAcks = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
         _manualAdjustAcksLoaded = true;
         return _manualAdjustAcks;
+    }
+
+    function _unassignedLotAckKey(item) {
+        const key = item && (item.key || _itemKey(item.carModel, item.partName, item.color));
+        const qty = Math.round((Number(item && item.qty) || 0) * 1000) / 1000;
+        return String(key || '') + '|' + qty;
+    }
+
+    function _isUnassignedLotAcked(item) {
+        return !!_unassignedLotAcks[_unassignedLotAckKey(item)];
+    }
+
+    async function _ensureUnassignedLotAcksLoaded(forceReload = false) {
+        if (_unassignedLotAcksLoaded && !forceReload) return _unassignedLotAcks;
+        const v = await Storage.getConfigValue(UNASSIGNED_LOT_ACK_KEY);
+        _unassignedLotAcks = (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+        _unassignedLotAcksLoaded = true;
+        return _unassignedLotAcks;
+    }
+
+    async function _ackUnassignedLotWarning(items) {
+        if (!_isAdminUser()) {
+            UIUtils.toast('관리자만 LOT 미지정 경고를 확인 처리할 수 있습니다.', 'warning');
+            return;
+        }
+        const sourceItems = items || _collectStandbyUnassigned(_buildInventorySnapshot().stockItems || []);
+        const list = sourceItems.filter(function(item) { return !_isUnassignedLotAcked(item); });
+        if (!list.length) return;
+        const totalQty = list.reduce(function(sum, item) { return sum + (Number(item.qty) || 0); }, 0);
+        UIUtils.confirm(
+            'LOT 미지정 경고 ' + list.length + '종 · ' + UIUtils.formatNumber(totalQty) + ' EA를\n' +
+            '관리자 확인 처리하고 경고 표시를 삭제하시겠습니까?\n\n' +
+            '실제 재고와 LOT 정보는 변경되지 않습니다.',
+            async function() {
+                const user = (typeof AuthModule !== 'undefined' && typeof AuthModule.getCurrentUser === 'function')
+                    ? AuthModule.getCurrentUser() : null;
+                const by = (user && (user.name || user.username || user.id)) || '관리자';
+                const at = new Date().toISOString();
+                await _ensureUnassignedLotAcksLoaded(true);
+                list.forEach(function(item) {
+                    _unassignedLotAcks[_unassignedLotAckKey(item)] = { by: by, at: at };
+                });
+                await Storage.setConfigValue(UNASSIGNED_LOT_ACK_KEY, _unassignedLotAcks);
+                UIUtils.toast('LOT 미지정 경고를 관리자 확인 처리했습니다.', 'success');
+                renderAll();
+            }
+        );
     }
 
     async function _ensureStocktakeLogLoaded(forceReload = false) {
@@ -9774,7 +9839,8 @@ var LaserStandbyModule = (function() {
     function renderUnassignedWarn(stockItems) {
         const el = document.getElementById('lsbUnassignedWarn');
         if (!el) return;
-        const list = _collectStandbyUnassigned(stockItems);
+        const list = _collectStandbyUnassigned(stockItems)
+            .filter(function(item) { return !_isUnassignedLotAcked(item); });
         if (!list.length) {
             el.innerHTML = '';
             return;
@@ -9810,6 +9876,14 @@ var LaserStandbyModule = (function() {
                     </div>
                     <div style="font-size:0.76rem;color:var(--text-secondary);margin-top:3px;">
                         도장/사출 LOT가 없는 대기 재고가 있습니다. 품목 상세에서 수량 보정·수동입출고로 LOT를 등록하세요.
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
+                        ${_isAdminUser() ? `<button type="button" class="btn btn-sm btn-outline"
+                            onclick="event.stopPropagation();LaserStandbyModule.ackUnassignedLotWarning()"
+                            style="font-size:0.72rem;padding:3px 9px;">
+                            <span class="material-symbols-outlined" style="font-size:0.9rem;vertical-align:-2px;">verified</span>
+                            관리자 확인 후 경고 삭제
+                        </button>` : `<span style="font-size:0.72rem;color:var(--text-muted);">관리자 확인 후 경고를 삭제할 수 있습니다.</span>`}
                     </div>
                     <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;">
                         ${preview}${more}
@@ -12857,6 +12931,7 @@ var LaserStandbyModule = (function() {
         openManualAdjustList,
         ackManualAdjustForItem,
         ackManualAdjustEntry,
+         ackUnassignedLotWarning: _ackUnassignedLotWarning,
         openStocktakeBoard,
         openStocktakeHistory,
         openBulkStocktake,

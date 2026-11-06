@@ -3168,6 +3168,24 @@ input[type="time"] {
     outline-offset: -2px;
 }
 
+/* 레이져 작업 이력: 수량 기준상 필요한데 등록 안 된 초/중/종품 */
+@keyframes lwQcMissingBlink {
+    0%, 100% { background-color: rgba(220, 38, 38, 0.12); color: #b91c1c; }
+    50% { background-color: rgba(220, 38, 38, 0.85); color: #fff; }
+}
+
+.lw-qc-missing {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    border-radius: 999px;
+    border: 1px solid rgba(220, 38, 38, 0.6);
+    white-space: nowrap;
+    animation: lwQcMissingBlink 1.2s ease-in-out infinite;
+}
+
 @keyframes pqOverdueDateBlink {
     0%, 100% {
         background-color: rgba(220, 38, 38, 0.10);

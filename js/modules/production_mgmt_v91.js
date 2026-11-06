@@ -32189,6 +32189,7 @@ var ProdEquipmentModule = (function() {
     let _subTab   = 'spare';
     let _rightTab   = 'map';   // 'map' | 'detail'
     let _layoutEditMode = false;
+    let _equipEditMode = false;
     let _photoAddMode = false;
     let _manualAddMode = false;
 
@@ -32669,6 +32670,7 @@ var ProdEquipmentModule = (function() {
     }
 
     async function render(container) {
+        _equipEditMode = false;
         await _migrateLegacyLaserProcess();
         await _loadConveyorSectionOverrides();
         await _loadPlantLayoutFile();
@@ -32706,6 +32708,7 @@ var ProdEquipmentModule = (function() {
 
     function switchMode(mode) {
         _mode = mode;
+        if (mode !== 'general') _equipEditMode = false;
         document.querySelectorAll('[data-equip-tab]').forEach(function(btn) {
             const active = btn.dataset.equipTab === mode;
             btn.style.background = active ? 'var(--accent-blue)' : 'transparent';
@@ -32713,6 +32716,15 @@ var ProdEquipmentModule = (function() {
             btn.style.fontWeight = active ? '600' : '400';
         });
         _renderLineTabs();
+        _renderMainContent();
+    }
+
+    function toggleEquipEditMode() {
+        if (!_isLoggedIn()) {
+            UIUtils.toast('설비 대장을 편집하려면 로그인하세요.', 'warning');
+            return;
+        }
+        _equipEditMode = !_equipEditMode;
         _renderMainContent();
     }
 
@@ -32956,13 +32968,13 @@ var ProdEquipmentModule = (function() {
                             <span id="equipListSummary" style="font-weight:400;font-size:0.78rem;color:var(--text-muted);"></span>
                         </span>
                         <div style="display:flex;align-items:center;gap:8px;">
-                            ${_li ? `
+                            ${_li && _equipEditMode ? `
                             <button class="btn btn-outline btn-sm" onclick="ProdEquipmentModule.openEquipProfileModal()"
                                     title="라인·공정에서 공통으로 사용할 대표 설비 사양">
                                 <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">library_add</span>
                                 대표 사양 관리
                             </button>` : ''}
-                            ${_isAdmin() ? `
+                            ${_isAdmin() && _equipEditMode ? `
                             <button class="btn btn-outline btn-sm" onclick="ProdEquipmentModule.migratePhotosToNas()"
                                     title="기존 base64 설비 사진을 NAS로 이관">
                                 <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">cloud_upload</span>
@@ -32973,7 +32985,20 @@ var ProdEquipmentModule = (function() {
                                         background:var(--bg-tertiary,#f1f5f9);padding:4px 9px;border-radius:6px;">
                                 <span class="material-symbols-outlined" style="font-size:14px;">lock</span>로그인 후 편집 가능
                             </div>` : `
-                            <span style="font-size:0.74rem;color:var(--text-muted);">각 공정 카드의 <span class="material-symbols-outlined" style="font-size:12px;vertical-align:-2px;">add_circle</span> 를 눌러 설비를 추가하세요</span>`}
+                            <span style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;
+                                         font-size:0.76rem;font-weight:700;
+                                         color:${_equipEditMode ? '#92400e' : '#166534'};
+                                         background:${_equipEditMode ? '#fef3c7' : '#f0fdf4'};
+                                         border:1px solid ${_equipEditMode ? '#fcd34d' : '#86efac'};">
+                                <span class="material-symbols-outlined" style="font-size:14px;">${_equipEditMode ? 'edit' : 'visibility'}</span>
+                                ${_equipEditMode ? '편집 모드' : '보기 모드'}
+                            </span>
+                            <button class="btn ${_equipEditMode ? 'btn-secondary' : 'btn-outline'} btn-sm"
+                                    onclick="ProdEquipmentModule.toggleEquipEditMode()"
+                                    title="설비 추가·수정·삭제 버튼 표시 전환">
+                                <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">${_equipEditMode ? 'visibility' : 'edit'}</span>
+                                ${_equipEditMode ? '보기 모드' : '편집 모드'}
+                            </button>`}
                         </div>
                     </div>
                     <div id="equipListBody"></div>
@@ -33570,7 +33595,7 @@ var ProdEquipmentModule = (function() {
             const isRepresentative = representativeIds.has(e.id);
             const sCol = e.status==='정상' ? '#16a34a' : e.status==='점검중' ? '#d97706' : e.status==='수리중' ? '#dc2626' : '#64748b';
             const sBg  = e.status==='정상' ? '#f0fdf4' : e.status==='점검중' ? '#fefce8' : e.status==='수리중' ? '#fef2f2' : '#f8fafc';
-            const canDrag = admin;
+            const canDrag = admin && _equipEditMode;
             return `
             <div ${canDrag ? `draggable="true"
                     ondragstart="ProdEquipmentModule._equipChipDragStart('${e.id}',event)"
@@ -33601,7 +33626,7 @@ var ProdEquipmentModule = (function() {
                     <span style="font-size:${isChild?'0.58rem':'0.66rem'};font-weight:600;color:${sCol};
                                  background:${sBg};border:1px solid ${sCol}44;
                                  padding:0 5px;border-radius:8px;white-space:nowrap;">${e.status||'정상'}</span>
-                    ${loggedIn ? `
+                    ${loggedIn && _equipEditMode ? `
                     <div style="flex-shrink:0;display:flex;gap:2px;" onclick="event.stopPropagation();">
                         <button onclick="ProdEquipmentModule.editEquip('${e.id}')" title="수정"
                             style="padding:1px 3px;border:none;background:transparent;cursor:pointer;
@@ -33749,9 +33774,9 @@ var ProdEquipmentModule = (function() {
                         ${hasIssue ? `<span style="font-size:0.68rem;font-weight:700;color:#dc2626;
                             background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:0 5px;">⚠${issueCount}</span>` : ''}
                     </div>
-                    ${(loggedIn && !isUncat) || admin ? `
+                    ${(loggedIn && _equipEditMode && !isUncat) || (admin && _equipEditMode) ? `
                     <div style="display:flex;align-items:center;justify-content:flex-end;gap:2px;margin-top:2px;">
-                        ${loggedIn && !isUncat ? `
+                        ${loggedIn && _equipEditMode && !isUncat ? `
                         <button onclick="ProdEquipmentModule.openEquipAddModal('${_esc(proc.name)}')"
                             title="이 공정에 설비 추가"
                             style="padding:2px;border:none;background:transparent;cursor:pointer;opacity:.65;line-height:1;"
@@ -33759,7 +33784,7 @@ var ProdEquipmentModule = (function() {
                             onmouseleave="this.style.opacity='.65';">
                             <span class="material-symbols-outlined" style="font-size:15px;color:${tint};">add_circle</span>
                         </button>` : ''}
-                        ${admin ? `
+                        ${admin && _equipEditMode ? `
                         <button onclick="ProdEquipmentModule.hideProc('${_esc(proc.name)}')"
                             title="이 공정 숨기기"
                             style="padding:2px;border:none;background:transparent;cursor:pointer;opacity:.35;line-height:1;"
@@ -33789,7 +33814,7 @@ var ProdEquipmentModule = (function() {
                 .filter(e => e.process === proc.name)
                 .sort(_equipOrderCompare);
             cols += renderCol(proc, equips, proc.common, false);
-            if (admin && index + 1 === rowBreakIndex && index + 1 < visibleProcs.length) {
+            if (admin && _equipEditMode && index + 1 === rowBreakIndex && index + 1 < visibleProcs.length) {
                 cols += `<div data-proc-row-drop="true"
                     ondragover="ProdEquipmentModule._procRowDragOver(event)"
                     ondragleave="ProdEquipmentModule._procRowDragLeave(event)"
@@ -34234,7 +34259,7 @@ var ProdEquipmentModule = (function() {
                                  background:${sCol}22;padding:2px 8px;border-radius:10px;">${equip.status || '정상'}</span>
                 </div>
                 <div style="display:flex;gap:6px;">
-                    ${_isLoggedIn() ? `
+                    ${_isLoggedIn() && _equipEditMode ? `
                     <button class="btn btn-outline btn-sm" onclick="ProdEquipmentModule.openEquipCloneModal('${equip.id}')"
                             title="하위 설비까지 복제하여 다른 라인·공정에 적용">
                         <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">content_copy</span>하위 포함 복제
@@ -34242,7 +34267,7 @@ var ProdEquipmentModule = (function() {
                     <button class="btn btn-outline btn-sm" onclick="ProdEquipmentModule.editEquip('${equip.id}')">수정</button>
                     <button class="btn btn-danger btn-sm"  onclick="ProdEquipmentModule.deleteEquip('${equip.id}')">삭제</button>` : `
                     <span style="font-size:0.76rem;color:var(--text-muted);display:flex;align-items:center;gap:4px;">
-                        <span class="material-symbols-outlined" style="font-size:13px;">lock</span>로그인 필요
+                        <span class="material-symbols-outlined" style="font-size:13px;">${_isLoggedIn() ? 'visibility' : 'lock'}</span>${_isLoggedIn() ? '보기 모드' : '로그인 필요'}
                     </span>`}
                 </div>
             </div>
@@ -35502,8 +35527,8 @@ var ProdEquipmentModule = (function() {
                     <div style="font-weight:700;font-size:0.88rem;margin-bottom:8px;color:var(--text-secondary);
                                 display:flex;align-items:center;gap:6px;">
                         <span class="material-symbols-outlined" style="font-size:16px;">info</span>기본 정보
-                        <button class="btn btn-outline btn-sm" style="margin-left:auto;"
-                                onclick="ProdEquipmentModule.editEquip('${equip.id}')">수정</button>
+                        ${_isLoggedIn() && _equipEditMode ? `<button class="btn btn-outline btn-sm" style="margin-left:auto;"
+                                onclick="ProdEquipmentModule.editEquip('${equip.id}')">수정</button>` : ''}
                     </div>
                     <table style="width:100%;border-collapse:collapse;font-size:0.84rem;">
                         ${[['설비명',equip.name],['공정 라인',equip.line],['공정',equip.process],
@@ -39987,6 +40012,7 @@ var ProdEquipmentModule = (function() {
         render,
         // 모드 전환
         switchMode,
+        toggleEquipEditMode,
         switchLine,
         focusProcess,
         renderIllumination,

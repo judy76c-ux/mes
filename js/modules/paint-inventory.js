@@ -25,6 +25,8 @@ const PaintInventoryModule = (function() {
     let _pageOut    = 1;
     let _pageSizeOut = 50;
     let _outListupManualRows = [];
+    // A/S용 도료는 기본적으로 공급사별 재고 현황에서 숨기고, 확인할 때만 표시한다.
+    let _showAsPaint = false;
 
     function _historyDateValue(date) {
         return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -941,6 +943,7 @@ const PaintInventoryModule = (function() {
     }
 
     function render(container) {
+        _showAsPaint = false;
         _loadConcessions();
         const actionCards = `
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-left:auto;">
@@ -1017,11 +1020,17 @@ const PaintInventoryModule = (function() {
                         <div class="card-body" id="paintOutListupBody" style="padding:0;"></div>
                     </div>
                     <div class="card" style="margin-bottom:20px;">
-                        <div class="card-header">
+                        <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
                             <h4><span class="material-symbols-outlined">palette</span> 공급사별 재고 현황</h4>
-                            <button class="btn btn-sm btn-outline" onclick="PaintInventoryModule.renderSupplierTiles()">
-                                <span class="material-symbols-outlined" style="font-size:1rem;">refresh</span>
-                            </button>
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.8rem;color:var(--text-muted);cursor:pointer;white-space:nowrap;">
+                                    <input type="checkbox" id="paintShowAsChk" onchange="PaintInventoryModule.toggleAsPaintVisibility(this.checked)" style="width:16px;height:16px;cursor:pointer;">
+                                    A/S용 도료 표시
+                                </label>
+                                <button class="btn btn-sm btn-outline" onclick="PaintInventoryModule.renderSupplierTiles()" title="재고 새로고침">
+                                    <span class="material-symbols-outlined" style="font-size:1rem;">refresh</span>
+                                </button>
+                            </div>
                         </div>
                         <div class="card-body">
                             <div id="paintSupplierTiles" style="display:flex; gap:12px; align-items:flex-start;"></div>
@@ -1044,6 +1053,16 @@ const PaintInventoryModule = (function() {
         if (container && container.dataset && container.dataset.paintTab === 'demand') {
             setTimeout(function () { _switchTab('demand'); }, 0);
         }
+    }
+
+    function _isAsPaintMaterial(material) {
+        const raw = String(material && material.itemType || '').replace(/품$/, '').trim().toUpperCase();
+        return raw === 'A/S' || raw === 'A/S용' || raw === 'AS' || raw === 'AS용';
+    }
+
+    function toggleAsPaintVisibility(checked) {
+        _showAsPaint = !!checked;
+        renderSupplierTiles();
     }
 
     // ── 작성 담당자(작성 책임자) 표시 바 ──────────────────────────────
@@ -1371,7 +1390,7 @@ const PaintInventoryModule = (function() {
 
         // ── 공급사별 그룹핑 (도료 마스터 전체, 재고 0 포함) ─────────
         const bySupplier = {};
-        materials.forEach(mat => {
+        materials.filter(mat => _showAsPaint || !_isAsPaintMaterial(mat)).forEach(mat => {
             const ms = matStock[mat.id] || { stock: 0, activeLots: [], minExpDate: null };
             const sup = mat.supplier || '미분류';
             if (!bySupplier[sup]) bySupplier[sup] = [];
@@ -6432,6 +6451,7 @@ const PaintInventoryModule = (function() {
         cancelPaintOutgoingStandby,
         cancelAllPaintOutgoingStandby,
         renderSupplierTiles,
+        toggleAsPaintVisibility,
         showPaintDetail,
         openLinkedPaintInspection,
         _openDetailOutgoing,

@@ -26,6 +26,7 @@ var LaserWipModule = (function() {
     let _alFilterPart = '';
     let _resFilterCar = '';
     let _resFilterPart = '';
+    let _resIncludeAs = false;
     let _alFlowStart = '';
     let _alFlowEnd = '';
     let _resFlowStart = '';
@@ -163,7 +164,29 @@ var LaserWipModule = (function() {
         return true;
     }
 
-    function _wipListFilterBarHtml(scope, cars, filteredCount, totalCount, carVal, partVal) {
+    function _isAsResidualRow(row) {
+        if (!row) return false;
+        const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
+        const car = String(row.carModel || '').trim();
+        const part = String(row.partName || '').trim();
+        const color = String(row.color || '').trim();
+        const exact = products.find(function(p) {
+            return String(p.carModel || '').trim() === car
+                && String(p.partName || '').trim() === part
+                && (!color || String(p.color || '').trim() === color);
+        });
+        const product = exact || products.find(function(p) {
+            return String(p.carModel || '').trim() === car
+                && String(p.partName || '').trim() === part;
+        });
+        return String(product && product.itemType || '').trim() === 'A/S품';
+    }
+
+    function _matchResidualType(row) {
+        return _resIncludeAs || !_isAsResidualRow(row);
+    }
+
+    function _wipListFilterBarHtml(scope, cars, filteredCount, totalCount, carVal, partVal, includeAs) {
         const carId = scope === 'residual' ? 'resFilterCar' : 'alFilterCar';
         const partId = scope === 'residual' ? 'resFilterPart' : 'alFilterPart';
         const countId = scope === 'residual' ? 'resFilterCount' : 'alFilterCount';
@@ -185,11 +208,15 @@ var LaserWipModule = (function() {
                 <input id="${partId}" class="form-input" type="search" style="width:auto;min-width:160px;height:34px;"
                     placeholder="품명·컬러 검색" value="${_esc(partVal || '')}"
                     oninput="LaserWipModule.applyListFilter('${scope}')">
+                ${scope === 'residual' ? `<label style="display:inline-flex;align-items:center;gap:4px;height:34px;font-size:0.76rem;color:var(--text-secondary);white-space:nowrap;cursor:pointer;">
+                    <input id="resIncludeAs" type="checkbox" ${includeAs ? 'checked' : ''}
+                        onchange="LaserWipModule.applyListFilter('residual')"> A/S품 포함
+                </label>` : ''}
                 <button type="button" class="btn btn-sm btn-outline" style="height:34px;"
                     onclick="LaserWipModule.clearListFilter('${scope}')">초기화</button>
                 <span id="${countId}" style="font-size:0.72rem;color:var(--text-muted);margin-left:auto;white-space:nowrap;">
                     ${label} ${filteredCount}/${totalCount}종
-                    ${(carVal || partVal) ? ' · 필터 적용 중' : ''}
+                    ${(carVal || partVal || includeAs) ? ' · 필터 적용 중' : ''}
                 </span>
             </div>`;
     }
@@ -198,8 +225,10 @@ var LaserWipModule = (function() {
         if (scope === 'residual') {
             const carEl = document.getElementById('resFilterCar');
             const partEl = document.getElementById('resFilterPart');
+            const asEl = document.getElementById('resIncludeAs');
             _resFilterCar = carEl ? String(carEl.value || '') : '';
             _resFilterPart = partEl ? String(partEl.value || '') : '';
+            _resIncludeAs = !!(asEl && asEl.checked);
             _refreshResidualListViews();
             return;
         }
@@ -214,6 +243,7 @@ var LaserWipModule = (function() {
         if (scope === 'residual') {
             _resFilterCar = '';
             _resFilterPart = '';
+            _resIncludeAs = false;
             const el = document.getElementById('wipTabContent');
             if (el && _activeTab === 'after-laser-residual') _renderAfterLaserResidualTab(el);
             return;
@@ -1896,18 +1926,19 @@ var LaserWipModule = (function() {
     function _renderAfterLaserResidualTab(el) {
         _ensureFlowDates('residual');
         const rows          = _calcLaserResidualWip();
-        const unmatchedRows = rows.filter(function(r) { return (Number(r.unmatched) || 0) > 0.001; });
-        const inStockRows   = rows.filter(function(r) { return (Number(r.residualQty) || 0) > 0; });
+        const displayRows   = rows.filter(_matchResidualType);
+        const unmatchedRows = displayRows.filter(function(r) { return (Number(r.unmatched) || 0) > 0.001; });
+        const inStockRows   = displayRows.filter(function(r) { return (Number(r.residualQty) || 0) > 0; });
         const totalResidual = inStockRows.reduce((s,r) => s + r.residualQty, 0);
-        const totalGood     = rows.reduce((s,r) => s + r.goodQty, 0);
-        const totalShip     = rows.reduce((s,r) => s + r.fullBoxQty, 0);
-        const filtered      = rows.filter(function(r) {
+        const totalGood     = displayRows.reduce((s,r) => s + r.goodQty, 0);
+        const totalShip     = displayRows.reduce((s,r) => s + r.fullBoxQty, 0);
+        const filtered      = displayRows.filter(function(r) {
             return _matchCarPartFilter(r, _resFilterCar, _resFilterPart);
         });
-        const cars = [...new Set(rows.map(function(r) { return r.carModel; }).filter(Boolean))]
+        const cars = [...new Set(displayRows.map(function(r) { return r.carModel; }).filter(Boolean))]
             .sort(function(a, b) { return String(a).localeCompare(String(b), 'ko'); });
         const unassignedWarn = _unassignedLotWarnHtml(
-            rows.filter(function(r) { return (Number(r.unassignedQty) || 0) > 0; })
+            displayRows.filter(function(r) { return (Number(r.unassignedQty) || 0) > 0; })
                 .map(function(r) {
                     const encKey = _productKey(r.carModel, r.partName, r.color || '');
                     return {
@@ -1944,7 +1975,7 @@ var LaserWipModule = (function() {
                     <div class="stat-card-label">총 양품 (EA)</div>
                 </div>
             </div>
-            ${_wipListFilterBarHtml('residual', cars, filtered.length, rows.length, _resFilterCar, _resFilterPart)}
+            ${_wipListFilterBarHtml('residual', cars, filtered.length, displayRows.length, _resFilterCar, _resFilterPart, _resIncludeAs)}
             <div class="card" style="margin-bottom:20px;">
                 <div class="card-header">
                     <h4><span class="material-symbols-outlined">inventory_2</span> 잔량 재고 현황</h4>
@@ -2017,16 +2048,13 @@ var LaserWipModule = (function() {
                         const unmatchedBadge = um > 0.001
                             ? `<span title="과다 출고(미차감) ${_fmtWipStockQty(um)} EA" style="margin-left:4px;font-size:0.64rem;font-weight:700;color:var(--accent-red);background:rgba(239,68,68,.10);border:1px solid rgba(239,68,68,.35);border-radius:4px;padding:0 4px;white-space:nowrap;">⚠ 미차감 ${_fmtWipStockQty(um)}</span>`
                             : '';
-                        const zeroBadge = qty <= 0
-                            ? `<span style="margin-left:4px;font-size:0.64rem;font-weight:700;color:var(--text-muted);background:var(--bg-secondary);border:1px solid var(--border-color);border-radius:4px;padding:0 4px;white-space:nowrap;">소진</span>`
-                            : '';
                         return `
                     <tr style="border-bottom:1px solid var(--border-color);cursor:pointer;${qty <= 0 ? 'opacity:0.78;' : ''}"
                         onclick="LaserWipModule.showResidualDetail('${encKey}', event)"
                         onmouseover="this.style.background='rgba(245,158,11,0.07)'"
                         onmouseout="this.style.background=''">
                         <td style="padding:5px 8px;font-size:0.8rem;font-weight:600;line-height:1.28;white-space:normal;word-break:break-word;min-width:140px;max-width:200px;">
-                            <span style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" title="${_esc(r.partName)}">${_esc(r.partName)}</span>${unmatchedBadge}${zeroBadge}
+                            <span style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;" title="${_esc(r.partName)}">${_esc(r.partName)}</span>${unmatchedBadge}
                         </td>
                         <td style="padding:5px 6px;font-size:0.75rem;color:var(--text-muted);white-space:nowrap;">${r.color && r.color !== '-' ? _esc(r.color) : ''}</td>
                         <td style="padding:5px 6px;font-family:monospace;font-size:0.72rem;color:var(--accent-green);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:96px;" title="${_esc(paintLotText)}">${_esc(paintLotText)}</td>
@@ -2078,14 +2106,14 @@ var LaserWipModule = (function() {
     }
 
     function _refreshResidualListViews() {
-        const rows = _calcLaserResidualWip();
+        const rows = _calcLaserResidualWip().filter(_matchResidualType);
         const filtered = rows.filter(function(r) {
             return _matchCarPartFilter(r, _resFilterCar, _resFilterPart);
         });
         const countEl = document.getElementById('resFilterCount');
         if (countEl) {
             countEl.textContent = '잔량 ' + filtered.length + '/' + rows.length + '종'
-                + ((_resFilterCar || _resFilterPart) ? ' · 필터 적용 중' : '');
+                + ((_resFilterCar || _resFilterPart || _resIncludeAs) ? ' · 필터 적용 중' : '');
         }
         const invEl = document.getElementById('resInvBody');
         if (invEl) invEl.innerHTML = _residualInventoryHtml(filtered);
@@ -2123,7 +2151,8 @@ var LaserWipModule = (function() {
         filter = filter || {};
         const popup = !!filter.popup;
         const entries = _residualStocktakeEntries().filter(function(w) {
-            return _matchCarPartFilter(w, filter.car || '', filter.part || '');
+            return _matchResidualType(w)
+                && _matchCarPartFilter(w, filter.car || '', filter.part || '');
         });
         if (!entries.length) {
             return `<div style="text-align:center;padding:28px;color:var(--text-muted,#64748b);font-size:0.84rem;">
@@ -2786,6 +2815,15 @@ function lwStFilterRows(q){
                 if (w.residualPaintLot) row.paintDates.push(w.residualPaintLot);
                 if (w.lotNo) row.injectionLots.push(w.lotNo);
             });
+
+        // 제품 마스터에 등록된 레이져 공정 품목은 작업 원장이 없어도 목록에 포함한다.
+        // 작업 전 품목은 잔량 0으로 시작하되, 이후 실사·수기입고가 등록되면 같은 키로
+        // 기존 원장과 합쳐져 정상적으로 잔량을 계산한다.
+        _getResidualProducts().forEach(function(p) {
+            if (!_hasLaserProcess(p)) return;
+            const row = ensureRow(p);
+            row.packUnit = row.packUnit || _num(p.packUnit || p.packingUnit || p.packageUnit || p.packQty || p.packingQty);
+        });
 
         // ★ 현재 잔량 = 현재 보관 LOT 합계 (단일 원천)
         // 과거처럼 품목 단위 델타 누적과 LOT 절대보정 로직이 달라 42 vs 164 불일치가 나지 않도록 한다.
@@ -6684,11 +6722,13 @@ function _num(value) {
         if (!filter.end) filter.end = _flowDefaultEnd();
         let { incomingRows, outgoingRows } = _buildResidualFlowRows();
         incomingRows = (incomingRows || []).filter(function(r) {
-            return _matchCarPartFilter(r, filter.car || '', filter.part || '')
+            return _matchResidualType(r)
+                && _matchCarPartFilter(r, filter.car || '', filter.part || '')
                 && _inFlowDateRange(r.date, filter.start, filter.end);
         });
         outgoingRows = (outgoingRows || []).filter(function(r) {
-            return _matchCarPartFilter(r, filter.car || '', filter.part || '')
+            return _matchResidualType(r)
+                && _matchCarPartFilter(r, filter.car || '', filter.part || '')
                 && _inFlowDateRange(r.date, filter.start, filter.end);
         });
         const emptyRow = function(label, colSpan) {
