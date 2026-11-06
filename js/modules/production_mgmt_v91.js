@@ -35581,7 +35581,7 @@ var ProdEquipmentModule = (function() {
                                <div style="position:relative;aspect-ratio:4/3;overflow:hidden;
                                            border-radius:7px;border:1px solid var(--border-color);cursor:pointer;"
                                     onclick="ProdEquipmentModule.openPhotoViewer(${i})">
-                                   <img src="${ApiClient.photoUrl(p)}" style="width:100%;height:100%;object-fit:cover;">
+                                   <img src="${ApiClient.photoUrl(p)}" alt="${_esc(equip.name || '설비')} 사진" style="width:100%;height:100%;object-fit:contain;background:#fff;padding:4px;box-sizing:border-box;">
                                    <button onclick="event.stopPropagation();ProdEquipmentModule.deleteEquipPhoto(${i})"
                                        style="position:absolute;top:3px;right:3px;background:rgba(0,0,0,.55);border:none;
                                               border-radius:50%;width:22px;height:22px;color:#fff;cursor:pointer;
