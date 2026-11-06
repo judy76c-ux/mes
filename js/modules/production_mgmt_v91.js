@@ -17985,6 +17985,14 @@ var PaintMixModule = (function() {
                 </select>
             </div>
             <div class="form-group">
+                <label class="form-label">라인</label>
+                <select class="form-select" id="pmixHistLine" onchange="PaintMixModule.searchMixHist()">
+                    <option value="">전체</option>
+                    <option value="A">A 라인</option>
+                    <option value="B">B 라인</option>
+                </select>
+            </div>
+            <div class="form-group">
                 <label class="form-label">품명</label>
                 <select class="form-select" id="pmixHistPart" onchange="PaintMixModule.searchMixHist()" style="min-width:180px;">
                     ${_mixHistPartOptions('', '')}
@@ -18014,6 +18022,12 @@ var PaintMixModule = (function() {
         searchMixHist();
     }
 
+    // 라인 값('도장-A'/'도장-B'/'A'/'B')을 'A'/'B'로 통일
+    function _mixLineCode(v) {
+        const m = String(v || '').trim().match(/([AB])\s*$/i);
+        return m ? m[1].toUpperCase() : '';
+    }
+
     // 품명 선택지: 실제 사용 이력에 있는 품명 (차종을 고르면 그 차종 품명만)
     function _mixHistPartOptions(car, selected) {
         const parts = [...new Set(_mixes()
@@ -18036,10 +18050,12 @@ var PaintMixModule = (function() {
         const end   = document.getElementById('pmixHistEnd')?.value   || '';
         const car   = document.getElementById('pmixHistCar')?.value   || '';
         const part  = document.getElementById('pmixHistPart')?.value  || '';
+        const line  = document.getElementById('pmixHistLine')?.value  || '';
         const mixes = _mixes()
             .filter(m => (!start || (m.date||'') >= start) && (!end || (m.date||'') <= end))
             .filter(m => !car || m.carModel === car)
             .filter(m => !part || String(m.partName || '').trim() === part)
+            .filter(m => !line || _mixLineCode(m.line) === line)
             .sort((a, b) => (b.date||'').localeCompare(a.date||''));
 
         const statsEl = document.getElementById('pmixHistStats');
