@@ -4902,6 +4902,7 @@ const ProductWarehouseModule = (function() {
     let _pwStockFitBound = false;
     let _pwStockFitRaf = 0;
     let _pwStockOrder = _readPwStockOrder();
+    let _pwStockSaveChain = Promise.resolve();
     let _pwDrag = null;
     let _pwPaintInspCache = Object.create(null);
 
@@ -4946,11 +4947,18 @@ const ProductWarehouseModule = (function() {
     function _savePwStockOrder() {
         _pwStockOrder.savedAt = Date.now();
         try { localStorage.setItem(PW_STOCK_ORDER_KEY, JSON.stringify(_pwStockOrder)); } catch (e) {}
-        try {
-            if (typeof Storage !== 'undefined' && typeof Storage.setConfigValue === 'function') {
-                Storage.setConfigValue(PW_STOCK_ORDER_KEY, _pwStockOrder);
-            }
-        } catch (e) {}
+        // 카드 위치를 연속으로 바꿔도 서버 저장 요청이 서로 덮어쓰지 않도록 순차 저장한다.
+        const snapshot = JSON.parse(JSON.stringify(_pwStockOrder));
+        _pwStockSaveChain = _pwStockSaveChain
+            .catch(function () {})
+            .then(function () {
+                if (typeof Storage !== 'undefined' && typeof Storage.setConfigValue === 'function') {
+                    return Storage.setConfigValue(PW_STOCK_ORDER_KEY, snapshot);
+                }
+                return null;
+            })
+            .catch(function () {});
+        return _pwStockSaveChain;
     }
 
     function render(container) {
@@ -5548,8 +5556,8 @@ const ProductWarehouseModule = (function() {
             return cols;
         }
 
-        function _packCarBlocks(cars, section) {
-            const colCount = _stockColCount(cars.length);
+        function _packCarBlocks(cars, section, sharedColCount) {
+            const colCount = sharedColCount || _stockColCount(cars.length);
             const cols = _layoutCols(cars, section, colCount);
             return `<div class="pw-stock-board" data-section="${section}" data-cols="${colCount}">
                 ${cols.map(function(colCars, idx) {
@@ -5562,13 +5570,18 @@ const ProductWarehouseModule = (function() {
 
         let html = '';
         let prevSection = false;
+        // A/S 영역과 양산품 영역이 서로 다른 열 수를 사용하면 카드 폭이 달라진다.
+        // A/S 카드가 있는 경우 A/S 영역의 열 수를 두 영역에 공통 적용한다.
+        const sharedColCount = asCars.length
+            ? _stockColCount(asCars.length)
+            : _stockColCount(massanCars.length);
 
         function appendSection(section, cars) {
             if (!cars.length) return;
             const style = _sectionStyle(section);
             if (prevSection) html += '<div style="margin-top:20px;">';
             html += sectionDivider(style.label, cars.length, style.header);
-            html += _packCarBlocks(cars, section);
+            html += _packCarBlocks(cars, section, sharedColCount);
             if (prevSection) html += '</div>';
             prevSection = true;
         }
