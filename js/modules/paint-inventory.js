@@ -379,6 +379,15 @@ const PaintInventoryModule = (function() {
     }
 
     /** 제조 LOT(YYMMDD) 여부 — 유효한 날짜 형식만 인정 */
+    /** 제조 LOT 형식 오류(YYMMDD 아님) 표시/차단 — 리스트업 출고 드롭다운·저장 공통 */
+    function _invalidProdLotBadge() {
+        return `<span title="제조 LOT은 제조일자 6자리(YYMMDD) 형식이어야 합니다. 배합실 도료재고의 '조정'으로 올바른 LOT로 옮겨 주세요." style="margin-left:4px;background:#dc2626;color:#fff;font-size:0.6rem;font-weight:700;padding:1px 5px;border-radius:999px;white-space:nowrap;">수정 필요</span>`;
+    }
+
+    function _toastInvalidProdLot(prodLot) {
+        UIUtils.toast(`제조 LOT "${prodLot}"은(는) YYMMDD 형식이 아니어서 출고할 수 없습니다. 배합실 도료재고의 '조정'으로 올바른 LOT로 정정한 뒤 출고하세요.`, 'error');
+    }
+
     function _isPaintProdLot(value) {
         const s = String(value || '').trim();
         if (!/^\d{6}$/.test(s)) return false;
@@ -1810,6 +1819,7 @@ const PaintInventoryModule = (function() {
         if (!materialId) { UIUtils.toast('도료를 선택하세요.', 'warning'); return false; }
         if (destination && !outsourcingName) { UIUtils.toast('외주처를 선택하세요.', 'warning'); return false; }
         if (!prodLot) { UIUtils.toast('제조 LOT를 선택하세요.', 'warning'); return false; }
+        if (!_isPaintProdLot(prodLot)) { _toastInvalidProdLot(prodLot); return false; }
 
         const expiredOn = _expiredLotDate(materialId, prodLot);
         if (expiredOn) { _toastExpiredBlocked(prodLot, expiredOn); return false; }
@@ -2824,6 +2834,11 @@ const PaintInventoryModule = (function() {
         if (!lots.length) return '<option value="">-- 재고 LOT 없음 --</option>';
         return '<option value="">-- LOT 선택 --</option>' +
             lots.map(l => {
+                // 제조 LOT 형식(YYMMDD)이 아닌 버킷(DEV-LOT-001, 제조사 표기 LOT 등)은 잔량이 있다는 것만
+                // 보여 주고 선택은 막는다 — 배합실 도료재고의 '조정'으로 올바른 LOT에 옮겨 정정한다.
+                if (!_isPaintProdLot(l.prodLot)) {
+                    return `<option value="" disabled>${_escapeHtml(l.prodLot)} (잔량 ${UIUtils.formatNumber(l.qty)}캔) · 수정 필요</option>`;
+                }
                 const sel = l.prodLot === selectedProdLot ? ' selected' : '';
                 return `<option value="${_escapeHtml(l.prodLot)}"${sel}>${_escapeHtml(l.prodLot)} (잔량 ${UIUtils.formatNumber(l.qty)}캔)</option>`;
             }).join('');
@@ -2935,7 +2950,7 @@ const PaintInventoryModule = (function() {
                                     onchange="PaintInventoryModule.updateOutgoingListupLot('${_jsArg(r.key)}', this.value)">
                                     ${_outListupLotOptions(r.materialId, r.prodLot)}
                                    </select>`
-                                : `<span style="font-family:monospace;font-size:0.82rem;white-space:nowrap;">${_escapeHtml(_fmtListupLotLabel(r.prodLot, avail))}</span>`;
+                                : `<span style="font-family:monospace;font-size:0.82rem;white-space:nowrap;${_isPaintProdLot(r.prodLot) ? '' : 'color:#dc2626;'}">${_escapeHtml(_fmtListupLotLabel(r.prodLot, avail))}</span>${_isPaintProdLot(r.prodLot) ? '' : _invalidProdLotBadge()}`;
                             const srcBadge = r.source === 'standby'
                                 ? '<span style="font-size:0.65rem;background:#fee2e2;color:#dc2626;padding:1px 6px;border-radius:4px;">대기이관</span>'
                                 : r.source === 'manual'
@@ -3081,6 +3096,7 @@ const PaintInventoryModule = (function() {
                 UIUtils.toast('제조 LOT가 선택되지 않은 항목이 있습니다.', 'warning');
                 return;
             }
+            if (!_isPaintProdLot(item.prodLot)) { _toastInvalidProdLot(item.prodLot); return; }
             const expiredOn = _expiredLotDate(item.materialId, item.prodLot);
             if (expiredOn) { _toastExpiredBlocked(item.prodLot, expiredOn); return; }
             const avail = _lotAvailableCans(item.materialId, item.prodLot);

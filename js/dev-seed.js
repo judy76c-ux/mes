@@ -49,6 +49,7 @@ const DevSeed = (function() {
             console.warn('[DevSeed] 사출 자재 데이터가 없습니다. 설정에서 자재를 먼저 등록하세요.');
             return 0;
         }
+        if (!_isLocalDev()) { console.warn('[DevSeed] 운영 환경 — 실행 안 함'); return 0; }
 
         let count = 0;
         for (const mat of materials) {
@@ -89,6 +90,7 @@ const DevSeed = (function() {
             console.warn('[DevSeed] 도료 데이터가 없습니다. 설정에서 도료를 먼저 등록하세요.');
             return 0;
         }
+        if (!_isLocalDev()) { console.warn('[DevSeed] 운영 환경 — 실행 안 함'); return 0; }
 
         let count = 0;
         for (const mat of materials) {
@@ -139,7 +141,20 @@ const DevSeed = (function() {
     // ──────────────────────────────────────────────
     //  전체 실행
     // ──────────────────────────────────────────────
+    // 운영 서버(192.168.10.2 등)에서 실수로 실행되면 DEV-LOT-001 같은 가짜 수입검사가
+    // 실데이터에 섞여 도료사용 LOT 드롭다운에 노출된다(2026-04-04 실제 사고). 로컬에서만 허용.
+    function _isLocalDev() {
+        const h = (typeof location !== 'undefined' && location.hostname) || '';
+        const proto = (typeof location !== 'undefined' && location.protocol) || '';
+        return proto === 'file:' || h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+    }
+
     async function run() {
+        if (!_isLocalDev()) {
+            console.warn('[DevSeed] 운영 환경에서는 테스트 데이터 시드를 실행할 수 없습니다.');
+            if (typeof UIUtils !== 'undefined') UIUtils.toast('운영 서버에서는 테스트 데이터를 넣을 수 없습니다.', 'error');
+            return;
+        }
         console.log('[DevSeed] 테스트 데이터 삽입 시작...');
         const injCount   = await seedInjectionInspections();
         const paintCount = await seedPaintInspections();

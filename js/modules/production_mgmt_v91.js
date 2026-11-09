@@ -21756,9 +21756,17 @@ var PaintMixModule = (function() {
     function _mixRoomLotOptions(materialId, selected, ignoreMixId = '') {
         const lots = _mixRoomLots(materialId, ignoreMixId);
         const hasSelected = selected && !lots.some(l => l.prodLot === selected);
+        // 제조 LOT 형식(YYMMDD)이 아닌 잔량 버킷(DEV-LOT-001, 제조사 표기 LOT 등)은 잔량이 있다는 것만
+        // 보여 주고 새로 선택할 수는 없게 비활성화한다. 정정은 배합실 도료재고 '조정'으로 한다.
+        // 단, 기존 기록이 이미 그 LOT로 저장돼 있으면(selected) 수정 화면이 깨지지 않게 그대로 둔다.
+        const badLabel = lot => _isValidPaintLot(lot) ? '' : ' · 수정 필요';
         return `<option value="">잔량 LOT 선택</option>` +
-            (hasSelected ? `<option value="${_esc(selected)}" selected>${_esc(selected)} (기존)</option>` : '') +
-            lots.map(l => `<option value="${_esc(l.prodLot)}" data-balance-g="${l.balanceG}" ${l.prodLot === selected ? 'selected' : ''}>${_esc(l.prodLot)} · 잔량 ${UIUtils.formatNumber(l.balanceG)}g</option>`).join('');
+            (hasSelected ? `<option value="${_esc(selected)}" selected>${_esc(selected)} (기존)${badLabel(selected)}</option>` : '') +
+            lots.map(l => {
+                const isSel = l.prodLot === selected;
+                const disabled = !isSel && !_isValidPaintLot(l.prodLot);
+                return `<option value="${disabled ? '' : _esc(l.prodLot)}" data-balance-g="${l.balanceG}" ${isSel ? 'selected' : ''}${disabled ? ' disabled' : ''}>${_esc(l.prodLot)} · 잔량 ${UIUtils.formatNumber(l.balanceG)}g${badLabel(l.prodLot)}</option>`;
+            }).join('');
     }
 
     // ★ materialId는 정확히 일치하는 것만 센다 — 이유는 _mixRoomBalanceG 주석 참고.
@@ -21943,8 +21951,10 @@ var PaintMixModule = (function() {
             const isAltLocked = isAltGroup && altGroupActiveId[altGroupKey] && altGroupActiveId[altGroupKey] !== materialId;
             // 배합실 도료재고 LOT: 저장값 없으면 배합실 도료재고 중 첫 번째 LOT 자동 선택
             const mixRoomAvailLots = _mixRoomLots(materialId, ignoreMixId);
+            // 자동 선택은 제조 LOT 형식(YYMMDD)이 맞는 LOT 중에서만 한다
+            const firstValidMixLot = mixRoomAvailLots.find(l => _isValidPaintLot(l.prodLot));
             const residualProdLot = c.residualProdLot || c.prodLot
-                || (mixRoomAvailLots.length > 0 ? mixRoomAvailLots[0].prodLot : '');
+                || (firstValidMixLot ? firstValidMixLot.prodLot : '');
             const specColor = c.paintSpec === 'Primer' ? '#6366f1' : c.paintSpec === 'Color' ? '#ec4899' : '#6b7280';
             const specLabel = c.paintSpec === 'Primer' ? 'P' : c.paintSpec === 'Color' ? 'C' : (c.paintSpec || '?').slice(0,2);
             const residualUseG = Number(c.residualUseG ?? 0) || 0;
@@ -22322,12 +22332,25 @@ var PaintMixModule = (function() {
         search();
     }
 
+    // 수정 중인 기존 배합 기록(ignoreMixId)이 이미 같은 도료·잔량 LOT를 쓰고 있었는지
+    function _origUsesLot(mixId, materialId, lotNo) {
+        if (!mixId) return false;
+        const orig = _mixes().find(m => m.id === mixId);
+        return !!(orig && (orig.usages || []).some(u => u.materialId === materialId
+            && (u.residualProdLot || u.prodLot || u.lotNo) === lotNo));
+    }
+
     function _validate(data, ignoreMixId = '') {
         if (!data.date) return '배합일자를 입력하세요.';
         if (!data.usages.length) return '도료 LOT와 사용량(g)을 1개 이상 입력하세요.';
         for (const u of data.usages) {
             if (u.residualUseG > 0) {
                 if (!u.residualProdLot) return `${u.paintName || '도료'}의 잔량 LOT를 선택하세요.`;
+                // 제조 LOT 형식(YYMMDD)이 아닌 LOT는 새로 사용 등록할 수 없다.
+                // 이미 그 LOT로 저장된 기존 기록을 그대로 다시 저장하는 경우만 허용한다.
+                if (!_isValidPaintLot(u.residualProdLot) && !_origUsesLot(ignoreMixId, u.materialId, u.residualProdLot)) {
+                    return `${u.paintName || '도료'} 잔량 LOT "${u.residualProdLot}"은(는) 제조 LOT 형식(YYMMDD)이 아니어서 사용 등록할 수 없습니다. 배합실 도료재고에서 '조정'으로 올바른 LOT로 옮긴 뒤 선택하세요.`;
+                }
                 const mixRoomBal = _mixRoomBalanceG(u.materialId, u.residualProdLot, ignoreMixId);
                 if (u.residualUseG > mixRoomBal) {
                     return `${u.paintName || '도료'} 잔량 LOT ${u.residualProdLot} 사용량(${UIUtils.formatNumber(u.residualUseG)}g)이 배합실 도료재고(${UIUtils.formatNumber(mixRoomBal)}g)를 초과합니다.`;
