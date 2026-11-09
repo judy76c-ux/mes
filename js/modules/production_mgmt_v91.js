@@ -17895,7 +17895,8 @@ var PaintMixModule = (function() {
     const _PMIX_TABS = [
         { key: 'history',  label: '도료사용등록', desc: '도장 실적 연동 · 도료 출고/사용량 기록', icon: 'science',    accent: '#2563eb' },
         { key: 'mixhist',  label: '도료사용 이력', desc: '등록된 도료 사용 기록 조회',              icon: 'receipt_long', accent: '#8b5cf6' },
-        { key: 'residual', label: '배합실 도료재고',  desc: '도료 잔량 재고 현황 · 사용/폐기 처리',  icon: 'inventory_2', accent: '#10b981' }
+        { key: 'residual', label: '배합실 도료재고',  desc: '도료 잔량 재고 현황 · 사용/폐기 처리',  icon: 'inventory_2', accent: '#10b981' },
+        { key: 'analysis', label: '도료 사용 분석',  desc: '차종·라인·품목별 평균 사용량', icon: 'monitoring', accent: '#f59e0b' }
     ];
 
     function render(container) {
@@ -17906,7 +17907,9 @@ var PaintMixModule = (function() {
             <div id="pmixPane_history"  style="display:none;"></div>
             <div id="pmixPane_mixhist"  style="display:none;"></div>
             <div id="pmixPane_residual" style="display:none;"></div>
+            <div id="pmixPane_analysis" style="display:none;"></div>
         </div>`;
+        _destroyAnalysis();
         _curTab = 'history';
         _renderTileNav('history');
         renderHistoryTab();
@@ -17948,13 +17951,36 @@ var PaintMixModule = (function() {
         _curTab = tab;
         _renderTileNav(tab);
         /* 모든 pane 숨김 */
-        ['formula','history','mixhist','residual'].forEach(t => {
+        ['formula','history','mixhist','residual','analysis'].forEach(t => {
             const pane = document.getElementById('pmixPane_' + t);
             if (pane) pane.style.display = 'none';
         });
+        /* 분석 탭을 벗어나면 Chart.js 인스턴스 정리 */
+        _destroyAnalysis();
+        const anPane = document.getElementById('pmixPane_analysis');
+        if (anPane && tab !== 'analysis') anPane.innerHTML = '';
         if (tab === 'history')  renderHistoryTab();
         if (tab === 'mixhist')  renderMixHistTab();
         if (tab === 'residual') renderResidualTab();
+        if (tab === 'analysis') renderAnalysisTab();
+    }
+
+    /* ── 도료 사용 분석 탭 — paint-usage-analysis.js(PaintUsageAnalysisModule) 재사용 ── */
+    function _destroyAnalysis() {
+        if (typeof PaintUsageAnalysisModule !== 'undefined' && PaintUsageAnalysisModule.destroy) {
+            PaintUsageAnalysisModule.destroy();
+        }
+    }
+
+    function renderAnalysisTab() {
+        const pane = document.getElementById('pmixPane_analysis');
+        if (!pane) return;
+        pane.style.display = '';
+        if (typeof PaintUsageAnalysisModule === 'undefined') {
+            pane.innerHTML = '<div class="empty-state"><h4>도료 사용 분석 모듈을 불러오지 못했습니다.</h4></div>';
+            return;
+        }
+        PaintUsageAnalysisModule.render(pane);
     }
 
     /* ── 배합 이력만 별도 탭 ── */
