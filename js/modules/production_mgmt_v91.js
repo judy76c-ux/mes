@@ -23112,8 +23112,21 @@ var ProdSubMaterialsModule = (function() {
                                    aspect-ratio:${photos.length===0?'auto':'4/3'};${photos.length===0?'height:120px;':''}
                                    border:2px dashed var(--accent-blue);border-radius:${photos.length===0?'10px':'7px'};
                                    color:var(--text-muted);font-size:0.76rem;text-align:center;outline:none;cursor:text;padding:6px;">
-                           <span class="material-symbols-outlined" style="font-size:${photos.length===0?'32px':'24px'};margin-bottom:4px;opacity:.5;color:var(--accent-blue);">content_paste</span>
-                           <span>이 영역 클릭 후<br>Ctrl+V로 사진 붙여넣기</span>
+                           <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;margin-bottom:6px;">
+                               <label class="btn btn-primary btn-sm" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;margin:0;"
+                                      onclick="event.stopPropagation();">
+                                   <span class="material-symbols-outlined" style="font-size:16px;">photo_camera</span>촬영
+                                   <input type="file" accept="image/*" capture="environment" style="display:none;"
+                                          onchange="ProdSubMaterialsModule.selectTypePhotoFiles(this)">
+                               </label>
+                               <label class="btn btn-outline btn-sm" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;margin:0;"
+                                      onclick="event.stopPropagation();">
+                                   <span class="material-symbols-outlined" style="font-size:16px;">photo_library</span>파일 선택
+                                   <input type="file" accept="image/*" multiple style="display:none;"
+                                          onchange="ProdSubMaterialsModule.selectTypePhotoFiles(this)">
+                               </label>
+                           </div>
+                           <span>또는 이 영역 클릭 후 Ctrl+V로 붙여넣기</span>
                        </div>` : ''}
                    </div>`}
         `;
@@ -23138,20 +23151,51 @@ var ProdSubMaterialsModule = (function() {
         if (!imgItems.length) return;
         event.preventDefault();
         const files = imgItems.map(item => item.getAsFile()).filter(Boolean);
-        let pending = files.length;
-        if (!pending) return;
-        files.forEach(file => {
+        _addTypePhotoFiles(files);
+    }
+
+    // 태블릿 촬영/파일 선택 — 카메라 원본(수 MB)은 긴 변 1600px JPEG로 축소해 저장 용량을 줄인다
+    function _shrinkTypePhoto(file) {
+        return new Promise(resolve => {
             const reader = new FileReader();
-            reader.onload = e => {
-                _typePhotos.push(e.target.result);
-                pending--;
-                if (pending === 0) {
-                    _typePhotoAddMode = false;
-                    _refreshTypePhotoSection();
-                }
+            reader.onerror = () => resolve(null);
+            reader.onload = () => {
+                const img = new Image();
+                img.onerror = () => resolve(reader.result);
+                img.onload = () => {
+                    try {
+                        const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+                        if (scale === 1 && file.size < 400 * 1024) { resolve(reader.result); return; }
+                        const canvas = document.createElement('canvas');
+                        canvas.width = Math.max(1, Math.round(img.width * scale));
+                        canvas.height = Math.max(1, Math.round(img.height * scale));
+                        const ctx = canvas.getContext('2d');
+                        if (!ctx) { resolve(reader.result); return; }
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        resolve(canvas.toDataURL('image/jpeg', 0.85));
+                    } catch (e) {
+                        resolve(reader.result);
+                    }
+                };
+                img.src = reader.result;
             };
             reader.readAsDataURL(file);
         });
+    }
+
+    async function _addTypePhotoFiles(files) {
+        const imgs = (files || []).filter(f => f && (!f.type || f.type.startsWith('image/')));
+        if (!imgs.length) return;
+        const results = await Promise.all(imgs.map(_shrinkTypePhoto));
+        results.filter(Boolean).forEach(src => _typePhotos.push(src));
+        _typePhotoAddMode = false;
+        _refreshTypePhotoSection();
+    }
+
+    function selectTypePhotoFiles(input) {
+        const files = Array.from((input && input.files) || []);
+        if (input) input.value = '';
+        _addTypePhotoFiles(files);
     }
 
     function deleteTypePhoto(idx) {
@@ -23864,6 +23908,7 @@ var ProdSubMaterialsModule = (function() {
         removeType,
         toggleTypePhotoAddMode,
         pasteTypePhoto,
+        selectTypePhotoFiles,
         deleteTypePhoto,
         openTypePhotoViewer,
         viewTypePhotos,
