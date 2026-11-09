@@ -106,6 +106,9 @@ const ShippingStandbyModule = (function() {
                     </div>
                 </div>
 
+                <!-- 출하검사 바이패스(임시) 상태 / 켜기·끄기 -->
+                <div id="ssBypassBar"></div>
+
                 <!-- 통계 -->
                 <div class="stat-cards" id="ssStats"></div>
 
@@ -213,6 +216,11 @@ const ShippingStandbyModule = (function() {
 
     // ── 대기 목록 ────────────────────────────────────────────────────
     async function loadData() {
+        // 출하검사 바이패스(임시): 켠 이후 유입된 대기 품목 자동 합격 처리 + 상태 표시
+        if (typeof ShippingBypassModule !== 'undefined') {
+            ShippingBypassModule.sweepSoon();
+            ShippingBypassModule.renderStandbyBar('ssBypassBar').catch(() => {});
+        }
         const sbData  = Storage.getAll(SB_STORE);
         sbData.sort((a, b) => (b.laserWorkDate || '').localeCompare(a.laserWorkDate || ''));
         const waiting = sbData.filter(d => d.status === '대기');
@@ -385,7 +393,11 @@ const ShippingStandbyModule = (function() {
                     color:${d.defectQty > 0 ? 'var(--accent-red)' : 'var(--text-muted)'};">
                     ${d.defectQty || 0}
                 </td>
-                <td style="text-align:center;">${UIUtils.badge(d.result || '-', badge)}</td>
+                <td style="text-align:center;">${UIUtils.badge(d.result || '-', badge)}${d.autoBypass
+                    ? '<div style="margin-top:3px;"><span class="badge badge-warning" title="출하검사 바이패스(임시) 자동 합격">자동(바이패스)</span></div>' : ''}${d.receiptStatus === '입고대기'
+                    ? '<div style="margin-top:3px;font-size:0.72rem;font-weight:700;color:var(--accent-orange);white-space:nowrap;">입고 확인 대기</div>'
+                    : d.receiptStatus === '입고완료'
+                        ? `<div style="margin-top:3px;font-size:0.72rem;color:var(--accent-green);white-space:nowrap;" title="${_esc((d.receiptConfirmedAt || '').replace('T', ' ').slice(0, 16))}">입고 확인: ${_esc(d.receiptConfirmedBy || '-')}</div>` : ''}</td>
                 <td style="font-size:0.85rem;">${d.inspector || '-'}</td>
                 <td onclick="event.stopPropagation()">
                     <button class="btn btn-sm btn-outline" onclick="ShippingInspectionModule.openHistoryView('${d.id}')">
@@ -3924,6 +3936,17 @@ const ShippingInspectionModule = (function() {
             note             : document.getElementById('siNote')?.value?.trim() || ''
         };
 
+        // 같은 대기 건이 이미 검사(자동 바이패스 포함)됐으면 이중 등록하지 않는다
+        if (standbyId && (Storage.getAll(STORE) || []).some(r => String(r.standbyId || '') === String(standbyId))) {
+            UIUtils.toast('이미 출하검사가 등록된 대기 건입니다.', 'warning');
+            _closeModal();
+            return;
+        }
+
+        // 합격품은 바로 제품 창고에 넣지 않고 '입고대기' → 물류 담당자 입고 확인 시 product_inventory 입고
+        // (ShippingBypassModule.confirmReceipt — 제품 창고 화면 상단 '완제품 입고 확인 대기')
+        if (result === '합격' && lotSize > 0) record.receiptStatus = '입고대기';
+
         await Storage.add(STORE, record);
 
         // 대기 상태 → 완료
@@ -3931,25 +3954,12 @@ const ShippingInspectionModule = (function() {
             await Storage.update(SB_STORE, standbyId, { status: '완료', inspectionDate: date });
         }
 
-        // 합격 시 제품 창고 입고
-        if (result === '합격' && lotSize > 0) {
-            await Storage.add(DB.STORES.PRODUCT_INVENTORY, {
-                date,
-                carModel : record.carModel,
-                partName,
-                color    : record.color,
-                paintingDate: record.paintingDate,
-                lotNo    : record.lotNo,
-                quantity : lotSize,
-                type     : '입고',
-                source   : '출하검사 합격',
-                // 도장작업 이력(사출 LOT 수입검사일·사용 도료 LOT) 역추적용 — 제품 창고 상세 모달에서 사용
-                standbyId: standbyId || ''
-            });
-        }
-
         _closeModal();
-        UIUtils.toast(`출하검사 등록 완료 — ${result}`, result === '합격' ? 'success' : 'error');
+        UIUtils.toast(
+            result === '합격'
+                ? '출하검사 등록 완료 — 합격 (완제품 입고 확인 대기로 넘어갔습니다. 물류 담당자 확인 후 입고됩니다.)'
+                : `출하검사 등록 완료 — ${result}`,
+            result === '합격' ? 'success' : 'error');
 
         // 통합 페이지 갱신
         if (document.getElementById('ssWaitingBody')) {
@@ -4790,7 +4800,10 @@ const ShippingInspectionModule = (function() {
         const previewMatch = tryLaser ? _findMatchingLaserRecord(rec, previewSb) : null;
         const parts = ['이 출하검사(외관) 이력을 삭제하시겠습니까?', '해당 품목은 출하검사 대기로 복원됩니다.'];
         if (inbound.length) parts.push(`제품 창고 입고 ${inbound.length}건이 함께 취소됩니다.`);
-        if (reliCnt) parts.push(`연결된 신뢰성 검사 ${reliCnt}건은 그대로 남습니다.`);
+        else if (rec.receiptStatus === '입고대기') parts.push('완제품 입고 확인 대기에서도 빠집니다.');
+        if (rec.autoBypass) parts.push('바이패스 자동 등록 건이며, 복원된 대기는 자동 처리에서 제외됩니다.');
+        if (reliCnt && rec.autoBypass) parts.push('바이패스로 자동 생성된 신뢰성 기록도 함께 삭제됩니다.');
+        else if (reliCnt) parts.push(`연결된 신뢰성 검사 ${reliCnt}건은 그대로 남습니다.`);
         if (tryLaser && !(previewMatch && (previewMatch.inspection || previewMatch.work))) {
             parts.push('연결된 레이져 실적(작업/검사)이 없습니다. 검사 대기에 「레이져 실적 없음」으로 표시되며, 대기에서 삭제할 수 있습니다.');
         } else if (tryLaser) {
@@ -4806,10 +4819,25 @@ const ShippingInspectionModule = (function() {
                 UIUtils.toast('출하검사 대기 복원에 실패했습니다. 이력을 삭제하지 않았습니다.', 'error');
                 return;
             }
+            // 이력 삭제로 되돌린 대기 건은 바이패스 자동 재등록에서 제외(사람이 다시 검사)
+            if (restore && restore.id) {
+                try { await Storage.update(SB_STORE, restore.id, { bypassSkip: true, autoBypass: false }); }
+                catch (e) { console.warn('[ShippingInspection] bypassSkip 표시 실패:', e); }
+            }
             for (const row of inbound) {
                 if (row && row.id) await Storage.remove(DB.STORES.PRODUCT_INVENTORY, row.id);
             }
             await Storage.remove(STORE, id);
+            // 바이패스로 자동 생성된 신뢰성 기록은 함께 정리(사람이 등록한 신뢰성 기록은 유지)
+            if (rec.autoBypass) {
+                try {
+                    const reli = (await Storage.getConfigValue('shipping_reliability_records_v1')) || [];
+                    if (Array.isArray(reli)) {
+                        const kept = reli.filter(r => !(r && r.autoBypass && String(r.inspectionId || '') === String(id)));
+                        if (kept.length !== reli.length) await Storage.setConfigValue('shipping_reliability_records_v1', kept);
+                    }
+                } catch (e) { console.warn('[ShippingInspection] 바이패스 신뢰성 기록 정리 실패:', e); }
+            }
             _closeModal();
             UIUtils.toast(
                 restore && restore.rematched
@@ -4963,6 +4991,9 @@ const ProductWarehouseModule = (function() {
                     ${actionCards}
                 </div>
 
+            <!-- 완제품 입고 확인 대기 (출하검사 합격품 → 물류 담당자 확인 후 재고 반영) -->
+            <div id="pwReceiptPending"></div>
+
             <div id="pwTabStock">
                 <div class="stat-cards" id="pwStats"></div>
                 <div id="pwBlocks"></div>
@@ -4971,6 +5002,10 @@ const ProductWarehouseModule = (function() {
             <div id="pwTabOutgoing" style="display:none;"></div>
         </div>
         `;
+        if (typeof ShippingBypassModule !== 'undefined') {
+            ShippingBypassModule.renderReceiptCard('pwReceiptPending');
+            ShippingBypassModule.sweepSoon();
+        }
         loadData();
     }
 
@@ -5235,15 +5270,81 @@ const ProductWarehouseModule = (function() {
         };
         // 공백/줄바꿈 표기 차이로 제품마스터 매칭이 실패해 품목구분(양산/A-S/개발) 판정이
         // 틀어지는 사례가 있어 정규화 비교 + 컬러 불일치 시 차종·품명만으로 재시도한다.
-        const _normKey = s => String(s || '').trim().replace(/\s+/g, ' ');
+        const _normKey = s => String(s || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+        const _normCarKey = s => _normKey(s).toUpperCase().replace(/[\s_-]/g, '');
+        const _partTokens = s => new Set(
+            _normKey(s).toUpperCase()
+                .replace(/\[[^\]]*\]/g, m => ' ' + m.slice(1, -1) + ' ')
+                .replace(/[-_/.,()]/g, ' ')
+                .split(/\s+/)
+                .map(t => t === 'BK' ? 'BLACK' : (t === 'GY' ? 'GRAY' : t))
+                .filter(t => t && !['일흥', '알리'].includes(t))
+        );
+        const _partCandidates = (car, part) => {
+            const raw = _normKey(part);
+            const forms = [
+                _normKey(car),
+                _normKey(car).replace(/\s+/g, '-'),
+                _normKey(car).replace(/[\s_-]/g, '')
+            ].filter(Boolean);
+            const candidates = [raw];
+            forms.forEach(form => {
+                const upperRaw = raw.toUpperCase();
+                const upperForm = form.toUpperCase();
+                if (upperRaw.startsWith(upperForm + ' ')
+                    || upperRaw.startsWith(upperForm + '-')
+                    || upperRaw.startsWith(upperForm + '_')) {
+                    candidates.push(raw.slice(form.length).replace(/^[\s_-]+/, ''));
+                }
+            });
+            return [...new Set(candidates.filter(Boolean))];
+        };
+        const injectionMaterials = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
         const _findProduct = i => {
             const car = _normKey(i.car), part = _normKey(i.part), color = _normKey(i.color);
+            const partCandidates = _partCandidates(car, part);
             const exact = products.find(p =>
-                _normKey(p.carModel) === car && _normKey(p.partName) === part && _normKey(p.color) === color
+                _normCarKey(p.carModel) === _normCarKey(car) &&
+                partCandidates.includes(_normKey(p.partName)) && _normKey(p.color) === color
             );
             if (exact) return exact;
             // 컬러 표기가 다르거나 비어 있어도 차종+품명이 일치하면 그 품목의 구분을 그대로 사용
-            return products.find(p => _normKey(p.carModel) === car && _normKey(p.partName) === part);
+            const sameName = products.find(p =>
+                _normCarKey(p.carModel) === _normCarKey(car) && partCandidates.includes(_normKey(p.partName))
+            );
+            if (sameName) return sameName;
+
+            // 사출자재 기초정보의 생산품명/생산품명2는 같은 사출품의 제품 마스터 대체명이다.
+            // 재고에는 이 대체명이 저장될 수 있으므로 연결된 제품이 있으면 정상 기초정보로 인정한다.
+            const aliasMaterial = injectionMaterials.find(m =>
+                _normCarKey(m.carModel) === _normCarKey(car) &&
+                partCandidates.some(candidate =>
+                    [_normKey(m.mfgProductName), _normKey(m.mfgProductName2)].filter(Boolean).includes(candidate)
+                )
+            );
+            if (aliasMaterial) {
+                const aliases = new Set([
+                    _normKey(aliasMaterial.mfgProductName),
+                    _normKey(aliasMaterial.mfgProductName2)
+                ].filter(Boolean));
+                const aliasProduct = products.find(p =>
+                    _normCarKey(p.carModel) === _normCarKey(car) && aliases.has(_normKey(p.partName))
+                );
+                if (aliasProduct) return aliasProduct;
+            }
+
+            // 창고 품명과 제품 품명이 단어 순서·거래처 표기만 다른 경우의 최종 보정
+            // (예: "KNOB [LED] BLACK" ↔ "KNOB BLACK [LED]-일흥").
+            const stockTokenSets = partCandidates.map(_partTokens).filter(tokens => tokens.size);
+            if (!stockTokenSets.length) return null;
+            return products.find(p => {
+                if (_normCarKey(p.carModel) !== _normCarKey(car)) return false;
+                if (color && _normKey(p.color) && _normKey(p.color) !== color) return false;
+                const masterTokens = _partTokens(p.partName);
+                return stockTokenSets.some(stockTokens =>
+                    [...stockTokens].every(token => masterTokens.has(token))
+                );
+            }) || aliasMaterial || null;
         };
         // 제품마스터에 품명이 없을 때(재고실사 붙여넣기 등으로 마스터와 다른 품명이 들어온 경우)
         // 같은 차종의 마스터 품목구분이 한 가지뿐이면 그 구분을 따른다. (예: A3 은 전부 A/S품)
@@ -5259,7 +5360,7 @@ const ProductWarehouseModule = (function() {
             Object.keys(seen).forEach(car => { if (seen[car].size === 1) _carOnlyType[car] = [...seen[car]][0]; });
         })();
         const resolveItemType = i => {
-            const prod = _findProduct(i);
+            const prod = i.masterProduct || _findProduct(i);
             if (prod && prod.itemType) return _normItemType(prod.itemType);
             const text = `${i.car || ''} ${i.part || ''} ${i.color || ''}`;
             if (/(^|[^A-Z0-9])A\/?S([^A-Z0-9]|$)/i.test(text) || /애프터|서비스/.test(text)) return 'A/S';
@@ -5268,9 +5369,14 @@ const ProductWarehouseModule = (function() {
             return '양산품';
         };
         items.forEach(i => {
+            i.masterProduct = _findProduct(i);
             i.itemType = resolveItemType(i);
+            // 창고 원본 품명은 이력 검색용으로 유지하고, 목록에는 제품 기초정보의 정식 품명을 표시한다.
+            i.displayPart = i.masterProduct && i.masterProduct.partName
+                ? i.masterProduct.partName
+                : i.part;
             // 제품 기초정보(제품 마스터)에 차종+품명이 없는 재고 — 품명 오기·미등록 확인용 표시
-            i.noMaster = !_findProduct(i);
+            i.noMaster = !i.masterProduct;
         });
 
         // 품목 단위로 양산품 / A/S / 개발품 구역을 나눈다.
@@ -5350,7 +5456,7 @@ const ProductWarehouseModule = (function() {
                     onmouseover="this.style.background='var(--bg-secondary)'"
                     onmouseout="this.style.background=''">
                     <td class="pw-col-part">
-                        <span class="pw-part-name-text" title="${_escapeHtml(i.part)}">${_escapeHtml(i.part)}${traceMark}${typeTag}${noMasterTag}</span>
+                        <span class="pw-part-name-text" title="${_escapeHtml(i.displayPart)}">${_escapeHtml(i.displayPart)}${traceMark}${typeTag}${noMasterTag}</span>
                     </td>
                     <td class="pw-col-short pw-col-color">${_escapeHtml(i.color || '')}</td>
                     <td class="pw-col-short pw-col-stock">
@@ -8754,5 +8860,443 @@ const ProductOutgoingModule = (function() {
         saveEdit,
         remove,
         exportData
+    };
+})();
+
+
+
+// ===================================================================
+// 출하검사 바이패스(임시) + 완제품 입고 확인
+// - 출하검사 프로세스 보완 전까지, 출하검사 대기 품목을 출하검사(외관)·출하검사(신뢰성)
+//   자동 합격으로 등록한다. 자동 기록은 autoBypass:true / 검사자 '자동(바이패스)'로 구분.
+// - 출하검사 합격품(자동·수동 모두)은 바로 제품 창고에 넣지 않고 receiptStatus='입고대기'로 두며,
+//   물류작업자(logistics_worker) 또는 관리자가 '입고 확인'을 눌러야 product_inventory 에 입고된다.
+// - 되돌리기: 출하검사 이력에서 해당 기록을 삭제하면 대기로 복원되고(이후 자동 처리 제외),
+//   입고 완료분이 있으면 함께 취소된다. 바이패스는 출하검사 대기 화면에서 관리자가 끌 수 있다.
+// ===================================================================
+const ShippingBypassModule = (function () {
+    const CONFIG_KEY = 'shipping_bypass_v1';
+    const RELI_KEY   = 'shipping_reliability_records_v1';
+    const SB_STORE   = DB.STORES.SHIPPING_STANDBY;
+    const SI_STORE   = DB.STORES.SHIPPING_INSPECTIONS;
+    const PI_STORE   = DB.STORES.PRODUCT_INVENTORY;
+    const BYPASS_INSPECTOR = '자동(바이패스)';
+    const BYPASS_NOTE = '출하검사 바이패스(임시) 자동 합격 — 외관·신뢰성 검사 미실시';
+    const RECEIPT_PENDING = '입고대기';
+    const RECEIPT_DONE    = '입고완료';
+    const CONFIRM_ROLES   = ['admin', 'logistics_worker'];
+
+    let _sweepPromise = null;
+    let _sweepTimer = null;
+    const _confirming = new Set();
+
+    function _esc(v) {
+        return String(v == null ? '' : v)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function _nowTime() {
+        const d = new Date();
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+    function _user() {
+        return (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? AuthModule.getCurrentUser() : null;
+    }
+    function _userName(u) {
+        u = u || _user();
+        return u ? String(u.displayName || u.username || u.id || '') : '';
+    }
+    function _userRoles(u) {
+        if (!u) return [];
+        return [...(Array.isArray(u.roles) ? u.roles : []), u.role].filter(Boolean).map(String);
+    }
+    function canConfirmReceipt() {
+        const roles = _userRoles(_user());
+        return roles.some(r => CONFIRM_ROLES.includes(r));
+    }
+    function _isAdmin() {
+        return _userRoles(_user()).includes('admin');
+    }
+
+    // ── 설정 ────────────────────────────────────────────────────────
+    // 설정이 없으면 기본 ON. 처음 읽을 때 enabledAt 을 기록해 "켠 이후 유입분"만 자동 처리한다.
+    async function getConfig() {
+        let cfg = null;
+        try { cfg = await Storage.getConfigValue(CONFIG_KEY); } catch (e) { cfg = null; }
+        if (!cfg || typeof cfg !== 'object') {
+            cfg = { enabled: true, enabledAt: new Date().toISOString(), updatedBy: 'system(기본값)' };
+            try { await Storage.setConfigValue(CONFIG_KEY, cfg); } catch (e) { /* 읽기 전용 등 — 기본값만 사용 */ }
+        }
+        return cfg;
+    }
+    async function isEnabled() {
+        const cfg = await getConfig();
+        return cfg.enabled !== false;
+    }
+    async function setEnabled(on) {
+        if (!_isAdmin()) { UIUtils.toast('관리자만 바이패스를 변경할 수 있습니다.', 'warning'); return; }
+        const prev = await getConfig();
+        const next = {
+            enabled: !!on,
+            enabledAt: on ? new Date().toISOString() : (prev.enabledAt || ''),
+            updatedBy: _userName(),
+            updatedAt: new Date().toISOString()
+        };
+        await Storage.setConfigValue(CONFIG_KEY, next);
+        UIUtils.toast(on ? '출하검사 바이패스를 켰습니다. 이후 유입되는 대기 품목은 자동 합격 처리됩니다.'
+                         : '출하검사 바이패스를 껐습니다. 출하검사를 직접 등록해야 합니다.', on ? 'success' : 'warning');
+        _refreshStandbyPage();
+    }
+
+    // ── 자동 등록 대상 판정 ──────────────────────────────────────────
+    function _qtyOf(sb) {
+        return Number(sb && (sb.goodQty || sb.inspectionQty || sb.quantity)) || 0;
+    }
+    function _laserMissing(d) {
+        if (!d) return false;
+        if (d.laserMatchMissing) return true;
+        if (d.laserInspectionId && !Storage.getById(DB.STORES.LASER_INSPECTIONS, d.laserInspectionId)) return true;
+        if (d.laserWorkId && !Storage.getById(DB.STORES.LASER_WORK_LOG, d.laserWorkId) && !d.laserInspectionId) return true;
+        return false;
+    }
+    function _isEligible(sb) {
+        if (!sb || sb.status !== '대기') return false;
+        if (sb.bypassSkip) return false;           // 이력 삭제로 복원된 건 → 수동 검사
+        if (!sb.partName || _qtyOf(sb) <= 0) return false;
+        if (_laserMissing(sb)) return false;        // 레이져 실적 없는 건은 사람이 확인
+        return true;
+    }
+    function _hasInspection(sbId) {
+        if (Storage.getById(SI_STORE, 'sbp_' + sbId)) return true;
+        return (Storage.getAll(SI_STORE) || []).some(r => String(r.standbyId || '') === String(sbId));
+    }
+    function listEligible(sinceIso) {
+        return (Storage.getAll(SB_STORE) || []).filter(sb => {
+            if (!_isEligible(sb)) return false;
+            if (sinceIso && String(sb.createdAt || '') < String(sinceIso)) return false;
+            return true;
+        });
+    }
+
+    // ── 자동 등록 1건 ───────────────────────────────────────────────
+    async function _autoInspectOne(sb, reliList) {
+        const inspId = 'sbp_' + sb.id;   // 대기 1건당 고정 ID → 여러 기기에서 동시에 돌아도 1건으로 합쳐짐
+        const date = UIUtils.today();
+        const time = _nowTime();
+        const nowIso = new Date().toISOString();
+        if (_hasInspection(sb.id)) {
+            // 이미 검사 기록이 있는데 대기가 남아 있으면 상태만 맞춘다
+            await Storage.update(SB_STORE, sb.id, { status: '완료', inspectionDate: sb.inspectionDate || date });
+            return false;
+        }
+        const qty = _qtyOf(sb);
+        await Storage.add(SI_STORE, {
+            id: inspId,
+            date,
+            startTime: time,
+            endTime: time,
+            inspector: BYPASS_INSPECTOR,
+            customer: sb.customer || '',
+            carModel: sb.carModel || '',
+            partName: sb.partName || '',
+            color: sb.color || '',
+            paintingDate: sb.paintingDate || '',
+            lotNo: sb.lotNo || '',
+            paintLot: sb.paintLot || sb.paintingDate || '',
+            injectionLot: sb.injectionLot || sb.lotNo || '',
+            laserLot: sb.laserLot || sb.laserWorkDate || '',
+            source: sb.source || '',
+            lotSize: qty,
+            sampleQty: 0,
+            defectQty: 0,
+            result: '합격',
+            items: [],
+            standbyId: sb.id,
+            laserInspectionId: sb.laserInspectionId || '',
+            note: BYPASS_NOTE,
+            autoBypass: true,
+            bypassAt: nowIso,
+            receiptStatus: RECEIPT_PENDING
+        });
+        await Storage.update(SB_STORE, sb.id, { status: '완료', inspectionDate: date, autoBypass: true });
+
+        if (!reliList.some(r => String(r.inspectionId || '') === inspId)) {
+            reliList.push({
+                id: 'rlb_' + sb.id,
+                inspectionId: inspId,
+                date,
+                inspector: BYPASS_INSPECTOR,
+                carModel: sb.carModel || '',
+                partName: sb.partName || '',
+                color: sb.color || '',
+                lotNo: sb.lotNo || '',
+                items: [],
+                verdict: '합격',
+                note: BYPASS_NOTE,
+                autoBypass: true,
+                createdAt: nowIso,
+                updatedAt: nowIso
+            });
+            reliList._dirty = true;
+        }
+        return true;
+    }
+
+    // opts.all: true → 켠 시점 이전 대기분(기존 대기)까지 처리 / false → 켠 이후 유입분만
+    async function sweep(opts) {
+        opts = opts || {};
+        if (_sweepPromise) return _sweepPromise;
+        _sweepPromise = (async () => {
+            const cfg = await getConfig();
+            if (cfg.enabled === false) return 0;
+            const targets = listEligible(opts.all ? '' : (cfg.enabledAt || ''));
+            if (!targets.length) return 0;
+            let reliList = [];
+            try { reliList = (await Storage.getConfigValue(RELI_KEY)) || []; } catch (e) { reliList = []; }
+            if (!Array.isArray(reliList)) reliList = [];
+            let count = 0;
+            for (const sb of targets) {
+                try {
+                    if (await _autoInspectOne(sb, reliList)) count++;
+                } catch (e) {
+                    console.error('[ShippingBypass] 자동 등록 실패:', sb && sb.id, e);
+                }
+            }
+            if (reliList._dirty) {
+                delete reliList._dirty;
+                try { await Storage.setConfigValue(RELI_KEY, reliList); }
+                catch (e) { console.error('[ShippingBypass] 신뢰성 기록 저장 실패:', e); }
+            }
+            if (count && opts.notify !== false) {
+                UIUtils.toast(`출하검사 바이패스: ${count}건 자동 합격(외관·신뢰성) → 완제품 입고 확인 대기`, 'success');
+            }
+            if (count) _refreshStandbyPage();
+            return count;
+        })();
+        try { return await _sweepPromise; }
+        finally { _sweepPromise = null; }
+    }
+
+    // 출하검사 대기 등록 직후 호출 (레이져/도장 검사 저장 등)
+    function sweepSoon() {
+        if (_sweepTimer) clearTimeout(_sweepTimer);
+        _sweepTimer = setTimeout(() => {
+            _sweepTimer = null;
+            sweep({}).catch(e => console.error('[ShippingBypass] sweep 실패:', e));
+        }, 400);
+    }
+
+    function sweepAllBacklog() {
+        const cfgP = getConfig();
+        cfgP.then(cfg => {
+            if (cfg.enabled === false) { UIUtils.toast('바이패스가 꺼져 있습니다.', 'warning'); return; }
+            const n = listEligible('').length;
+            if (!n) { UIUtils.toast('자동 처리할 대기 품목이 없습니다.', 'info'); return; }
+            UIUtils.confirm(`출하검사 대기 ${n}건을 외관·신뢰성 자동 합격(바이패스)으로 등록하고 완제품 입고 확인 대기로 넘길까요?`, () => {
+                UIUtils.guardClick('ship-bypass-all', () => sweep({ all: true }));
+            });
+        });
+    }
+
+    // ── 완제품 입고 확인 ────────────────────────────────────────────
+    function listPendingReceipts() {
+        return (Storage.getAll(SI_STORE) || [])
+            .filter(r => r.receiptStatus === RECEIPT_PENDING && (r.result || '') === '합격')
+            .sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))
+                || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+    }
+    function _existingInbound(rec) {
+        const inv = Storage.getAll(PI_STORE) || [];
+        return inv.filter(d => d.id === 'pinv_' + rec.id
+            || String(d.inspectionId || '') === String(rec.id)
+            || (rec.standbyId && (d.type || '입고') === '입고'
+                && String(d.source || '') === '출하검사 합격'
+                && String(d.standbyId || '') === String(rec.standbyId)));
+    }
+
+    async function _doConfirm(rec) {
+        const fresh = Storage.getById(SI_STORE, rec.id);
+        if (!fresh || fresh.receiptStatus !== RECEIPT_PENDING) return 'skip';
+        if ((fresh.result || '') !== '합격') return 'skip';
+        const nowIso = new Date().toISOString();
+        const who = _userName();
+        const dup = _existingInbound(fresh);
+        let invId = dup.length ? dup[0].id : '';
+        if (!dup.length) {
+            const added = await Storage.add(PI_STORE, {
+                id: 'pinv_' + fresh.id,
+                date: UIUtils.today(),
+                carModel: fresh.carModel || '',
+                partName: fresh.partName || '',
+                color: fresh.color || '',
+                paintingDate: fresh.paintingDate || '',
+                lotNo: fresh.lotNo || '',
+                quantity: Number(fresh.lotSize) || 0,
+                type: '입고',
+                source: '출하검사 합격',
+                standbyId: fresh.standbyId || '',
+                inspectionId: fresh.id,
+                autoBypass: !!fresh.autoBypass,
+                receiptConfirmedBy: who,
+                receiptConfirmedAt: nowIso
+            });
+            invId = added && added.id ? added.id : 'pinv_' + fresh.id;
+        }
+        await Storage.update(SI_STORE, fresh.id, {
+            receiptStatus: RECEIPT_DONE,
+            receiptConfirmedBy: who,
+            receiptConfirmedAt: nowIso,
+            inventoryId: invId
+        });
+        return dup.length ? 'linked' : 'added';
+    }
+
+    function confirmReceipt(inspId) {
+        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 물류작업자 또는 관리자만 할 수 있습니다.', 'warning'); return; }
+        const rec = Storage.getById(SI_STORE, inspId);
+        if (!rec || rec.receiptStatus !== RECEIPT_PENDING) { UIUtils.toast('이미 처리되었거나 찾을 수 없는 건입니다.', 'warning'); _refreshReceiptViews(); return; }
+        const label = [rec.carModel, rec.partName, rec.color].filter(Boolean).join(' / ');
+        UIUtils.confirm(`[${label}] ${UIUtils.formatNumber(rec.lotSize || 0)} EA 를 완제품 창고에 입고 확인하시겠습니까? 품목·수량을 실물과 확인하세요.`, async () => {
+            if (_confirming.has(inspId)) return;
+            _confirming.add(inspId);
+            try {
+                const res = await _doConfirm(rec);
+                if (res === 'skip') UIUtils.toast('이미 처리된 건입니다.', 'warning');
+                else UIUtils.toast('완제품 창고 입고 확인 완료', 'success');
+            } catch (e) {
+                console.error('[ShippingBypass] 입고 확인 실패:', e);
+                UIUtils.toast('입고 확인에 실패했습니다: ' + (e && e.message ? e.message : '오류'), 'error');
+            } finally {
+                _confirming.delete(inspId);
+                _refreshReceiptViews();
+            }
+        });
+    }
+
+    function confirmAllReceipts() {
+        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 물류작업자 또는 관리자만 할 수 있습니다.', 'warning'); return; }
+        const rows = listPendingReceipts();
+        if (!rows.length) { UIUtils.toast('입고 확인 대기 품목이 없습니다.', 'info'); return; }
+        const total = rows.reduce((s, r) => s + (Number(r.lotSize) || 0), 0);
+        UIUtils.confirm(`입고 확인 대기 ${rows.length}건(총 ${UIUtils.formatNumber(total)} EA)을 모두 완제품 창고에 입고 확인하시겠습니까?`, async () => {
+            if (_confirming.has('*all')) return;
+            _confirming.add('*all');
+            let ok = 0;
+            try {
+                for (const r of rows) {
+                    if (_confirming.has(r.id)) continue;
+                    _confirming.add(r.id);
+                    try { if ((await _doConfirm(r)) !== 'skip') ok++; }
+                    catch (e) { console.error('[ShippingBypass] 입고 확인 실패:', r.id, e); }
+                    finally { _confirming.delete(r.id); }
+                }
+                UIUtils.toast(`완제품 창고 입고 확인 ${ok}건 완료`, ok ? 'success' : 'warning');
+            } finally {
+                _confirming.delete('*all');
+                _refreshReceiptViews();
+            }
+        });
+    }
+
+    // ── 화면 ────────────────────────────────────────────────────────
+    function renderReceiptCard(elId) {
+        const el = document.getElementById(elId || 'pwReceiptPending');
+        if (!el) return;
+        const rows = listPendingReceipts();
+        if (!rows.length) { el.innerHTML = ''; return; }
+        const can = canConfirmReceipt();
+        const total = rows.reduce((s, r) => s + (Number(r.lotSize) || 0), 0);
+        const td = 'white-space:nowrap;padding:6px 10px;';
+        el.innerHTML = `
+        <div class="card" style="margin-bottom:20px;border:2px solid var(--accent-orange);">
+            <div class="card-header" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h4 style="margin:0;display:flex;align-items:center;gap:6px;">
+                    <span class="material-symbols-outlined" style="color:var(--accent-orange);">assignment_turned_in</span>
+                    완제품 입고 확인 대기
+                    <span style="font-size:0.8rem;font-weight:500;color:var(--text-muted);">${rows.length}건 · ${UIUtils.formatNumber(total)} EA</span>
+                </h4>
+                <span style="font-size:0.78rem;color:var(--text-muted);">물류 담당자가 품목·수량을 확인한 뒤 입고 확인해야 재고에 반영됩니다.</span>
+                ${can ? `<button class="btn btn-sm btn-primary" style="margin-left:auto;"
+                    onclick="UIUtils.guardClick('pw-receipt-all', () => ShippingBypassModule.confirmAllReceipts(), event)">
+                    <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">done_all</span> 전체 입고 확인</button>`
+                    : `<span style="margin-left:auto;font-size:0.78rem;color:var(--accent-red);">입고 확인 권한: 물류작업자·관리자</span>`}
+            </div>
+            <div class="card-body" style="padding:0;">
+                <div class="data-table-wrapper">
+                    <table class="data-table" style="width:auto;min-width:100%;">
+                        <thead><tr>
+                            <th style="${td}">검사일</th><th style="${td}">구분</th><th style="${td}">차종</th>
+                            <th style="${td}">품명</th><th style="${td}">컬러</th><th style="${td}">사출 LOT</th>
+                            <th style="${td}text-align:right;">수량</th><th style="${td}">검사자</th><th style="${td}text-align:center;">입고</th>
+                        </tr></thead>
+                        <tbody>${rows.map(r => `
+                            <tr>
+                                <td style="${td}">${_esc(r.date || '-')}</td>
+                                <td style="${td}">${r.autoBypass
+                                    ? '<span class="badge badge-warning" title="출하검사 바이패스(임시) 자동 합격">자동(바이패스)</span>'
+                                    : '<span class="badge badge-success">출하검사 합격</span>'}</td>
+                                <td style="${td}">${_esc(r.carModel || '-')}</td>
+                                <td style="${td}"><strong>${_esc(r.partName || '-')}</strong></td>
+                                <td style="${td}">${_esc(r.color || '-')}</td>
+                                <td style="${td}font-family:monospace;font-size:0.82rem;">${_esc(r.injectionLot || r.lotNo || '-')}</td>
+                                <td style="${td}text-align:right;font-weight:700;">${UIUtils.formatNumber(r.lotSize || 0)}</td>
+                                <td style="${td}font-size:0.85rem;">${_esc(r.inspector || '-')}</td>
+                                <td style="${td}text-align:center;">${can
+                                    ? `<button class="btn btn-sm btn-primary" onclick="UIUtils.guardClick('pw-receipt-${_esc(r.id)}', () => ShippingBypassModule.confirmReceipt('${_esc(r.id)}'), event)">입고 확인</button>`
+                                    : '<span style="color:var(--text-muted);font-size:0.8rem;">대기</span>'}</td>
+                            </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    async function renderStandbyBar(elId) {
+        const el = document.getElementById(elId || 'ssBypassBar');
+        if (!el) return;
+        const cfg = await getConfig();
+        const on = cfg.enabled !== false;
+        const admin = _isAdmin();
+        const backlog = on ? listEligible('').length : 0;
+        const pending = listPendingReceipts().length;
+        el.innerHTML = `
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:16px;border-radius:10px;
+                    border:1.5px solid ${on ? 'var(--accent-orange)' : 'var(--border-color)'};background:var(--bg-secondary);">
+            <span class="material-symbols-outlined" style="color:${on ? 'var(--accent-orange)' : 'var(--text-muted)'};">${on ? 'fast_forward' : 'pause_circle'}</span>
+            <span style="font-weight:700;white-space:nowrap;">출하검사 바이패스(임시) ${on ? '사용 중' : '꺼짐'}</span>
+            <span style="font-size:0.8rem;color:var(--text-muted);">${on
+                ? '대기 품목은 외관·신뢰성 자동 합격 후 완제품 입고 확인 대기로 넘어갑니다.'
+                : '출하검사를 직접 등록합니다. 합격품은 완제품 입고 확인 대기로 넘어갑니다.'}</span>
+            ${pending ? `<button class="btn btn-sm btn-outline" onclick="Router.navigate('product-warehouse')">입고 확인 대기 ${pending}건</button>` : ''}
+            <span style="margin-left:auto;display:flex;gap:6px;">
+                ${on && backlog ? `<button class="btn btn-sm btn-primary" onclick="ShippingBypassModule.sweepAllBacklog()">대기 ${backlog}건 일괄 바이패스</button>` : ''}
+                ${admin ? `<button class="btn btn-sm ${on ? 'btn-danger' : 'btn-primary'}" onclick="UIUtils.guardClick('ship-bypass-toggle', () => ShippingBypassModule.setEnabled(${on ? 'false' : 'true'}), event)">${on ? '바이패스 끄기' : '바이패스 켜기'}</button>` : ''}
+            </span>
+        </div>`;
+    }
+
+    function _refreshStandbyPage() {
+        if (typeof ShippingStandbyModule === 'undefined') return;
+        if (document.getElementById('ssWaitingBody')) {
+            try { ShippingStandbyModule.loadData(); ShippingStandbyModule.loadHistory(); } catch (e) { /* ignore */ }
+        }
+        if (document.getElementById('pwReceiptPending')) renderReceiptCard('pwReceiptPending');
+    }
+    function _refreshReceiptViews() {
+        if (document.getElementById('pwReceiptPending')) {
+            renderReceiptCard('pwReceiptPending');
+            if (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.loadData) {
+                try { ProductWarehouseModule.loadData(); } catch (e) { /* ignore */ }
+            }
+        }
+        if (document.getElementById('ssBypassBar')) renderStandbyBar('ssBypassBar');
+    }
+
+    return {
+        RECEIPT_PENDING, RECEIPT_DONE, BYPASS_INSPECTOR,
+        getConfig, isEnabled, setEnabled,
+        listEligible, sweep, sweepSoon, sweepAllBacklog,
+        canConfirmReceipt, listPendingReceipts, confirmReceipt, confirmAllReceipts,
+        renderReceiptCard, renderStandbyBar
     };
 })();

@@ -16171,6 +16171,8 @@ const PaintingInspectionModule = (function() {
                 status       : '대기',
                 isPartialSource: isPartial // ✓ Case 1: 부분 검사에서 나온 출하검사임을 표시
             });
+            // 출하검사 바이패스(임시): 외관·신뢰성 자동 합격 → 완제품 입고 확인 대기
+            if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
         }
 
         // 모달 제거 후 도장 검사 페이지로 복귀
@@ -18058,6 +18060,7 @@ const PaintingOutgoingModule = (function() {
             status: '대기',
             source: '도장품 출고'
         });
+        if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
 
         await Storage.add(STORE, data);
         UIUtils.closeModal();

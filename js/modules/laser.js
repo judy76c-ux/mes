@@ -517,11 +517,67 @@ var LaserWorkModule = (function() {
         return Number(m[1]) * 60 + Number(m[2]);
     }
 
+    function updateHourlyStandardQtyDisplay(spec) {
+        const displayEl = document.getElementById('lwHourlyStandardQty');
+        if (!displayEl) return;
+
+        const cycleSeconds = _laserCycleSeconds(spec);
+        const cvt = Number(spec && spec.cvt) || 0;
+        if (cycleSeconds <= 0 || cvt <= 0) {
+            displayEl.textContent = '';
+            return;
+        }
+
+        const hourlyQty = Math.round((3600 / cycleSeconds) * cvt);
+        displayEl.textContent = `시간당 표준수량: ${UIUtils.formatNumber(hourlyQty)}개`;
+    }
+
     function _minutesToTime(total) {
         const mins = ((Math.round(Number(total) || 0) % 1440) + 1440) % 1440;
         const h = String(Math.floor(mins / 60)).padStart(2, '0');
         const m = String(mins % 60).padStart(2, '0');
         return `${h}:${m}`;
+    }
+
+    // 레이저 표준 완료시간 계산에서 제외하는 점심·석식 시간
+    const LASER_BREAKS = [
+        { s: 12 * 60 + 30, e: 13 * 60 + 30 }, // 점심 12:30~13:30
+        { s: 17 * 60 + 30, e: 18 * 60 }        // 석식 17:30~18:00
+    ];
+
+    function _addLaserWorkingMinutes(startMin, workMinutes) {
+        let cursor = Number(startMin) || 0;
+        let remaining = Math.max(0, Number(workMinutes) || 0);
+        let guard = 0;
+
+        while (remaining > 0 && guard++ < 32) {
+            const dayStart = Math.floor(cursor / 1440) * 1440;
+            const dayMinute = cursor - dayStart;
+            const nextBreak = LASER_BREAKS.find(b => b.e > dayMinute);
+
+            if (!nextBreak) {
+                cursor += remaining;
+                remaining = 0;
+                break;
+            }
+
+            const breakStart = dayStart + nextBreak.s;
+            const breakEnd = dayStart + nextBreak.e;
+            if (cursor >= breakStart) {
+                cursor = breakEnd;
+                continue;
+            }
+
+            const available = breakStart - cursor;
+            if (remaining <= available) {
+                cursor += remaining;
+                remaining = 0;
+            } else {
+                remaining -= available;
+                cursor = breakEnd;
+            }
+        }
+        return cursor;
     }
 
     function _fmtProgramDateYYMMDD(dateValue) {
@@ -596,8 +652,10 @@ var LaserWorkModule = (function() {
             return;
         }
         const graceMin = OVERTIME_GRACE_MINUTES;
-        const standardEnd = _minutesToTime(startMin + estimateMin);
-        const graceEnd = _minutesToTime(startMin + estimateMin + graceMin);
+        const standardEndMin = _addLaserWorkingMinutes(startMin, estimateMin);
+        const graceEndMin = _addLaserWorkingMinutes(standardEndMin, graceMin);
+        const standardEnd = _minutesToTime(standardEndMin);
+        const graceEnd = _minutesToTime(graceEndMin);
         endEl.dataset.standardEnd = standardEnd;
         endEl.dataset.graceEnd = graceEnd;
         endEl.dataset.graceMinutes = String(graceMin);
@@ -607,7 +665,7 @@ var LaserWorkModule = (function() {
             endEl.dataset.standardAuto = '1';
         }
         if (hintEl) {
-            hintEl.textContent = `표준 완료시간은 ${standardEnd} 입니다 (${graceMin}분 여유 → ${graceEnd}까지 지연 사유 없음)`;
+            hintEl.textContent = `표준 완료시간은 ${standardEnd} 입니다 (점심·석식 제외, ${graceMin}분 여유 → ${graceEnd}까지 지연 사유 없음)`;
         }
         updateOvertimeReasonVisibility();
     }
@@ -700,9 +758,11 @@ var LaserWorkModule = (function() {
             detail.innerHTML = `CT: 각인 <strong>${UIUtils.formatNumber(ct)}</strong> + 지그 <strong>${UIUtils.formatNumber(jig)}</strong> = <strong>${UIUtils.formatNumber(cycle)} sec</strong>${baseNote} / CVT <strong>${UIUtils.formatNumber(cvt)}개</strong> /
                 예상 작업 소요시간 <strong style="color:var(--accent-blue);">${_fmtLaserMinutes(totalSec / 60)}</strong>
                 <span style="color:var(--text-muted);">(${UIUtils.formatNumber(qty)} / ${UIUtils.formatNumber(cvt)} × ${UIUtils.formatNumber(cycle)} sec)</span>`;
+            updateHourlyStandardQtyDisplay(spec);
             updateStandardEndTime(false);
             return;
         }
+        updateHourlyStandardQtyDisplay(spec);
         detail.textContent = spec.cvt
             ? `제품 기초 레이져 공정 CVT ${spec.cvt}개 (각인 시간을 입력하세요)`
             : (spec.foundProduct ? '제품기초 레이져공정 CVT 미등록' : '제품기초 제품 매칭 실패');
@@ -1545,6 +1605,7 @@ var LaserWorkModule = (function() {
                 <div class="form-group" style="margin:0;">
                     <label class="form-label">완료 시간 <span style="color:var(--accent-red)">*</span></label>
                     <input type="time" class="form-input" id="lwEndTime" value="${d.endTime || ''}" oninput="LaserWorkModule.markEndTimeManual()">
+                    <div id="lwHourlyStandardQty" style="font-size:0.78rem;color:var(--accent-blue);font-weight:700;margin-top:3px;line-height:1.25;"></div>
                     <div id="lwStandardEndHint" style="font-size:0.72rem;color:var(--text-muted);margin-top:3px;line-height:1.25;"></div>
                 </div>
                 ${isEditMode ? `<div class="form-group" style="margin:0;">
@@ -5674,6 +5735,8 @@ var LaserInspectionModule = (function() {
                     status: '대기'
                 });
                 UIUtils.toast('포장수량이 생겨 출하검사 대기에 등록했습니다.', 'success');
+                // 출하검사 바이패스(임시): 외관·신뢰성 자동 합격 → 완제품 입고 확인 대기
+                if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
             }
             return;
         }
@@ -5823,6 +5886,8 @@ var LaserInspectionModule = (function() {
                     customer     : _prod ? (_prod.customer || '') : '',
                     status       : '대기'
                 });
+                // 출하검사 바이패스(임시): 외관·신뢰성 자동 합격 → 완제품 입고 확인 대기
+                if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
             }
         }
         try {
