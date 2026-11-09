@@ -7,6 +7,9 @@
  *   - usages[]: paintName, role, residualUseG, warehouseUseG, usageG
  * 개당 사용량: 생산수량이 있는 배합 기록만으로 (사용량 합 ÷ 생산수량 합) 가중 평균
  * 경화제·희석제는 기본 제외(배합 이력 화면과 동일 기준), 옵션으로 포함 가능
+ * 하도/상도/클리어 판별: ① usage.paintSpec(Primer=하도, Color=상도, Clear=클리어)
+ *   ② 도료명 표기 '(하도)'/'(상도)'/CLEAR·클리어 ③ 도료 마스터 paintSpec(공용 제외) ④ 미분류
+ *   (도료 마스터의 '공용' 도료는 배합 건마다 쓰인 공정이 다르므로 usage 값이 우선)
  */
 var PaintUsageAnalysisModule = (function () {
     const DOC_KIND = 'paint_mix';
@@ -15,8 +18,10 @@ var PaintUsageAnalysisModule = (function () {
     const _lineColor = l => LINE_COLORS[l] || '#94a3b8';
     const _lineLabel = l => (l === NO_LINE ? NO_LINE : l + ' 라인');
     const _lineOrder = l => (l === 'A' ? 0 : l === 'B' ? 1 : 2);
+    const COATS = ['하도', '상도', '클리어', '미분류'];
+    const COAT_COLORS = { '하도': '#d97706', '상도': '#2563eb', '클리어': '#0891b2', '미분류': '#94a3b8' };
+    const MIN_SAMPLES = 3;   // 기준 설정용 최소 표본(배합 건수)
 
-    let _charts = {};
     let _last = null;   // 마지막 집계 결과 (CSV 내보내기용)
 
     const _esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -36,12 +41,36 @@ var PaintUsageAnalysisModule = (function () {
         if (Number.isFinite(r) || Number.isFinite(w)) return (Number(u.residualUseG) || 0) + (Number(u.warehouseUseG) || 0);
         return Number(u.usageG) || 0;
     }
+    function _specToCoat(v) {
+        const t = String(v || '').trim().toLowerCase();
+        if (!t) return '';
+        if (t === 'primer' || t.includes('하도') || t.includes('primer')) return '하도';
+        if (t === 'clear' || t.includes('클리어') || t.includes('clear')) return '클리어';
+        if (t === 'color' || t === 'base' || t.includes('상도') || t.includes('color')) return '상도';
+        return '';
+    }
+    /** 사용 내역의 도장 구분 (하도/상도/클리어/미분류) */
+    function _coatOf(u, matMap) {
+        const bySpec = _specToCoat(u.paintSpec);
+        if (bySpec) return bySpec;
+        const name = String(u.paintName || '');
+        if (/\(\s*하도\s*\)|하도/.test(name)) return '하도';
+        if (/\(\s*상도\s*\)|상도/.test(name)) return '상도';
+        if (/clear|클리어/i.test(name)) return '클리어';
+        const mat = matMap && u.materialId ? matMap.get(u.materialId) : null;
+        const byMat = mat ? _specToCoat(mat.paintSpec) : '';
+        return byMat || '미분류';
+    }
+    function _median(arr) {
+        if (!arr.length) return null;
+        const a = arr.slice().sort((x, y) => x - y), h = Math.floor(a.length / 2);
+        return a.length % 2 ? a[h] : (a[h - 1] + a[h]) / 2;
+    }
     function _isSubRole(u) { return u.role === '경화제' || u.role === '희석제'; }
     function _dateOf(m) { return String(m.date || '').split(' ')[0].split('T')[0]; }
 
     /* ───────────── 화면 ───────────── */
     function render(container) {
-        _destroyCharts();
         const mixes = _mixes();
         const cars = [...new Set(mixes.map(m => String(m.carModel || '').trim()).filter(Boolean))];
         const carList = (UIUtils.sortCarModels ? UIUtils.sortCarModels(cars) : cars.sort());
@@ -79,16 +108,8 @@ var PaintUsageAnalysisModule = (function () {
             <div style="font-size:0.78rem;color:var(--text-muted);margin:-6px 0 12px;">
                 근거: 배합작업 도료사용 등록 기록 · 사용량 = 잔량 사용 + 창고 출고 사용(g) · 개당 평균 = 생산수량이 있는 배합 기록의 사용량 합 ÷ 생산수량 합
             </div>
+            <div id="puaCoatStd" style="margin-bottom:14px;"></div>
             <div class="stat-cards" id="puaStats" style="margin-bottom:14px;"></div>
-
-            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin-bottom:14px;">
-                ${_chartCard('puaChartCar', 'directions_car', '차종별 평균 사용량')}
-                ${_chartCard('puaChartLine', 'linear_scale', '라인별 평균 사용량')}
-            </div>
-            <div class="card" style="margin-bottom:14px;">
-                <div class="card-header"><h4><span class="material-symbols-outlined">category</span> 품목별 개당 사용량 (상위 15)</h4></div>
-                <div class="card-body"><div style="position:relative;height:380px;"><canvas id="puaChartItem"></canvas></div></div>
-            </div>
 
             <div id="puaTables"></div>
         </div>`;
@@ -97,11 +118,6 @@ var PaintUsageAnalysisModule = (function () {
             if (el) el.addEventListener('change', refresh);
         });
         refresh();
-    }
-
-    function _chartCard(id, icon, title) {
-        return `<div class="card"><div class="card-header"><h4><span class="material-symbols-outlined">${icon}</span> ${title}</h4></div>
-            <div class="card-body"><div style="position:relative;height:280px;"><canvas id="${id}"></canvas></div></div></div>`;
     }
 
     /* ───────────── 집계 ───────────── */
@@ -115,6 +131,7 @@ var PaintUsageAnalysisModule = (function () {
 
     function _collect(f) {
         const workStore = _store('PAINTING_WORK');
+        const matMap = new Map((Storage.getAll(_store('PAINT_MATERIALS')) || []).map(x => [x.id, x]));
         const rows = [];
         _mixes().forEach(m => {
             const date = _dateOf(m);
@@ -128,7 +145,7 @@ var PaintUsageAnalysisModule = (function () {
             const usages = (m.usages || [])
                 .filter(u => f.includeSub || !_isSubRole(u))
                 .filter(u => !f.paint || String(u.paintName || '').trim() === f.paint)
-                .map(u => ({ paintName: String(u.paintName || '').trim() || '(미지정)', role: u.role || '', g: _usageG(u) }))
+                .map(u => ({ paintName: String(u.paintName || '').trim() || '(미지정)', role: u.role || '', coat: _coatOf(u, matMap), g: _usageG(u) }))
                 .filter(u => u.g > 0);
             const totalG = usages.reduce((s, u) => s + u.g, 0);
             if (totalG <= 0) return;
@@ -163,9 +180,9 @@ var PaintUsageAnalysisModule = (function () {
     function _paintGroup(rows) {
         const map = new Map();
         rows.forEach(r => r.usages.forEach(u => {
-            const k = u.paintName + '|' + u.role;
+            const k = u.paintName + '|' + u.role + '|' + u.coat;
             let g = map.get(k);
-            if (!g) { g = { key: k, label: u.paintName, role: u.role, count: 0, totalG: 0, qty: 0, gWithQty: 0 }; map.set(k, g); }
+            if (!g) { g = { key: k, label: u.paintName, role: u.role, coat: u.coat, count: 0, totalG: 0, qty: 0, gWithQty: 0 }; map.set(k, g); }
             g.count++;
             g.totalG += u.g;
             if (r.qty > 0) { g.qty += r.qty; g.gWithQty += u.g; }
@@ -176,23 +193,90 @@ var PaintUsageAnalysisModule = (function () {
         })).sort((a, b) => b.totalG - a.totalG);
     }
 
+    /** 품목(라인+차종+품명+컬러) × 도장 구분(하도/상도/클리어) 사용 기준 집계
+     *  개당 평균 = Σ사용량 ÷ Σ생산수량 (생산수량 있는 건만), 최소·중앙·최대 = 배합 건별 개당 사용량 */
+    function _coatStd(rows) {
+        const map = new Map();
+        rows.forEach(r => {
+            const key = [r.line, r.car, r.part, r.color].join('|');
+            let it = map.get(key);
+            if (!it) { it = { key, label: { line: r.line, car: r.car, part: r.part, color: r.color }, coats: {} }; map.set(key, it); }
+            const byCoat = {};
+            r.usages.forEach(u => { byCoat[u.coat] = (byCoat[u.coat] || 0) + u.g; });
+            Object.keys(byCoat).forEach(c => {
+                const g = byCoat[c];
+                if (!(g > 0)) return;
+                const st = it.coats[c] || (it.coats[c] = { count: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] });
+                st.count++;
+                st.totalG += g;
+                if (r.qty > 0) { st.qty += r.qty; st.gWithQty += g; st.perEaList.push(g / r.qty); }
+            });
+        });
+        // 라인 × 구분 소계 — 생산수량은 해당 구분이 쓰인 배합 건마다 1회만 더한다 (하도·상도 중복 합산 없음)
+        const lineCoat = new Map();
+        rows.forEach(r => {
+            const byCoat = {};
+            r.usages.forEach(u => { byCoat[u.coat] = (byCoat[u.coat] || 0) + u.g; });
+            Object.keys(byCoat).forEach(c => {
+                const g = byCoat[c];
+                if (!(g > 0)) return;
+                const k = r.line + '|' + c;
+                const st = lineCoat.get(k) || { line: r.line, coat: c, count: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] };
+                lineCoat.set(k, st);
+                st.count++;
+                st.totalG += g;
+                if (r.qty > 0) { st.qty += r.qty; st.gWithQty += g; st.perEaList.push(g / r.qty); }
+            });
+        });
+        const _fin = st => {
+            st.avgPerMix = st.count ? st.totalG / st.count : 0;
+            st.perEa = st.qty ? st.gWithQty / st.qty : null;
+            st.min = st.perEaList.length ? Math.min(...st.perEaList) : null;
+            st.max = st.perEaList.length ? Math.max(...st.perEaList) : null;
+            st.median = _median(st.perEaList);
+            st.lowSample = st.count < MIN_SAMPLES;
+        };
+        lineCoat.forEach(_fin);
+        const items = [...map.values()];
+        items.forEach(it => Object.values(it.coats).forEach(st => {
+            _fin(st);
+        }));
+        items.sort((a, b) => _lineOrder(a.label.line) - _lineOrder(b.label.line)
+            || a.label.car.localeCompare(b.label.car, 'ko')
+            || a.label.part.localeCompare(b.label.part, 'ko')
+            || a.label.color.localeCompare(b.label.color, 'ko'));
+        // 차종 × 구분 — 라인 × 구분과 같은 방식 (생산수량은 배합 건마다 1회)
+        const carCoat = new Map();
+        rows.forEach(r => {
+            const byCoat = {};
+            r.usages.forEach(u => { byCoat[u.coat] = (byCoat[u.coat] || 0) + u.g; });
+            Object.keys(byCoat).forEach(c => {
+                const g = byCoat[c];
+                if (!(g > 0)) return;
+                const k = r.car + '|' + c;
+                const st = carCoat.get(k) || { car: r.car, coat: c, count: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] };
+                carCoat.set(k, st);
+                st.count++;
+                st.totalG += g;
+                if (r.qty > 0) { st.qty += r.qty; st.gWithQty += g; st.perEaList.push(g / r.qty); }
+            });
+        });
+        carCoat.forEach(_fin);
+        const coats = COATS.filter(c => items.some(it => it.coats[c]));
+        return { items, coats, lineCoat, carCoat };
+    }
+
     function refresh() {
         const f = _filters();
         const rows = _collect(f);
         const byCar = _group(rows, r => r.car).sort((a, b) => b.totalG - a.totalG);
         const byLine = _group(rows, r => r.line).sort((a, b) => _lineOrder(a.key) - _lineOrder(b.key));
-        // 품목 = 라인 + 차종 + 품명 + 컬러 (같은 품목도 A/B 라인은 별도 행)
-        const byItem = _group(rows, r => [r.line, r.car, r.part, r.color].join('|'),
-            r => ({ line: r.line, car: r.car, part: r.part, color: r.color }))
-            .sort((a, b) => _lineOrder(a.label.line) - _lineOrder(b.label.line)
-                || a.label.car.localeCompare(b.label.car, 'ko')
-                || a.label.part.localeCompare(b.label.part, 'ko')
-                || a.label.color.localeCompare(b.label.color, 'ko'));
         const byPaint = _paintGroup(rows);
-        _last = { f, rows, byCar, byLine, byItem, byPaint };
+        const coatStd = _coatStd(rows);
+        _last = { f, rows, byCar, byLine, byPaint, coatStd };
+        _renderCoatStd(coatStd, rows, byLine);
 
         _renderStats(rows);
-        _renderCharts(_last);
         _renderTables(_last);
     }
 
@@ -210,65 +294,6 @@ var PaintUsageAnalysisModule = (function () {
             <div class="stat-card purple"><div class="stat-card-value">${rows.length ? _fmt(totalG / rows.length) : 0}g</div><div class="stat-card-label">배합 1회 평균</div></div>
             <div class="stat-card orange"><div class="stat-card-value">${qty ? _fmt2(gq / qty) : '-'}g</div><div class="stat-card-label">생산 개당 평균 (${UIUtils.formatNumber(qty)}ea)</div></div>
             <div class="stat-card blue"><div class="stat-card-value">${days ? _fmt(totalG / days / 1000) : 0}kg</div><div class="stat-card-label">작업일 평균 (${days}일)</div></div>`;
-    }
-
-    /* ───────────── 차트 ───────────── */
-    function _destroyCharts() {
-        Object.keys(_charts).forEach(k => { try { _charts[k] && _charts[k].destroy(); } catch (e) { /* 무시 */ } });
-        _charts = {};
-    }
-
-    function _mk(id, config) {
-        if (_charts[id]) { try { _charts[id].destroy(); } catch (e) { /* 무시 */ } delete _charts[id]; }
-        const el = document.getElementById(id);
-        if (!el || typeof Chart === 'undefined') return;
-        _charts[id] = new Chart(el, config);
-    }
-
-    function _dualCfg(labels, barLabel, barData, lineLabel, lineData, barColor) {
-        return {
-            type: 'bar',
-            data: {
-                labels,
-                datasets: [
-                    { type: 'bar', label: barLabel, data: barData, backgroundColor: barColor || '#3b82f6', yAxisID: 'y', order: 2 },
-                    { type: 'line', label: lineLabel, data: lineData, borderColor: '#f59e0b', backgroundColor: '#f59e0b', yAxisID: 'y1', tension: 0.3, spanGaps: true, order: 1 }
-                ]
-            },
-            options: {
-                responsive: true, maintainAspectRatio: false,
-                interaction: { mode: 'index', intersect: false },
-                plugins: { legend: { position: 'top' } },
-                scales: {
-                    y: { beginAtZero: true, title: { display: true, text: barLabel } },
-                    y1: { beginAtZero: true, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: lineLabel } }
-                }
-            }
-        };
-    }
-
-    const _r1 = v => (v == null ? null : Math.round(v * 10) / 10);
-    const _r2 = v => (v == null ? null : Math.round(v * 100) / 100);
-
-    function _renderCharts(d) {
-        _mk('puaChartCar', _dualCfg(d.byCar.map(g => g.label), '배합 1회 평균(g)', d.byCar.map(g => _r1(g.avgPerMix)),
-            '개당 평균(g/ea)', d.byCar.map(g => _r2(g.perEa)), '#3b82f6'));
-        _mk('puaChartLine', _dualCfg(d.byLine.map(g => _lineLabel(g.label)), '배합 1회 평균(g)', d.byLine.map(g => _r1(g.avgPerMix)),
-            '개당 평균(g/ea)', d.byLine.map(g => _r2(g.perEa)), '#10b981'));
-
-        const items = d.byItem.filter(g => g.perEa != null).sort((a, b) => b.perEa - a.perEa).slice(0, 15);
-        _mk('puaChartItem', {
-            type: 'bar',
-            data: {
-                labels: items.map(g => `[${g.label.line}] ${g.label.car} ${g.label.part}${g.label.color ? ' ' + g.label.color : ''}`),
-                datasets: [{ label: '개당 평균(g/ea)', data: items.map(g => _r2(g.perEa)), backgroundColor: items.map(g => _lineColor(g.label.line)) }]
-            },
-            options: {
-                indexAxis: 'y', responsive: true, maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: { x: { beginAtZero: true, title: { display: true, text: 'g/ea' } } }
-            }
-        });
     }
 
     /* ───────────── 표 ───────────── */
@@ -299,36 +324,129 @@ var PaintUsageAnalysisModule = (function () {
     function _renderTables(d) {
         const el = document.getElementById('puaTables');
         if (!el) return;
-        const simple = (list, labelHead, labelFn) => list.map(g =>
-            `<tr><td style="${TD}font-weight:600;">${_esc(labelFn ? labelFn(g) : g.label)}</td>${_metricCells(g)}</tr>`).join('');
-
-        // 품목별: 라인별로 묶고 각 라인 끝에 소계 행
-        const lineTotals = new Map(d.byLine.map(g => [g.key, g]));
-        let itemRows = '';
-        d.byItem.forEach((g, i) => {
-            const ln = g.label.line;
-            itemRows += `<tr>
-            <td style="${TD}font-weight:700;color:${_lineColor(ln)};">${_esc(ln)}</td>
-            <td style="${TD}font-weight:600;">${_esc(g.label.car)}</td>
-            <td style="${TD}">${_esc(g.label.part)}</td>
-            <td style="${TD}">${_esc(g.label.color || '-')}</td>${_metricCells(g)}</tr>`;
-            const next = d.byItem[i + 1];
-            if ((!next || next.label.line !== ln) && lineTotals.has(ln)) {
-                itemRows += `<tr style="background:var(--bg-secondary);border-bottom:2px solid var(--border-color);">
-            <td colspan="4" style="${TD}font-weight:700;">${_esc(_lineLabel(ln))} 소계</td>${_metricCells(lineTotals.get(ln))}</tr>`;
-            }
-        });
+        const cs = d.coatStd;
+        // 그룹(차종/라인) 안에서 구분별 행 + 합계 행. 합계의 생산수량은 배합 건마다 1회만 더한 값(그룹 전체 집계)
+        const coatRows = (list, coatMap, labelFn, colorFn) => list.map(g => {
+            const sts = cs.coats.map(c => coatMap.get(g.key + '|' + c)).filter(Boolean);
+            const rs = ` rowspan="${sts.length + 1}"`;
+            const color = colorFn ? colorFn(g) : 'inherit';
+            return sts.map((st, i) => `<tr>` +
+                (i === 0 ? `<td${rs} style="${TD}font-weight:700;vertical-align:middle;color:${color};border-bottom:2px solid var(--border-color);">${_esc(labelFn ? labelFn(g) : g.label)}</td>` : '') +
+                `<td style="${TD}">${_coatBadge(st.coat)}</td>${_coatCells(st, st.coat, false)}</tr>`).join('') +
+                `<tr style="background:var(--bg-secondary);border-bottom:2px solid var(--border-color);">` +
+                (sts.length ? '' : `<td style="${TD}font-weight:700;color:${color};">${_esc(labelFn ? labelFn(g) : g.label)}</td>`) +
+                `<td style="${TD}font-weight:700;">합계</td>${_totalCells(g)}</tr>`;
+        }).join('');
+        const GROUP_TH = (h) => `<th style="${TH}">${h}</th><th style="${TH}">구분</th>${COAT_TH}`;
 
         const paintRows = d.byPaint.map(g => `<tr>
             <td style="${TD}font-weight:600;">${_esc(g.label)}</td>
+            <td style="${TD}font-weight:600;color:${COAT_COLORS[g.coat] || 'inherit'};">${_esc(g.coat)}</td>
             <td style="${TD}">${_esc(g.role || '-')}</td>${_metricCells(g)}</tr>`).join('');
 
         el.innerHTML =
-            _tableCard('directions_car', '차종별 사용 평균', `<th style="${TH}">차종</th>${METRIC_TH}`, simple(d.byCar), 6) +
-            _tableCard('linear_scale', '라인별 사용 평균', `<th style="${TH}">라인</th>${METRIC_TH}`,
-                simple(d.byLine, '', g => _lineLabel(g.label)), 6) +
-            _tableCard('category', '품목별 사용 평균 (라인별)', `<th style="${TH}">라인</th><th style="${TH}">차종</th><th style="${TH}">품명</th><th style="${TH}">컬러</th>${METRIC_TH}`, itemRows, 9) +
-            _tableCard('format_color_fill', '도료별 사용 평균', `<th style="${TH}">도료</th><th style="${TH}">구분</th>${METRIC_TH}`, paintRows, 7);
+            _tableCard('directions_car', '차종별 사용 평균 (하도·상도)', GROUP_TH('차종'), coatRows(d.byCar, cs.carCoat), 10) +
+            _tableCard('linear_scale', '라인별 사용 평균 (하도·상도)', GROUP_TH('라인'),
+                coatRows(d.byLine, cs.lineCoat, g => _lineLabel(g.label), g => _lineColor(g.key)), 10) +
+            _tableCard('format_color_fill', '도료별 사용 평균', `<th style="${TH}">도료</th><th style="${TH}">도장 구분</th><th style="${TH}">역할</th>${METRIC_TH}`, paintRows, 8);
+    }
+
+    /* ───────────── 품목별 하도·상도 사용 기준 (주요 섹션) ─────────────
+     * 행: 라인 → 차종 → 품명 → 컬러 → 구분(하도/상도/클리어). 라인 끝에 구분별 소계 + 라인 합계 */
+    function _coatCells(st, c, strong) {
+        const low = st.lowSample ? ` <span style="font-size:0.7rem;font-weight:600;color:#b45309;background:#fef3c7;border-radius:4px;padding:1px 5px;">표본 부족</span>` : '';
+        return `<td style="${TDR}">${UIUtils.formatNumber(st.count)}</td>
+            <td style="${TDR}${strong ? 'font-weight:700;' : ''}">${_fmt(st.totalG)}</td>
+            <td style="${TDR}">${_fmt(st.avgPerMix)}</td>
+            <td style="${TDR}">${st.qty ? UIUtils.formatNumber(st.qty) : '-'}</td>
+            <td style="${TDR}font-weight:700;color:${st.lowSample ? 'var(--text-muted)' : COAT_COLORS[c] || 'inherit'};">${st.perEa != null ? _fmt2(st.perEa) : '-'}${low}</td>
+            <td style="${TDR}">${_fmt2(st.min)}</td>
+            <td style="${TDR}">${_fmt2(st.median)}</td>
+            <td style="${TDR}">${_fmt2(st.max)}</td>`;
+    }
+
+    const _coatBadge = c => `<span style="display:inline-block;font-weight:700;color:#fff;background:${COAT_COLORS[c] || '#94a3b8'};border-radius:4px;padding:1px 8px;">${c}</span>`;
+    function _totalCells(g) {
+        return `<td style="${TDR}">${UIUtils.formatNumber(g.count)}</td>
+            <td style="${TDR}font-weight:700;">${_fmt(g.totalG)}</td>
+            <td style="${TDR}">${_fmt(g.avgPerMix)}</td>
+            <td style="${TDR}">${g.qty ? UIUtils.formatNumber(g.qty) : '-'}</td>
+            <td style="${TDR}font-weight:700;">${g.perEa != null ? _fmt2(g.perEa) : '-'}</td>
+            <td style="${TDR}color:var(--text-muted);">-</td><td style="${TDR}color:var(--text-muted);">-</td><td style="${TDR}color:var(--text-muted);">-</td>`;
+    }
+    const COAT_TH = ['배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소', '중앙값', '최대']
+        .map(h => `<th style="${TH}text-align:right;">${h}</th>`).join('');
+
+    /** 라인 1개 분량의 품목×구분 기준 표 (라인 열 없음, 끝에 구분별 소계 + 합계) */
+    function _coatStdLineTable(ln, items, d, lineTotal) {
+        const PART = 'white-space:normal;word-break:keep-all;min-width:9em;max-width:16em;padding:6px 8px;';
+        const head = `<th style="${TH}">차종</th><th style="white-space:nowrap;padding:8px;min-width:9em;">품명</th><th style="${TH}">컬러</th><th style="${TH}">구분</th>${COAT_TH}`;
+        let body = '';
+        items.forEach(it => {
+            const cs = d.coats.filter(c => it.coats[c]);
+            cs.forEach((c, ci) => {
+                const rs = ` rowspan="${cs.length}"`;
+                body += `<tr${ci === cs.length - 1 ? ' style="border-bottom:2px solid var(--border-color);"' : ''}>` +
+                    (ci === 0 ? `<td${rs} style="${TD}font-weight:600;vertical-align:middle;">${_esc(it.label.car)}</td>
+                        <td${rs} style="${PART}vertical-align:middle;">${_esc(it.label.part)}</td>
+                        <td${rs} style="${TD}vertical-align:middle;">${_esc(it.label.color || '-')}</td>` : '') +
+                    `<td style="${TD}">${_coatBadge(c)}</td>${_coatCells(it.coats[c], c, false)}</tr>`;
+            });
+        });
+        const subs = d.coats.map(c => d.lineCoat.get(ln + '|' + c)).filter(Boolean);
+        subs.forEach((st, si) => {
+            body += `<tr style="background:var(--bg-secondary);">` +
+                (si === 0 ? `<td colspan="3" rowspan="${subs.length + (lineTotal ? 1 : 0)}" style="${TD}font-weight:700;vertical-align:middle;color:${_lineColor(ln)};">${_esc(_lineLabel(ln))} 소계</td>` : '') +
+                `<td style="${TD}">${_coatBadge(st.coat)}</td>${_coatCells(st, st.coat, true)}</tr>`;
+        });
+        if (lineTotal) {
+            body += `<tr style="background:var(--bg-secondary);border-bottom:3px solid var(--border-color);">` +
+                (subs.length ? '' : `<td colspan="3" style="${TD}font-weight:700;">${_esc(_lineLabel(ln))}</td>`) +
+                `<td style="${TD}font-weight:700;">합계</td>${_totalCells(lineTotal)}</tr>`;
+        }
+        const empty = `<tr><td colspan="12" style="text-align:center;padding:24px;color:var(--text-muted);">데이터가 없습니다.</td></tr>`;
+        return `<div class="pua-std-pane" style="min-width:0;border:1px solid var(--border-color);border-radius:10px;overflow:hidden;">
+            <div style="padding:8px 12px;font-weight:800;color:#fff;background:${_lineColor(ln)};">${_esc(_lineLabel(ln))}</div>
+            <div class="data-table-wrapper" style="overflow:auto;max-height:75vh;">
+                <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
+                    <thead style="position:sticky;top:0;z-index:1;background:var(--bg-primary, #fff);"><tr>${head}</tr></thead>
+                    <tbody>${items.length ? body : empty}</tbody>
+                </table></div></div>`;
+    }
+
+    function _renderCoatStd(d, rows, byLine) {
+        const el = document.getElementById('puaCoatStd');
+        if (!el) return;
+        const unclassified = rows.reduce((n, r) => n + r.usages.filter(u => u.coat === '미분류').length, 0);
+        const lineTotals = new Map((byLine || []).map(g => [g.key, g]));
+        const itemsOf = ln => d.items.filter(it => it.label.line === ln);
+        const note = `개당 평균 = 구분별 사용량 합 ÷ 생산수량 합 · 최소/중앙값/최대 = 배합 건별 개당 사용량(g/개) · 배합 ${MIN_SAMPLES}건 미만은 '표본 부족'` +
+            ` · 합계의 생산수량은 배합 건마다 한 번만 더함(하도·상도 중복 합산 없음)` +
+            ` · 구분 판별: 배합 기록의 도료 사양(Primer=하도, Color=상도, Clear=클리어) → 도료명 → 도료 마스터` +
+            (unclassified ? ` · <strong style="color:#b45309;">미분류 사용 내역 ${unclassified}건</strong>` : '');
+        // 생산수량 입력 오류 의심(배합 1건 100만 개 초과) — 개당 사용량을 왜곡하므로 화면에 알린다 (계산에서 임의 제외하지 않음)
+        const suspect = rows.filter(r => r.qty > 1000000);
+        const warn = suspect.length ? `<div style="margin:8px 14px 0;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:0.8rem;">
+                <strong>생산수량 확인 필요 ${suspect.length}건</strong> — 개당 사용량이 0에 가깝게 왜곡됩니다. 해당 도장 작업일지의 생산수량을 확인하세요:
+                ${suspect.map(r => `${_esc(r.date)} ${_esc(r.line)}라인 ${_esc(r.car)} ${_esc(r.part)} ${_esc(r.color)} (${UIUtils.formatNumber(r.qty)}ea)`).join(' / ')}
+            </div>` : '';
+        // 왼쪽 A라인 · 오른쪽 B라인 (라인 필터로 한쪽만 고르면 그 라인만), 미지정은 아래에 따로
+        const f = _last && _last.f ? _last.f : {};
+        const sideLines = ['A', 'B'].filter(l => !f.line || f.line === l);
+        const noLineItems = itemsOf(NO_LINE);
+        const panes = sideLines.map(l => _coatStdLineTable(l, itemsOf(l), d, lineTotals.get(l))).join('');
+        const noLine = noLineItems.length ? `<div style="margin-top:12px;max-width:100%;">${_coatStdLineTable(NO_LINE, noLineItems, d, lineTotals.get(NO_LINE))}</div>` : '';
+        el.innerHTML = `<style>
+                .pua-std-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+                @media (min-width:1400px) { .pua-std-grid.two { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
+            </style>
+            <div class="card" style="border:2px solid #2563eb;">
+            <div class="card-header"><h4><span class="material-symbols-outlined">rule</span> 품목별 하도·상도 사용 기준 (개당 사용량)</h4></div>${warn}
+            <div style="font-size:0.78rem;color:var(--text-muted);padding:6px 14px 0;">${note}</div>
+            <div class="card-body" style="padding:12px;">
+                <div class="pua-std-grid${sideLines.length > 1 ? ' two' : ''}">${panes}</div>
+                ${noLine}
+            </div></div>`;
     }
 
     /* ───────────── CSV ───────────── */
@@ -345,14 +463,37 @@ var PaintUsageAnalysisModule = (function () {
 
         out.push([`조건: ${d.f.start || '-'} ~ ${d.f.end || '-'} / 라인 ${d.f.line || '전체'} / 차종 ${d.f.car || '전체'} / 도료 ${d.f.paint || '전체'} / 경화제·희석제 ${d.f.includeSub ? '포함' : '제외'}`]);
         out.push([]);
-        sec('차종별', ['차종', ...METH], d.byCar.map(g => [g.label, ...met(g)]));
-        sec('라인별', ['라인', ...METH], d.byLine.map(g => [g.label, ...met(g)]));
-        sec('품목별(라인별)', ['라인', '차종', '품명', '컬러', ...METH], d.byItem.map(g => [g.label.line, g.label.car, g.label.part, g.label.color, ...met(g)]));
-        sec('도료별', ['도료', '구분', ...METH], d.byPaint.map(g => [g.label, g.role, ...met(g)]));
+        const cs = d.coatStd;
+        const CH = ['라인', '차종', '품명', '컬러', '구분', '배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소(g/개)', '중앙값(g/개)', '최대(g/개)', '표본'];
+        const cv = st => [st.count, n1(st.totalG), n1(st.avgPerMix), st.qty || '', n2(st.perEa), n2(st.min), n2(st.median), n2(st.max), st.lowSample ? '표본 부족' : ''];
+        const lt = new Map(d.byLine.map(g => [g.key, g]));
+        const stdRows = [];
+        cs.items.forEach((it, idx) => {
+            cs.coats.forEach(c => { if (it.coats[c]) stdRows.push([it.label.line, it.label.car, it.label.part, it.label.color, c, ...cv(it.coats[c])]); });
+            const next = cs.items[idx + 1];
+            if (!next || next.label.line !== it.label.line) {
+                cs.coats.forEach(c => { const st = cs.lineCoat.get(it.label.line + '|' + c); if (st) stdRows.push([`${it.label.line} 소계`, '', '', '', c, ...cv(st)]); });
+                const g = lt.get(it.label.line);
+                if (g) stdRows.push([`${it.label.line} 합계`, '', '', '', '전체', g.count, n1(g.totalG), n1(g.avgPerMix), g.qty || '', n2(g.perEa), '', '', '', '']);
+            }
+        });
+        sec('품목별 하도·상도 사용 기준', CH, stdRows);
+        const GH = ['구분', '배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소(g/개)', '중앙값(g/개)', '최대(g/개)', '표본'];
+        const groupRows = (list, coatMap) => {
+            const outRows = [];
+            list.forEach(g => {
+                cs.coats.forEach(c => { const st = coatMap.get(g.key + '|' + c); if (st) outRows.push([g.label, c, ...cv(st)]); });
+                outRows.push([g.label, '합계', g.count, n1(g.totalG), n1(g.avgPerMix), g.qty || '', n2(g.perEa), '', '', '', '']);
+            });
+            return outRows;
+        };
+        sec('차종별(하도·상도)', ['차종', ...GH], groupRows(d.byCar, cs.carCoat));
+        sec('라인별(하도·상도)', ['라인', ...GH], groupRows(d.byLine, cs.lineCoat));
+        sec('도료별', ['도료', '도장 구분', '역할', ...METH], d.byPaint.map(g => [g.label, g.coat, g.role, ...met(g)]));
         sec('배합 기록 상세', ['배합일', '라인', '차종', '품명', '컬러', '생산수량(ea)', '사용량(g)', '개당(g/ea)', '사용 도료'],
             d.rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(r => [
                 r.date, r.line, r.car, r.part, r.color, r.qty || '', n1(r.totalG),
-                r.qty ? n2(r.totalG / r.qty) : '', r.usages.map(u => `${u.paintName}${u.role ? '(' + u.role + ')' : ''} ${n1(u.g)}g`).join(' / ')
+                r.qty ? n2(r.totalG / r.qty) : '', r.usages.map(u => `[${u.coat}] ${u.paintName}${u.role ? '(' + u.role + ')' : ''} ${n1(u.g)}g`).join(' / ')
             ]));
 
         const width = Math.max(...out.map(r => r.length), 1);
@@ -361,5 +502,5 @@ var PaintUsageAnalysisModule = (function () {
         UIUtils.toast('내보내기 완료', 'success');
     }
 
-    return { render, init: function () {}, refresh, exportCsv, destroy: _destroyCharts };
+    return { render, init: function () {}, refresh, exportCsv };
 })();
