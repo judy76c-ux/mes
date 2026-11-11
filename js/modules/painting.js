@@ -16983,6 +16983,19 @@ const PaintingInspectionModule = (function() {
         }, 50);
     }
 
+    // 검사 실적 수정: 불량 유형별 수량 합 → 불량수, 검사수량 − 불량수 → 양품수 자동 계산
+    function _recalcEditQty() {
+        let defect = 0;
+        document.querySelectorAll('.defect-count-input').forEach(inp => {
+            defect += parseInt(inp.value || 0) || 0;
+        });
+        const total = parseInt(document.getElementById('editInspQty')?.value || 0) || 0;
+        const defEl = document.getElementById('editDefectQty');
+        const goodEl = document.getElementById('editGoodQty');
+        if (defEl) defEl.value = defect;
+        if (goodEl) goodEl.value = Math.max(0, total - defect);
+    }
+
     // 검사 실적 수정 모달 열기
     function openEditInspectionModal(inspectionId) {
         if (!_canWriteInspection()) {
@@ -17027,7 +17040,7 @@ const PaintingInspectionModule = (function() {
                         <input type="text" class="form-input defect-count-input" data-defect-id="${dt.id}"
                             value="${val > 0 ? val : ''}" placeholder="-" inputmode="numeric" enterkeyhint="done" data-ime-dismiss="true"
                             style="text-align:right;font-weight:700;font-size:1rem;padding:4px 8px;"
-                            oninput="this.value=this.value.replace(/[^0-9]/g,'')">
+                            oninput="this.value=this.value.replace(/[^0-9]/g,'');PaintingInspectionModule._recalcEditQty()">
                     </div>`;
                 }).join('') + `</div>`;
         }
@@ -17901,6 +17914,7 @@ const PaintingInspectionModule = (function() {
         _updateGoodQty,
         _updateDefectTotal,
         _calculateInspectionTime,
+        _recalcEditQty,
         _canWriteInspection,
         _saveInspection,
         _saveInspectionDraft,
