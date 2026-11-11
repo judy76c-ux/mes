@@ -12547,6 +12547,9 @@ const PaintingInspectionModule = (function() {
         inventory.forEach(function(item) {
             if (!item || !item.lotNo) return;
             if (lotNos.indexOf(String(item.lotNo).trim()) < 0) return;
+            // LOT(YYMMDD)는 품목 간 겹칠 수 있으므로 다른 차종·품명 재고의 컬러(예: 도금)가 섞이지 않게 거른다
+            if (work.carModel && item.carModel && String(item.carModel).trim() !== String(work.carModel).trim()) return;
+            if (work.partName && item.partName && String(item.partName).trim() !== String(work.partName).trim()) return;
             var color = String(item.color || item.injColor || '').trim();
             if (!color) return;
             String(color)
@@ -16648,20 +16651,28 @@ const PaintingInspectionModule = (function() {
 
             const injectionDefects = [];
             const paintingDefects = [];
+            const laserDefectsRow = [];
+            const platingDefectsRow = [];
 
             (d.defects || []).forEach(def => {
                 const type = defectTypeMap[def.defectName] || 'injection';
                 if (type === 'painting') {
                     paintingDefects.push(def);
+                } else if (type === 'laser') {
+                    laserDefectsRow.push(def);
+                } else if (type === 'plating') {
+                    platingDefectsRow.push(def);
                 } else {
                     injectionDefects.push(def);
                 }
             });
 
-            const injectionDisplay = injectionDefects.length > 0 ?
-                `<div style="margin-bottom:4px;"><strong style="color:#ea580c;">사출:</strong> ${injectionDefects.map(d => `${d.defectName} ${d.defectCount}`).join(', ')}</div>` : '';
-            const paintingDisplay = paintingDefects.length > 0 ?
-                `<div><strong style="color:#16a34a;">도장:</strong> ${paintingDefects.map(d => `${d.defectName} ${d.defectCount}`).join(', ')}</div>` : '';
+            const _defRowHtml = (list, label, color, mb) => list.length > 0 ?
+                `<div${mb ? ' style="margin-bottom:4px;"' : ''}><strong style="color:${color};">${label}:</strong> ${list.map(x => `${x.defectName} ${x.defectCount}`).join(', ')}</div>` : '';
+            const injectionDisplay = _defRowHtml(injectionDefects, '사출', '#ea580c', true);
+            const paintingDisplay = _defRowHtml(paintingDefects, '도장', '#16a34a', laserDefectsRow.length > 0 || platingDefectsRow.length > 0)
+                + _defRowHtml(laserDefectsRow, '레이져', '#ef4444', platingDefectsRow.length > 0)
+                + _defRowHtml(platingDefectsRow, '도금', '#7c3aed', false);
 
             const defectRate = d.inspectionQty > 0 ?
                 ((d.defectQty / d.inspectionQty) * 100).toFixed(1) : '0.0';
@@ -16812,9 +16823,12 @@ const PaintingInspectionModule = (function() {
         // 불량 유형 분리
         const injDefects = [];
         const paintDefects = [];
+        const laserDefs = [];
+        const platingDefs = [];
         (d.defects || []).forEach(def => {
             if (def.defectCount > 0) {
-                (defectTypeMap[def.defectName] === 'painting' ? paintDefects : injDefects).push(def);
+                const t = defectTypeMap[def.defectName];
+                (t === 'painting' ? paintDefects : t === 'laser' ? laserDefs : t === 'plating' ? platingDefs : injDefects).push(def);
             }
         });
 
@@ -16923,10 +16937,12 @@ const PaintingInspectionModule = (function() {
             </div>
 
             <!-- 불량 상세 -->
-            ${(injDefects.length > 0 || paintDefects.length > 0) ? `
+            ${(injDefects.length > 0 || paintDefects.length > 0 || laserDefs.length > 0 || platingDefs.length > 0) ? `
             <div style="border-top:1px solid var(--border); padding-top:10px;">
                 ${defectRowsHtml(injDefects,  '사출 불량', '#ea580c')}
+                ${defectRowsHtml(laserDefs,   '레이져 불량', '#ef4444')}
                 ${defectRowsHtml(paintDefects,'도장 불량', '#16a34a')}
+                ${defectRowsHtml(platingDefs, '도금 불량', '#7c3aed')}
             </div>` : `<div style="color:var(--text-muted); font-size:0.82rem; text-align:center; padding:4px 0;">불량 내역 없음</div>`}
 
             <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:10px; font-size:0.8rem; color:var(--text-muted);">
@@ -16990,6 +17006,9 @@ const PaintingInspectionModule = (function() {
         };
         const platingDefectTypes = _isPlatingForWork(platingBaseWork)
             ? defectTypes.filter(dt => dt && dt.type === 'plating')
+            : [];
+        const laserDefectTypes = _isLaserForWork(platingBaseWork)
+            ? defectTypes.filter(dt => dt && dt.type === 'laser')
             : [];
 
         const defectMap = {};
@@ -17126,6 +17145,13 @@ const PaintingInspectionModule = (function() {
                             <span class="material-symbols-outlined" style="font-size:0.9rem;">layers</span> 도금 불량
                         </div>
                         ${defectInputs(platingDefectTypes, '#7c3aed')}
+                    </div>` : ''}
+                    ${laserDefectTypes.length > 0 ? `
+                    <div>
+                        <div style="font-size:0.78rem;font-weight:700;color:#ef4444;margin-bottom:8px;display:flex;align-items:center;gap:4px;">
+                            <span class="material-symbols-outlined" style="font-size:0.9rem;">bolt</span> 레이져 불량
+                        </div>
+                        ${defectInputs(laserDefectTypes, '#ef4444')}
                     </div>` : ''}
                 </div>
             </div>

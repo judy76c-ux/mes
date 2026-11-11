@@ -301,21 +301,26 @@ var PaintUsageAnalysisModule = (function () {
     const TD = 'white-space:nowrap;padding:6px 10px;';
     const TDR = TD + 'text-align:right;';
 
+    // LOT 크기(생산수량)별 예상 사용량 = 개당 평균(g/ea) × LOT 수량
+    const LOT_SIZES = [500, 1000, 2000, 3000, 5000];
+    const _lotCells = g => LOT_SIZES.map((n, i) => `<td style="${TDR}${i === 0 ? 'border-left:2px solid var(--border-color);' : ''}">${g.perEa != null ? UIUtils.formatNumber(Math.round(g.perEa * n)) : '-'}</td>`).join('');
+    const LOT_TH = LOT_SIZES.map((n, i) => `<th style="${TH}text-align:right;${i === 0 ? 'border-left:2px solid var(--border-color);' : ''}">${UIUtils.formatNumber(n)}개당(g)</th>`).join('');
+
     function _metricCells(g) {
         return `<td style="${TDR}">${UIUtils.formatNumber(g.count)}</td>
             <td style="${TDR}font-weight:700;">${_fmt(g.totalG)}</td>
             <td style="${TDR}">${_fmt(g.avgPerMix)}</td>
             <td style="${TDR}">${g.qty ? UIUtils.formatNumber(g.qty) : '-'}</td>
-            <td style="${TDR}color:var(--accent-blue);font-weight:700;">${g.perEa != null ? _fmt2(g.perEa) : '-'}</td>`;
+            <td style="${TDR}color:var(--accent-blue);font-weight:700;">${g.perEa != null ? _fmt2(g.perEa) : '-'}</td>${_lotCells(g)}`;
     }
     const METRIC_TH = `<th style="${TH}text-align:right;">배합 횟수</th><th style="${TH}text-align:right;">합계(g)</th>
-        <th style="${TH}text-align:right;">1회 평균(g)</th><th style="${TH}text-align:right;">생산수량(ea)</th><th style="${TH}text-align:right;">개당 평균(g/ea)</th>`;
+        <th style="${TH}text-align:right;">1회 평균(g)</th><th style="${TH}text-align:right;">생산수량(ea)</th><th style="${TH}text-align:right;">개당 평균(g/ea)</th>${LOT_TH}`;
 
     function _tableCard(icon, title, headHtml, bodyHtml, colspan) {
         return `<div class="card" style="margin-bottom:14px;">
             <div class="card-header"><h4><span class="material-symbols-outlined">${icon}</span> ${title}</h4></div>
             <div class="card-body" style="padding:0;"><div class="data-table-wrapper" style="overflow-x:auto;">
-                <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
+                <table class="data-table data-table--content" style="width:100%;min-width:max-content;table-layout:auto;border-collapse:collapse;">
                     <thead><tr>${headHtml}</tr></thead>
                     <tbody>${bodyHtml || `<tr><td colspan="${colspan}" style="text-align:center;padding:24px;color:var(--text-muted);">데이터가 없습니다.</td></tr>`}</tbody>
                 </table></div></div></div>`;
@@ -339,16 +344,41 @@ var PaintUsageAnalysisModule = (function () {
         }).join('');
         const GROUP_TH = (h) => `<th style="${TH}">${h}</th><th style="${TH}">구분</th>${COAT_TH}`;
 
+        // 하도·상도(·클리어)를 열 그룹으로 가로 나열 — 그룹(차종/라인)당 1행
+        const pivotHead = (h) => {
+            const bl = 'border-left:2px solid var(--border-color);';
+            const grp = cs.coats.map(c => `<th colspan="8" style="${TH}text-align:center;color:#fff;background:${COAT_COLORS[c] || '#94a3b8'};${bl}">${_esc(c)}</th>`).join('') +
+                `<th colspan="5" style="${TH}text-align:center;${bl}">합계</th>`;
+            const subTh = cs.coats.map(() => ['배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소', '중앙값', '최대']
+                .map((t, i) => `<th style="${TH}text-align:right;${i === 0 ? bl : ''}">${t}</th>`).join('')).join('') +
+                ['배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)']
+                    .map((t, i) => `<th style="${TH}text-align:right;${i === 0 ? bl : ''}">${t}</th>`).join('');
+            return `<th rowspan="2" style="${TH}vertical-align:middle;">${h}</th>${grp}</tr><tr>${subTh}`;
+        };
+        const pivotRows = (list, coatMap, labelFn, colorFn) => list.map(g => {
+            const bl = 'border-left:2px solid var(--border-color);';
+            const color = colorFn ? colorFn(g) : 'inherit';
+            const cells = cs.coats.map(c => {
+                const st = coatMap.get(g.key + '|' + c);
+                if (!st) return `<td style="${TDR}color:var(--text-muted);${bl}">-</td>` + `<td style="${TDR}color:var(--text-muted);">-</td>`.repeat(7);
+                return _coatCells(st, c, false).replace('<td style="', `<td style="${bl}`);
+            }).join('');
+            const tot = _totalCells(g).split('<td style="').slice(1, 6).map(s => '<td style="' + s).join('')
+                .replace('<td style="', `<td style="${bl}`);
+            return `<tr style="border-bottom:1px solid var(--border-color);"><td style="${TD}font-weight:700;color:${color};">${_esc(labelFn ? labelFn(g) : g.label)}</td>${cells}${tot}</tr>`;
+        }).join('');
+        const pivotCols = 2 + cs.coats.length * 8 + 4;
+
         const paintRows = d.byPaint.map(g => `<tr>
             <td style="${TD}font-weight:600;">${_esc(g.label)}</td>
             <td style="${TD}font-weight:600;color:${COAT_COLORS[g.coat] || 'inherit'};">${_esc(g.coat)}</td>
             <td style="${TD}">${_esc(g.role || '-')}</td>${_metricCells(g)}</tr>`).join('');
 
         el.innerHTML =
-            _tableCard('directions_car', '차종별 사용 평균 (하도·상도)', GROUP_TH('차종'), coatRows(d.byCar, cs.carCoat), 10) +
-            _tableCard('linear_scale', '라인별 사용 평균 (하도·상도)', GROUP_TH('라인'),
-                coatRows(d.byLine, cs.lineCoat, g => _lineLabel(g.label), g => _lineColor(g.key)), 10) +
-            _tableCard('format_color_fill', '도료별 사용 평균', `<th style="${TH}">도료</th><th style="${TH}">도장 구분</th><th style="${TH}">역할</th>${METRIC_TH}`, paintRows, 8);
+            _tableCard('directions_car', '차종별 사용 평균 (하도·상도)', pivotHead('차종'), pivotRows(d.byCar, cs.carCoat), pivotCols) +
+            _tableCard('linear_scale', '라인별 사용 평균 (하도·상도)', pivotHead('라인'),
+                pivotRows(d.byLine, cs.lineCoat, g => _lineLabel(g.label), g => _lineColor(g.key)), pivotCols) +
+            _tableCard('format_color_fill', '도료별 사용 평균', `<th style="${TH}">도료</th><th style="${TH}">도장 구분</th><th style="${TH}">역할</th>${METRIC_TH}`, paintRows, 8 + LOT_SIZES.length);
     }
 
     /* ───────────── 품목별 하도·상도 사용 기준 (주요 섹션) ─────────────
