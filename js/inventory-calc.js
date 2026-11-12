@@ -199,8 +199,14 @@ var InvCalc = (function () {
 
     /** 계획 취소 등으로 무효 처리된 기록(type '취소' / cancelled) — 재고 재생에서 완전히 제외한다.
      *  (제외하지 않으면 type이 '출고'가 아니라서 "입고"로 가산되어 재고가 그 수량의 2배로 늘어난다.) */
+    // 예외(2026-11-12 사용자 확정): 2026-11-10 이전에 취소된 기록은 이미 실물 재고 기준으로 맞춰져
+    // 운영 중이라, 종전 계산(취소 기록이 입고로 가산)을 그대로 유지한다. 11월 10일 이후 취소분만 제외.
+    var LEGACY_CANCEL_CUTOFF = '2026-11-10';
     function isCancelledRec(rec) {
-        return !!(rec && (rec.cancelled === true || rec.type === '취소'));
+        if (!rec || !(rec.cancelled === true || rec.type === '취소')) return false;
+        var at = String(rec.cancelledAt || '').slice(0, 10);
+        if (at && at < LEGACY_CANCEL_CUTOFF) return false;
+        return true;
     }
 
     function _sortRecords(records) {
