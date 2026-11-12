@@ -23252,11 +23252,75 @@ var ProdSubMaterialsModule = (function() {
         _refreshTypePhotoSection();
     }
 
+    // 이미지 확대 뷰어: 휠 확대/축소, 드래그 이동, 더블클릭 토글, +/−/초기화 버튼, ESC 닫기
+    window.MesImgZoom = window.MesImgZoom || {
+        open(src) {
+            if (!src) return;
+            const ov = document.createElement('div');
+            ov.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.88);overflow:hidden;user-select:none;';
+            const img = document.createElement('img');
+            img.src = src;
+            img.draggable = false;
+            img.style.cssText = 'position:absolute;left:50%;top:50%;max-width:92vw;max-height:88vh;transform-origin:center center;cursor:grab;';
+            const bar = document.createElement('div');
+            bar.style.cssText = 'position:absolute;top:14px;right:16px;display:flex;gap:8px;z-index:1;';
+            const mkBtn = (txt, fn) => {
+                const b = document.createElement('button');
+                b.textContent = txt;
+                b.style.cssText = 'min-width:40px;height:40px;padding:0 12px;border:0;border-radius:8px;background:rgba(255,255,255,.18);color:#fff;font-size:18px;cursor:pointer;';
+                b.addEventListener('click', e => { e.stopPropagation(); fn(); });
+                bar.appendChild(b);
+            };
+            let scale = 1, tx = 0, ty = 0;
+            const apply = () => { img.style.transform = `translate(-50%,-50%) translate(${tx}px,${ty}px) scale(${scale})`; };
+            const setScale = s => { scale = Math.min(8, Math.max(0.5, s)); if (scale <= 1) { tx = 0; ty = 0; } apply(); };
+            const close = () => { document.removeEventListener('keydown', onKey, true); ov.remove(); };
+            const onKey = e => {
+                if (e.key === 'Escape') { e.stopPropagation(); close(); }
+                else if (e.key === '+' || e.key === '=') setScale(scale * 1.25);
+                else if (e.key === '-') setScale(scale / 1.25);
+            };
+            mkBtn('＋', () => setScale(scale * 1.4));
+            mkBtn('－', () => setScale(scale / 1.4));
+            mkBtn('초기화', () => { scale = 1; tx = 0; ty = 0; apply(); });
+            mkBtn('✕', close);
+            ov.addEventListener('wheel', e => { e.preventDefault(); setScale(scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); }, { passive: false });
+            let drag = null;
+            img.addEventListener('mousedown', e => { e.preventDefault(); drag = { x: e.clientX - tx, y: e.clientY - ty }; img.style.cursor = 'grabbing'; });
+            window.addEventListener('mousemove', function mv(e) {
+                if (!ov.isConnected) { window.removeEventListener('mousemove', mv); return; }
+                if (drag) { tx = e.clientX - drag.x; ty = e.clientY - drag.y; apply(); }
+            });
+            window.addEventListener('mouseup', function up() {
+                if (!ov.isConnected) { window.removeEventListener('mouseup', up); return; }
+                drag = null; img.style.cursor = 'grab';
+            });
+            img.addEventListener('dblclick', e => { e.stopPropagation(); setScale(scale > 1 ? 1 : 2.5); });
+            img.addEventListener('click', e => e.stopPropagation());
+            ov.addEventListener('click', close);
+            // 터치 핀치 줌
+            let pinch = null;
+            ov.addEventListener('touchstart', e => { if (e.touches.length === 2) pinch = { d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY), s: scale }; }, { passive: true });
+            ov.addEventListener('touchmove', e => {
+                if (pinch && e.touches.length === 2) {
+                    e.preventDefault();
+                    setScale(pinch.s * Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY) / pinch.d);
+                }
+            }, { passive: false });
+            ov.addEventListener('touchend', () => { pinch = null; }, { passive: true });
+            ov.append(img, bar);
+            document.body.appendChild(ov);
+            document.addEventListener('keydown', onKey, true);
+            apply();
+        }
+    };
+
     function openTypePhotoViewer(idx) {
         if (!_typePhotos[idx]) return;
         UIUtils.showModal('부자재 사진', `
             <div style="text-align:center;">
-                <img src="${_typePhotos[idx]}" style="max-width:100%;max-height:520px;border-radius:8px;display:inline-block;">
+                <img src="${_typePhotos[idx]}" title="클릭하여 확대" style="max-width:100%;max-height:520px;border-radius:8px;display:inline-block;cursor:zoom-in;"
+                     onclick="MesImgZoom.open(this.src)">
             </div>`, `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');
     }
@@ -23271,7 +23335,7 @@ var ProdSubMaterialsModule = (function() {
                 <div style="overflow:hidden;border-radius:8px;border:1px solid var(--border-color);
                             display:flex;align-items:center;justify-content:center;background:var(--bg-secondary);">
                     <img src="${p}" style="max-width:100%;max-height:420px;width:auto;height:auto;display:block;cursor:zoom-in;"
-                         onclick="window.open(this.src,'_blank')">
+                         onclick="MesImgZoom.open(this.src)">
                 </div>`).join('')}
             </div>`, `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');

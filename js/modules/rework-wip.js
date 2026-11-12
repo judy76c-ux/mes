@@ -1749,9 +1749,61 @@ var ReworkWipModule = (function () {
         return Storage.add(WIP_STORE, rec);
     }
 
+    /**
+     * 레이져 대기품 → 잔여 재공품 이관 입고 (MES 관리자 전용 흐름에서 호출).
+     * lots: [{ lotNo(사출LOT), qty }], paintLot: 이관하는 도장 LOT.
+     * 같은 사출LOT의 기존 입고분에서 수입검사일·계보를 이어받는다. 승인 절차 없이 즉시 반영.
+     * 생성된 레코드 배열을 반환(호출 측이 실패 시 롤백할 수 있게).
+     */
+    async function receiveFromLaserStandby(opts) {
+        opts = opts || {};
+        const carModel = String(opts.carModel || '').trim();
+        const partName = _toInjPartName(carModel, opts.partName) || String(opts.partName || '').trim();
+        const color = _resolveStockColor(carModel, partName, String(opts.color || '').trim());
+        const paintLot = String(opts.paintLot || '').trim();
+        const list = (Array.isArray(opts.lots) ? opts.lots : [])
+            .map(function (l) { return { lotNo: String((l && l.lotNo) || '').trim(), qty: Math.max(0, Math.floor(Number(l && l.qty) || 0)) }; })
+            .filter(function (l) { return l.qty > 0; });
+        if (!partName || !list.length) return [];
+        const created = [];
+        for (let i = 0; i < list.length; i++) {
+            const l = list[i];
+            let injLot = l.lotNo;
+            let inspDate = '';
+            let trace;
+            if (injLot && injLot !== '(미확인)') {
+                const src = _getAll().find(function (rec) {
+                    return rec.type === '입고' && _partsMatch(rec.partName, partName, rec.carModel) && _lotFieldsOf(rec).injLot === injLot;
+                });
+                if (src) {
+                    inspDate = _lotFieldsOf(src).inspDate;
+                    trace = src.trace;
+                }
+            } else {
+                injLot = '';
+            }
+            const rec = {
+                date: _today(),
+                type: '입고',
+                carModel, partName, color,
+                qty: l.qty,
+                location: '레이져 대기',
+                note: String(opts.note || '').trim() || ('레이져 대기품 이관' + (paintLot ? ' (도장LOT ' + paintLot + ')' : '')),
+                source: 'laser_standby_transfer',
+                createdAt: new Date().toISOString()
+            };
+            _applyLotFieldsToRec(rec, { injLot: injLot, inspDate: inspDate, paintLot: paintLot }, trace);
+            created.push(await Storage.add(WIP_STORE, rec));
+        }
+        const el = document.getElementById('contentArea');
+        if (el && document.querySelector('[data-rework-wip-page]')) { try { render(el); } catch (e) {} }
+        return created;
+    }
+
     return {
         render,
         init: render,
+        receiveFromLaserStandby,
         openAddModal,
         openEditModal,
         openEditFromDetail,

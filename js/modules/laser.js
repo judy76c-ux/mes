@@ -11655,11 +11655,17 @@ var LaserStandbyModule = (function() {
                 <td style="white-space:nowrap;">${StockDetailUI.renderLotChips(g.paintLot, 'paint')}</td>
                 <td><div style="display:flex;flex-wrap:wrap;gap:4px;">${lotTags}</div></td>
                 <td style="text-align:right;color:var(--accent-blue);font-weight:600;white-space:nowrap;">${UIUtils.formatNumber(g.totalQty)}</td>
-                ${canAdjust ? `<td style="text-align:center;">
+                ${canAdjust ? `<td style="text-align:center;white-space:nowrap;">
                     <button class="btn btn-sm btn-outline" style="font-size:0.72rem;padding:2px 8px;"
                         onclick="UIUtils.closeModal();setTimeout(()=>LaserStandbyModule.openAdjustModal('${_keyJs}'),80);">
                         수량 보정
                     </button>
+                    ${(_isAdminUser() && g.paintLot && g.paintLot !== '-' && g.totalQty > 0) ? `
+                    <button class="btn btn-sm btn-outline" style="font-size:0.72rem;padding:2px 8px;margin-left:4px;color:#7c3aed;border-color:#c4b5fd;"
+                        title="이 도장 LOT 수량 전체를 잔여 재공품으로 보냅니다 (MES 관리자 전용)"
+                        onclick="LaserStandbyModule.transferPaintLotToRework('${_keyJs}','${encodeURIComponent(g.paintLot)}');">
+                        잔여재공품으로
+                    </button>` : ''}
                 </td>` : ''}
             </tr>`;
         }).join('');
@@ -12269,6 +12275,86 @@ var LaserStandbyModule = (function() {
         UIUtils.closeModal();
         renderAll();
         UIUtils.toast(`수동 출고 완료 — ${partName} ${outQty}EA (잔여 ${newQty}EA)`, 'success');
+    }
+
+    // ── 도장 LOT 단위 → 잔여 재공품 이관 (MES 관리자 전용) ─────────────────
+    // 해당 도장 LOT의 대기 수량 전체를 레이져 대기품에서 수동 출고 처리하고,
+    // 같은 사출 LOT 구성으로 잔여 재공품(ReworkWip) 입고 기록을 만든다.
+    async function transferPaintLotToRework(keyEnc, paintLotEnc) {
+        if (!_isAdminUser()) {
+            UIUtils.toast('MES 관리자만 잔여 재공품으로 보낼 수 있습니다.', 'warning');
+            return;
+        }
+        if (typeof ReworkWipModule === 'undefined' || typeof ReworkWipModule.receiveFromLaserStandby !== 'function') {
+            UIUtils.toast('잔여 재공품 모듈을 불러올 수 없습니다.', 'error');
+            return;
+        }
+        await _ensureManualOverridesLoaded();
+
+        const key = decodeURIComponent(keyEnc || '');
+        const paintLot = decodeURIComponent(paintLotEnc || '');
+        const parts = key.split('||');
+        const carModel = parts[0] || '', partName = parts[1] || '', color = parts[2] || '';
+        const { inventoryMap } = _buildInventorySnapshot();
+        const item = inventoryMap[key];
+        const currentStock = item ? Math.max(0, item.inQty - item.outQty) : 0;
+
+        let allLots = _buildLotBalanceRows(key, item).map(function(lot) {
+            return { paintLot: String(lot.paintLot || '').trim(), injectionLot: String(lot.lotNo || '').trim(), qty: _normalizeQty(lot.qty) };
+        }).filter(function(lot) { return lot.injectionLot && lot.qty > 0; });
+        allLots = _scaleLotRowsToTotal(allLots, currentStock);
+
+        const moving = allLots.filter(function(l) { return l.paintLot === paintLot; });
+        const remaining = allLots.filter(function(l) { return l.paintLot !== paintLot; });
+        const moveQty = moving.reduce(function(s, l) { return s + l.qty; }, 0);
+        if (moveQty <= 0) {
+            UIUtils.toast('이관할 수량이 없습니다.', 'warning');
+            return;
+        }
+        const note = '수기출고 - 잔여재공품 이관 (도장LOT ' + paintLot + ')';
+        const msg = `도장 LOT ${paintLot} · ${UIUtils.formatNumber(moveQty)} EA 를 레이져 대기품에서 빼서 잔여 재공품으로 보냅니다.\n\n` +
+            `${carModel} · ${partName}\n이관 후 레이져 대기 재고: ${UIUtils.formatNumber(currentStock - moveQty)} EA\n\n진행하시겠습니까?`;
+        if (!window.confirm(msg)) return;
+
+        let created = [];
+        try {
+            created = await ReworkWipModule.receiveFromLaserStandby({
+                carModel, partName, color, paintLot, note,
+                lots: moving.map(function(l) { return { lotNo: l.injectionLot, qty: l.qty }; })
+            });
+            if (!created || !created.length) throw new Error('잔여 재공품 입고 기록을 만들지 못했습니다.');
+
+            const effectiveAt = new Date().toISOString();
+            const idx = _manualOverrides.findIndex(function(o) { return _itemKey(o.carModel, o.partName, o.color || '') === key; });
+            const record = {
+                id: idx >= 0 ? _manualOverrides[idx].id : Storage.generateId(),
+                carModel, partName, color,
+                actualQty: currentStock - moveQty,
+                paintLot: [...new Set(remaining.map(function(l) { return l.paintLot; }).filter(Boolean))].join(', '),
+                injectionLot: [...new Set(remaining.map(function(l) { return l.injectionLot; }).filter(Boolean))].join(', '),
+                lots: remaining,
+                manualType: 'out',
+                note: note,
+                transferToRework: true,
+                author: _currentAuthorName(),
+                effectiveAt,
+                updatedAt: effectiveAt
+            };
+            if (idx >= 0) _manualOverrides[idx] = record; else _manualOverrides.push(record);
+            await _saveManualOverrides();
+        } catch (e) {
+            // 잔여 재공품 입고가 먼저 만들어졌다면 되돌려 이중 재고를 막는다.
+            for (const c of (created || [])) {
+                try { if (c && c.id) await Storage.delete(DB.STORES.REWORK_WIP, c.id); } catch (e2) { /* 무시 */ }
+            }
+            console.error('[LaserStandby] 잔여 재공품 이관 실패:', e);
+            UIUtils.toast('잔여 재공품 이관에 실패했습니다: ' + (e && e.message ? e.message : e), 'error');
+            return;
+        }
+        UIUtils.closeModal();
+        renderAll();
+        UIUtils.toast(`잔여 재공품으로 이관 완료 — 도장 LOT ${paintLot} · ${UIUtils.formatNumber(moveQty)} EA`, 'success');
+        setTimeout(function() { _showItemDetail(keyEnc); }, 100);
     }
 
     async function deleteFlowRecord(kind, sourceTypeEnc, sourceIdEnc) {
@@ -12963,6 +13049,7 @@ var LaserStandbyModule = (function() {
         onStandbyOutCarChange,
         onStandbyOutPartChange,
         saveStandbyOutModal,
+        transferPaintLotToRework,
         deleteFlowRecord,
         openHistRouteLink,
         openEditHistoryRecord,

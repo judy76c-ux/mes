@@ -1046,6 +1046,16 @@ var PaintingInputModule = (function () {
                     });
                 }
             }
+            // 안전장치: 계획 연결/품명 매칭이 어긋나 계획 단위 취소에서 이 출고 건이 빠졌어도,
+            // 사용자가 취소한 이 출고 건 자체는 반드시 취소 상태로 만든다. (사출 재고에서 출고 차감 해제)
+            const _fresh = Storage.getById(store, out.id);
+            if (_fresh && !_fresh.cancelled && _fresh.type === '출고') {
+                await Storage.update(store, out.id, {
+                    type: '취소', originalType: '출고', cancelled: true,
+                    cancelledAt: UIUtils.now ? UIUtils.now() : new Date().toISOString(),
+                    cancelReason: '현장 입고 전 계획 취소'
+                });
+            }
             UIUtils.toast('계획 취소 처리되었습니다.', 'success');
             _refreshInboundViews();
         } catch (e) {

@@ -2325,11 +2325,29 @@ const PaintingWorkModule = (function() {
 
         body.innerHTML = pending.map(function (r) {
             const lotNo = (Array.isArray(r.lots) && r.lots.length) ? r.lots.map(function (l) { return l.lotNo || ''; }).filter(Boolean).join(', ') : (r.lotNo || '-');
+            // 출고 후 생산계획이 취소/변경된 건: 연결된 계획의 취소 이력을 표시해 입고 대신 취소 처리할 수 있게 한다.
+            let planCancelHtml = '';
+            try {
+                const pl = r.planId ? Storage.getById(PLAN_STORE, r.planId) : null;
+                if (pl && (pl.cancelled || pl.status === '취소')) {
+                    const cd = String(pl.cancelledAt || '').slice(0, 10);
+                    planCancelHtml = `<div style="font-size:0.72rem;font-weight:700;color:#b91c1c;margin-bottom:3px;" title="${_esc(pl.cancelReason || '')}">
+                        계획 취소됨${cd ? ' (' + _esc(cd) + ')' : ''}${pl.cancelReason ? ' · ' + _esc(pl.cancelReason) : ''}</div>`;
+                }
+            } catch (e) { /* 표시용 — 무시 */ }
+            const cancelBtn = canWrite
+                ? `<button type="button" class="btn btn-sm btn-outline" style="padding:4px 10px;font-size:0.78rem;white-space:nowrap;color:#b91c1c;border-color:#fca5a5;"
+                    title="출고 후 생산계획이 취소·변경된 건 — 계획 취소 이력을 남기고 출고를 취소합니다"
+                    onclick="PaintingInputModule.cancelPendingShipment('${_esc(r.id)}','${_esc(_currentLine)}')">
+                    <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">cancel</span> 계획 취소
+                   </button>`
+                : '';
             const actionHtml = canWrite
-                ? `<button type="button" class="btn btn-sm btn-primary" style="padding:4px 10px;font-size:0.78rem;white-space:nowrap;"
+                ? `${planCancelHtml}<div style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap;">${cancelBtn}
+                   <button type="button" class="btn btn-sm btn-primary" style="padding:4px 10px;font-size:0.78rem;white-space:nowrap;"
                     onclick="PaintingWorkModule.confirmInputInbound('${_esc(r.id)}','${_esc(_currentLine)}')">
                     <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">move_to_inbox</span> 입고 처리
-                   </button>`
+                   </button></div>`
                 : '<span style="font-size:0.75rem;color:var(--text-muted);">입력 권한 필요</span>';
             return `<tr>
                 <td style="white-space:nowrap;padding:8px 10px;font-size:0.82rem;">${_esc(String(r.date || '').slice(0, 10))}</td>
