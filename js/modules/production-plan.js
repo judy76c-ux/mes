@@ -93,25 +93,26 @@ const ProductionPlanModule = (function() {
         return relaxed.length === 1 ? relaxed[0] : null;
     }
 
-    function _planJigPhotoHtml(item, lineName) {
+    function _planJigPhotoHtml(item, lineName, small) {
         const jig = _findPlanJig(item, lineName);
         if (!jig) return '';
         const photos = (Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2) : [])
             .map((src, i) => ({ src, label: `지그 사진 ${i + 1}` }))
             .filter(photo => photo.src);
         if (!photos.length) return '';
-        return `<div class="plan-jig-photo-strip">
+        return `<div class="plan-jig-photo-strip${small ? ' plan-jig-photo-strip--small' : ''}">
             ${photos.map(photo => {
                 const src = _planJigPhotoSrc(photo.src);
                 return `<img src="${_escapeHtml(src)}" alt="${_escapeHtml(photo.label)}" title="${_escapeHtml(photo.label)} 크게 보기" loading="lazy"
                     onerror="this.style.display='none'"
                     onclick="event.stopPropagation();ProductionPlanModule.openPlanJigPhoto('${_escapeJs(src)}','${_escapeJs((item.partName || '제품') + ' · ' + photo.label)}')"
-                    style="display:block;width:56px;height:42px;object-fit:contain;background:#fff;border:1px solid #cbd5e1;border-radius:5px;cursor:zoom-in;">`;
+                    style="display:block;width:${small ? 40 : 56}px;height:${small ? 30 : 42}px;object-fit:contain;background:#fff;border:1px solid #cbd5e1;border-radius:4px;cursor:zoom-in;">`;
             }).join('')}
         </div>`;
     }
 
-    function _planJigPrintNoteHtml(item, lineName) {
+    // part: 'photos' = 지그 사진만(제품명 칸), 'note' = 전달사항 글만, 생략 = 둘 다
+    function _planJigPrintNoteHtml(item, lineName, part) {
         const jig = _findPlanJig(item, lineName);
         const photos = jig
             ? (Array.isArray(jig.jigPhotos) ? jig.jigPhotos.slice(0, 2) : [])
@@ -125,8 +126,10 @@ const ProductionPlanModule = (function() {
             </figure>`).join('')}
         </div>` : '';
         const noteHtml = item.workNote
-            ? `<div class="print-work-note${photos.length ? ' has-photos' : ''}">${_escapeHtml(item.workNote)}</div>`
+            ? `<div class="print-work-note${photos.length && !part ? ' has-photos' : ''}">${_escapeHtml(item.workNote)}</div>`
             : '';
+        if (part === 'photos') return photoHtml;
+        if (part === 'note') return noteHtml ? `<div class="print-note-content">${noteHtml}</div>` : '';
         return photoHtml || noteHtml ? `<div class="print-note-content">${photoHtml}${noteHtml}</div>` : '';
     }
 
@@ -801,15 +804,16 @@ const ProductionPlanModule = (function() {
                     <div class="mes-grid-container pivoted-grid" id="planGridWrap${suffix}">
                         <table class="mes-grid" id="planGrid${suffix}" style="width:100%;table-layout:fixed;">
                             <colgroup>
-                                <col style="width:128px;"><col style="width:80px;"><col style="width:260px;">
-                                <col style="width:120px;"><col style="width:90px;"><col>
+                                <col style="width:128px;"><col style="width:80px;"><col style="width:240px;">
+                                <col style="width:110px;"><col style="width:90px;">
+                                <col style="width:62px;"><col style="width:70px;"><col style="width:70px;"><col>
                                 <col style="width:92px;"><col style="width:60px;">
                             </colgroup>
                             <thead>
                                 <tr>
                                     <th class="sticky-col time-col-header">시간 (시작~종료)</th>
                                     <th>차종</th><th>제품명</th><th>도장 컬러</th>
-                                    <th style="white-space:nowrap;">수량</th><th class="plan-note-col">전달 사항</th><th style="white-space:nowrap;">상태</th><th>작업</th>
+                                    <th style="white-space:nowrap;">수량</th><th style="white-space:nowrap;" title="스핀들 1개당 생산 개수">CVT</th><th style="white-space:nowrap;" title="1 사이클 작업 시간(초)">C/TIME</th><th style="white-space:nowrap;" title="계획수량 ÷ CVT">스핀들</th><th class="plan-note-col">전달 사항</th><th style="white-space:nowrap;">상태</th><th>작업</th>
                                 </tr>
                             </thead>
                             <tbody id="planGridBody${suffix}"></tbody>
@@ -1079,7 +1083,7 @@ const ProductionPlanModule = (function() {
                 return `
                     <tr class="${isLunch ? 'lunch-time' : 'dinner-time'}" style="cursor: not-allowed; ${mealBg}">
                         <td class="sticky-col time-cell" style="text-align:center;" rowspan="${rowspan}">${timeRange}</td>
-                        <td colspan="7" style="text-align:center; font-weight:bold; color:#94a3b8; letter-spacing:2px;" rowspan="${rowspan}">${mealText}${mealRunBanner}</td>
+                        <td colspan="10" style="text-align:center; font-weight:bold; color:#94a3b8; letter-spacing:2px;" rowspan="${rowspan}">${mealText}${mealRunBanner}</td>
                     </tr>
                 `;
             }
@@ -1100,7 +1104,7 @@ const ProductionPlanModule = (function() {
                         chips.push(`<span style="font-size:0.75rem;color:#92400e;font-weight:600;">+${totalMin}분</span>`);
                         exchangeRow = `<tr style="background:#fffbeb;border-top:2px dashed #fbbf24;">
                             <td class="sticky-col time-cell" style="font-size:0.72rem;color:#92400e;text-align:center;">교체</td>
-                            <td colspan="7" style="padding:5px 12px;">${chips.join('<span style="margin:0 6px;color:var(--text-muted);">+</span>')}</td>
+                            <td colspan="10" style="padding:5px 12px;">${chips.join('<span style="margin:0 6px;color:var(--text-muted);">+</span>')}</td>
                         </tr>`;
                     }
                 }
@@ -1159,19 +1163,23 @@ const ProductionPlanModule = (function() {
             if (emptyNotice) emptyNoticeShown = true;
             const displayedItem = hasData ? item : activeItem;
             const jigPhotoHtml = !item.isTest && displayedItem
-                ? _planJigPhotoHtml(displayedItem, lineName)
+                ? _planJigPhotoHtml(displayedItem, lineName, true)
                 : '';
+            const procM = (hasData && !item.isTest) ? _planProcMetrics(item, lineName) : { cvt: 0, ct: 0, spindle: 0, minutes: 0 };
+            const _dash = '<span style="color:#cbd5e1;">-</span>';
             const partNameHtml = item.isTest ? '' : (item.partName
                 ? _escapeHtml(item.partName)
                 : (!hasData && activeItem ? `<span style="color:${inheritedTextColor};">${_escapeHtml(activeItem.partName || '')}</span>` : ''));
             const mergedPlanCells = mergedRowIsCovered ? '' : `
                     <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="font-weight:800;color:#7c3aed;">TEST</span>' : (UIUtils.carModelLabel(item.carModel) || emptyNotice || (!hasData && !activeItem ? '' : (clickable ? '<span style="color:#ccc;">(클릭하여 입력)</span>' : `<span style="color:${inheritedTextColor};">${UIUtils.carModelLabel(activeItem?.carModel) || ''}</span>`)))}</td>
-                    <td class="editable-cell" ${trClick} ${rowSpanAttr} style="min-width:190px;vertical-align:middle;"><div style="text-align:center;line-height:1.35;overflow-wrap:anywhere;">${partNameHtml}</div></td>
+                    <td class="editable-cell" ${trClick} ${rowSpanAttr} style="min-width:190px;vertical-align:middle;"><div style="text-align:center;line-height:1.35;overflow-wrap:anywhere;">${partNameHtml}</div>${jigPhotoHtml ? `<div style="display:flex;justify-content:center;margin-top:4px;">${jigPhotoHtml}</div>` : ''}</td>
                     <td class="editable-cell" ${trClick} ${rowSpanAttr}>${item.isTest ? '<span style="color:#7c3aed;">-</span>' : (item.color || (!hasData && activeItem ? `<span style="color:${inheritedTextColor};">${activeItem.color || ''}</span>` : ''))}</td>
-                    <td class="editable-cell text-right" ${trClick} ${rowSpanAttr}>${q > 0 ? UIUtils.formatNumber(q) : ''}</td>
+                    <td class="editable-cell text-right" ${trClick} ${rowSpanAttr}>${q > 0 ? UIUtils.formatNumber(q) : ''}${procM.minutes > 0 ? `<div style="font-size:0.68rem;color:#2563eb;font-weight:700;white-space:nowrap;" title="수량 × C/T ÷ CVT">예상 ${UIUtils.formatNumber(procM.minutes)}분</div>` : ''}</td>
+                    <td class="editable-cell text-center" ${trClick} ${rowSpanAttr}>${procM.cvt ? UIUtils.formatNumber(procM.cvt) : (hasData && !item.isTest ? _dash : '')}</td>
+                    <td class="editable-cell text-center" ${trClick} ${rowSpanAttr}>${procM.ct ? UIUtils.formatNumber(procM.ct) + '<span style="font-size:0.68rem;color:#94a3b8;">초</span>' : (hasData && !item.isTest ? _dash : '')}</td>
+                    <td class="editable-cell text-center" ${trClick} ${rowSpanAttr}>${procM.spindle ? UIUtils.formatNumber(procM.spindle) : (hasData && !item.isTest ? _dash : '')}</td>
                     <td class="editable-cell plan-note-cell" ${trClick} ${rowSpanAttr} title="${_escapeHtml((hasData ? item.workNote : '') || '')}" style="vertical-align:middle;">
                         <div class="plan-note-content">
-                            ${jigPhotoHtml}
                             ${hasData && item.workNote ? `<div class="plan-note-text">${_escapeHtml(item.workNote)}</div>` : ''}
                         </div>
                     </td>
@@ -1230,7 +1238,7 @@ const ProductionPlanModule = (function() {
 
             foot.innerHTML = `
                 <tr class="total-row">
-                    <td class="sticky-col font-bold" colspan="5" style="text-align:left;padding:8px 15px;"
+                    <td class="sticky-col font-bold" colspan="8" style="text-align:left;padding:8px 15px;"
                         id="planFootCell${tbodyId.replace('planGridBody','')}">
                         <div style="display:flex;align-items:center;gap:16px;margin-bottom:5px;">
                             <span id="planFootPlan${tbodyId}" style="font-size:0.78rem;color:#64748b;white-space:nowrap;"
@@ -1419,6 +1427,33 @@ const ProductionPlanModule = (function() {
         return products.find(p =>
             p.partName === partName && p.carModel === carModel && (p.color === color || !color || !p.color)
         ) || products.find(p => p.partName === partName && p.carModel === carModel);
+    }
+
+    /** 계획 1건의 공정 지표 — 제품 마스터의 해당 라인 CVT·C/T(초)와 계획수량으로 스핀들 수·예상 작업시간(분) 계산.
+     *  라인 매칭·폴백 순서는 calcEndTime과 동일하다. (CVT = 스핀들 1개당 생산 개수) */
+    function _planProcMetrics(item, lineName, qtyOverride) {
+        const out = { cvt: 0, ct: 0, spindle: 0, minutes: 0 };
+        if (!item || !item.partName) return out;
+        const prod = _findProductForPlan(item.carModel, item.partName, item.color);
+        if (!prod) return out;
+        const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, '')); return isNaN(n) ? 0 : n; };
+        let ct = 0, cvt = 0;
+        for (let i = 1; i <= 4; i++) {
+            if (prod['process' + i] === lineName && prod['ct' + i] && prod['cvt' + i]) { ct = num(prod['ct' + i]); cvt = num(prod['cvt' + i]); break; }
+        }
+        if (!ct || !cvt) {
+            for (const n of [2, 3, 1, 4]) {
+                if (prod['ct' + n] && prod['cvt' + n]) { ct = num(prod['ct' + n]); cvt = num(prod['cvt' + n]); break; }
+            }
+        }
+        if (!ct || !cvt) return out;
+        const qty = Number(qtyOverride != null ? qtyOverride : item.planQty) || 0;
+        out.cvt = cvt; out.ct = ct;
+        if (qty > 0) {
+            out.spindle = Math.ceil(qty / cvt);
+            out.minutes = Math.ceil(qty * (ct / cvt) / 60);
+        }
+        return out;
     }
 
     /* 생산계획에서 선택하는 컬러는 제품 마스터의 제품 컬러를 사용한다.
@@ -2658,7 +2693,16 @@ const ProductionPlanModule = (function() {
 
             if (!isNaN(ctNum) && !isNaN(cvtNum) && cvtNum !== 0) {
                 ctPerPiece = Number((ctNum / cvtNum).toFixed(2));
-                processInfo = `${processName} | CVT: ${cvtNum} | C/T: ${ctNum}`;
+                const _spd = qty > 0 ? Math.ceil(qty / cvtNum) : 0;
+                const _est = qty > 0 ? Math.ceil(qty * ctPerPiece / 60) : 0;
+                const _chip = (k, v, c) => `<span style="display:inline-flex;align-items:baseline;gap:5px;padding:3px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;"><span style="font-size:0.72rem;color:#64748b;font-weight:600;">${k}</span><strong style="color:${c || '#0f172a'};">${v}</strong></span>`;
+                processInfo = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">`
+                    + `<span style="font-size:0.78rem;color:#64748b;margin-right:2px;">${processName}</span>`
+                    + _chip('지그 CVT', UIUtils.formatNumber(cvtNum))
+                    + _chip('작업 C/TIME', UIUtils.formatNumber(ctNum) + '초')
+                    + _chip('스핀들 수', _spd ? UIUtils.formatNumber(_spd) + '개' : '-', '#2563eb')
+                    + (_est ? _chip('예상 작업시간', UIUtils.formatNumber(_est) + '분', '#ea580c') : '')
+                    + `</div>`;
             }
         }
 
@@ -2667,7 +2711,8 @@ const ProductionPlanModule = (function() {
         // 시작시간 가드는 이 아래(예상 종료시각 계산)에서만 적용한다.
         const processInfoEl = document.getElementById('processInfo');
         if (processInfoEl) {
-            processInfoEl.textContent = processInfo;
+            if (processInfo === '-') processInfoEl.textContent = '-';
+            else processInfoEl.innerHTML = processInfo;
             processInfoEl.style.color = processInfo === '-' ? 'var(--text-muted)' : 'var(--text-primary)';
         }
 
@@ -3942,7 +3987,8 @@ const ProductionPlanModule = (function() {
 
                 const isOvertimeStart = block.start === '18:00';
                 const timeText = block.legacy ? slotRangeText(block.start) : `${block.start} ~ ${block.end}`;
-                const printNoteHtml = block.isFirst ? _planJigPrintNoteHtml(item, line) : '';
+                const printPhotosHtml = block.isFirst ? _planJigPrintNoteHtml(item, line, 'photos') : '';
+                const printNoteHtml = block.isFirst ? _planJigPrintNoteHtml(item, line, 'note') : '';
                 renderedRowCount++;
 
                 rowsHtml.push(`
@@ -3950,7 +3996,7 @@ const ProductionPlanModule = (function() {
                         <td style="text-align:center;">${block.isFirst ? rowIdx++ : '-'}</td>
                         <td style="text-align:center;">${timeText}</td>
                         <td style="text-align:center;">${UIUtils.carModelLabel(item.carModel) || ''}</td>
-                        <td style="text-align:center;">${item.partName || ''}</td>
+                        <td class="print-name-cell" style="text-align:center;">${item.partName || ''}${printPhotosHtml}</td>
                         <td style="text-align:center;">${item.color || ''}</td>
                         <td style="text-align:right;">${block.isFirst && q > 0 ? UIUtils.formatNumber(q) + ' EA' : ''}</td>
                         <td></td>
@@ -3972,47 +4018,49 @@ const ProductionPlanModule = (function() {
         const remainingMinutes = totalMinutes % 60;
         const timeStr = totalHours > 0 ? `${totalHours}시간 ${remainingMinutes}분` : `${remainingMinutes}분`;
 
-        const printWindow = window.open('', '_blank', 'width=850,height=1100,scrollbars=yes,resizable=yes');
+        const printWindow = window.open('', '_blank', 'width=1250,height=900,scrollbars=yes,resizable=yes');
         printWindow.document.write(`
             <html>
             <head>
                 <title>작업 지시서 - ${line} (${date})</title>
                 <style>
-                    html { width:210mm; min-height:297mm; background:#fff; }
-                    body { box-sizing:border-box; width:190mm; min-height:277mm; margin:0 auto; font-family:'Malgun Gothic', sans-serif; padding:0; color:#333; background:#fff; }
-                    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #333; padding-bottom: 10px; margin-bottom: 20px; }
-                    .header h1 { margin: 0; font-size: 24px; }
+                    html { width:297mm; min-height:210mm; background:#fff; }
+                    body { box-sizing:border-box; width:277mm; min-height:190mm; margin:0 auto; font-family:'Malgun Gothic', sans-serif; padding:0; color:#333; background:#fff; }
+                    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #333; padding-bottom: 6px; margin-bottom: 10px; }
+                    .header h1 { margin: 0; font-size: 22px; }
                     .info { font-size: 14px; }
                     table { width: 100%; border-collapse: collapse; margin-top: 10px; table-layout: fixed; }
-                    th, td { border: 1px solid #333; padding: 4px 4px; font-size: 11px; word-break: keep-all; overflow-wrap:anywhere; vertical-align:middle; }
+                    th, td { border: 1px solid #333; padding: 4px 5px; font-size: 12px; word-break: keep-all; overflow-wrap:anywhere; vertical-align:middle; }
                     th { background-color: #f2f2f2; font-weight: bold; text-align:center; white-space:normal; }
                     tbody td { vertical-align:top; }
                     .overtime-row td { border-top: 3px solid #333 !important; }
                     .idle-row td { padding: 0; border-left: none; border-right: none; border-bottom: none; }
                     .total-label { text-align:right; font-weight:bold; background:#f9f9f9; }
                     .total-value { text-align:right; font-weight:bold; background:#f9f9f9; color: #0056b3; }
-                    .footer { margin-top: 30px; text-align: right; font-size: 12px; color: #666; }
+                    .footer { margin-top: 12px; text-align: right; font-size: 12px; color: #666; }
                     .print-note-cell { padding:4px; vertical-align:middle; }
                     .print-note-content { display:flex; flex-direction:column; align-items:stretch; gap:4px; width:100%; }
-                    .print-jig-photos { display:grid; grid-template-columns:1fr; justify-content:center; gap:3px; width:100%; }
+                    .print-name-cell { vertical-align:top; }
+                    .print-jig-photos { display:grid; grid-template-columns:repeat(2, 1fr); justify-content:center; gap:6px; width:100%; margin-top:6px; }
                     .print-jig-photos figure { margin:0; min-width:0; text-align:center; }
-                    .print-jig-photos img { display:block; margin:0 auto; width:52px; height:36px; object-fit:contain; background:#fff; border:1px solid #555; filter:grayscale(100%) contrast(1.15); -webkit-filter:grayscale(100%) contrast(1.15); }
+                    .print-jig-photos img { display:block; margin:0 auto; width:84px; height:48px; object-fit:contain; background:#fff; border:1px solid #555; filter:grayscale(100%) contrast(1.15); -webkit-filter:grayscale(100%) contrast(1.15); }
                     .print-jig-photos figcaption { margin-top:1px; font-size:7px; line-height:1.1; color:#222; white-space:nowrap; }
                     .print-work-note { font-size:9px; line-height:1.3; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
                     .print-work-note.has-photos { padding-top:3px; border-top:1px dashed #777; }
-                    /* A4 한 장에 맞추기 위한 단계별 압축 (인쇄 스크립트가 넘칠 때만 적용) */
-                    body.compact .print-jig-photos { grid-template-columns:1fr; gap:2px; }
-                    body.compact .print-jig-photos img { width:52px; height:26px; }
+                    /* A4 가로 한 장에 맞추기 위한 단계별 압축 (인쇄 스크립트가 넘칠 때만 적용) */
+                    body.compact .print-jig-photos { grid-template-columns:repeat(2, 1fr); gap:2px; }
+                    body.compact .print-jig-photos img { width:70px; height:34px; }
                     body.compact .print-work-note { font-size:8px; line-height:1.2; }
                     body.tiny th, body.tiny td { font-size:9px; padding:2px 3px; }
-                    body.tiny .print-jig-photos { grid-template-columns:1fr; gap:2px; }
-                    body.tiny .print-jig-photos img { width:52px; height:20px; }
+                    body.tiny .print-jig-photos { grid-template-columns:repeat(2, 1fr); gap:2px; }
+                    body.tiny .print-jig-photos img { width:56px; height:24px; }
                     body.tiny .print-jig-photos figcaption { display:none; }
                     body.tiny .print-work-note { font-size:7px; line-height:1.15; }
                     body.tiny .header { margin-bottom:8px; padding-bottom:6px; }
-                    @page { size: 210mm 297mm; margin: 10mm; }
+                    @page { size: 297mm 210mm; margin: 10mm; }
                     @media print {
-                        html, body { margin: 0; }
+                        html, body { margin: 0; width: 277mm; min-height: 0 !important; height: 190mm; overflow: hidden; }
+                        tr { break-inside: avoid; page-break-inside: avoid; }
                         .header { margin-bottom: 8px; }
                         .footer { margin-top: 8px; }
                         .no-print { display: none; }
@@ -4028,15 +4076,15 @@ const ProductionPlanModule = (function() {
                 </div>
                 <table>
                     <colgroup>
-                        <col style="width:28px;">
-                        <col style="width:82px;">
-                        <col style="width:52px;">
-                        <col style="width:150px;">
-                        <col style="width:48px;">
-                        <col style="width:58px;">
-                        <col style="width:58px;">
-                        <col style="width:90px;">
+                        <col style="width:34px;">
+                        <col style="width:104px;">
+                        <col style="width:70px;">
+                        <col>
+                        <col style="width:64px;">
+                        <col style="width:84px;">
+                        <col style="width:84px;">
                         <col style="width:120px;">
+                        <col style="width:170px;">
                     </colgroup>
                     <thead>
                         <tr>
@@ -4073,7 +4121,7 @@ const ProductionPlanModule = (function() {
                     <button onclick="window.close()" style="padding:10px 20px; margin-left:10px; cursor:pointer;">닫기</button>
                 </div>
                 <script>
-                    // A4 세로 한 장(여백 제외 190mm)에 표가 들어가도록 행 높이를 시간 비율대로 자동 조정한다.
+                    // A4 가로 한 장(여백 제외 277×190mm)에 표가 들어가도록 행 높이를 시간 비율대로 자동 조정한다.
                     // 작업 행은 내용(지그 사진·전달사항)이 들어갈 최소 높이를 지키고, 남는 공간을 시간 비율로 나눈다.
                     // 내용만으로도 넘치면 사진·글자를 단계적으로 줄인다.
                     (function () {
@@ -4089,17 +4137,17 @@ const ProductionPlanModule = (function() {
                             if (noPrint) noPrint.style.display = 'none';
                             body.style.padding = '0';
                             body.style.margin = '0';
-                            // 화면(팝업) 폭이 아니라 A4 세로 인쇄 폭(210mm - 좌우 여백 20mm)과 인쇄용 간격 기준으로 잰다.
+                            // 화면(팝업) 폭이 아니라 A4 가로 인쇄 폭(297mm - 좌우 여백 20mm)과 인쇄용 간격 기준으로 잰다.
                             var prevWidth = body.style.width;
                             var headerEl = document.querySelector('.header');
                             var footerEl = document.querySelector('.footer');
                             var prevHeaderMb = headerEl.style.marginBottom;
                             var prevFooterMt = footerEl.style.marginTop;
-                            body.style.width = '190mm';
+                            body.style.width = '277mm';
                             headerEl.style.marginBottom = '8px';
                             footerEl.style.marginTop = '8px';
                             var probe = document.createElement('div');
-                            probe.style.cssText = 'position:absolute;visibility:hidden;height:277mm;width:1px;';
+                            probe.style.cssText = 'position:absolute;visibility:hidden;height:190mm;width:1px;';
                             body.appendChild(probe);
                             var pageH = probe.offsetHeight;
                             body.removeChild(probe);
@@ -4140,7 +4188,15 @@ const ProductionPlanModule = (function() {
                                         // 행이 커진 만큼 지그 사진도 키운다(최대 1.5배). 사진이 늘어도 행 안에 들어가도록 여유를 둔다.
                                         var imgs = tr.querySelectorAll('.print-jig-photos img');
                                         if (imgs.length && kind === 'plan') {
-                                            var k = Math.min(1.5, Math.max(1, (h / minH[i]) * 0.9));
+                                            var k = Math.min(2.4, Math.max(1, (h / minH[i]) * 0.9));
+                                            // 사진이 전달사항 칸(2열)을 넘지 않도록 배율을 제한한다.
+                                            var noteCell = tr.querySelector('.print-name-cell');
+                                            if (noteCell && imgs[0]) {
+                                                var baseW = parseFloat(getComputedStyle(imgs[0]).width) || 1;
+                                                var cols = Math.min(2, imgs.length);
+                                                var maxW = (noteCell.clientWidth - 12 - (cols - 1) * 4) / cols;
+                                                k = Math.min(k, maxW / baseW);
+                                            }
                                             [].forEach.call(imgs, function (im) {
                                                 var cs = getComputedStyle(im);
                                                 im.style.width = (parseFloat(cs.width) * k) + 'px';
@@ -4151,6 +4207,10 @@ const ProductionPlanModule = (function() {
                                     break;
                                 }
                             }
+                            // 최종 안전장치: 그래도 한 장을 넘으면 전체를 비율로 축소해 반드시 1페이지에 담는다.
+                            body.style.zoom = '';
+                            var contentH = document.querySelector('.footer').getBoundingClientRect().bottom - document.querySelector('.header').getBoundingClientRect().top;
+                            if (contentH > pageH) { body.style.zoom = String(Math.max(0.3, (pageH - 2) / contentH)); }
                             body.style.padding = prevPadding;
                             body.style.margin = prevMargin;
                             body.style.width = prevWidth;

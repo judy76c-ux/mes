@@ -3752,6 +3752,12 @@ td.pq-overdue-date-cell {
     min-width: 0;
 }
 
+.plan-jig-photo-strip--small {
+    grid-template-columns: repeat(2, minmax(0, 40px));
+    gap: 4px;
+    width: auto;
+}
+
 .plan-jig-photo-strip {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 56px));
