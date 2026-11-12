@@ -157,6 +157,10 @@ foreach ($item in $ApiItems) {
     Copy-DeployItem $item
 }
 
+# Cache busting: stamp ?v=<content hash> on scripts/css and write version.json (see scripts/stamp-asset-versions.ps1)
+. (Join-Path $ScriptRoot "scripts\stamp-asset-versions.ps1")
+Stamp-AssetVersions -Root $WorkDir
+
 $RemoteDeployScriptPath = Join-Path $WorkDir "deploy-remote.sh"
 $RemoteDeployScript = @'
 set -e
@@ -172,7 +176,7 @@ KEEP_DEPLOY_BACKUPS="$7"
 mkdir -p "$REMOTE_BACKUP/web/assets" "$REMOTE_BACKUP/api-server"
 
 if [ -d "$WEB_ROOT" ]; then
-  for item in index.html 404.html css js modules ubuntu; do
+  for item in index.html 404.html version.json css js modules ubuntu; do
     if [ -e "$WEB_ROOT/$item" ]; then
       cp -a "$WEB_ROOT/$item" "$REMOTE_BACKUP/web/" || true
     fi
@@ -196,7 +200,7 @@ fi
 
 mkdir -p "$WEB_ROOT" "$APP_ROOT/api-server"
 
-for item in index.html 404.html css js modules ubuntu; do
+for item in index.html 404.html version.json css js modules ubuntu; do
   if [ -e "$PWD/$item" ]; then
     rm -rf "$WEB_ROOT/$item"
     cp -a "$PWD/$item" "$WEB_ROOT/"

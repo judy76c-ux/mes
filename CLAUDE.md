@@ -87,3 +87,5 @@ js/
 - DB 버전(`DB_VERSION`) 변경 시 반드시 `onupgradeneeded` 핸들러에서 마이그레이션 처리
 - `Storage.init()` 완료 전에 모듈이 데이터에 접근하면 안 됨 (app.js 부트스트랩 순서 유지)
 - Chart.js 인스턴스는 재렌더링 시 반드시 `.destroy()` 후 재생성
+
+- **캐시 갱신은 배포가 자동 처리**: `index.html`/`js/app.js`의 `?v=` 숫자는 수동 관리하지 않는다. `deploy.ps1`이 배포 사본에서 파일 내용 해시로 자동 덮어쓰고(`scripts/stamp-asset-versions.ps1`), `version.json` + `js/version-check.js`가 열려 있는 화면에 새 버전 배너를 띄운다. 새 `<script>`를 추가할 때도 `?v=1` 같은 임시 값만 붙이면 된다.
