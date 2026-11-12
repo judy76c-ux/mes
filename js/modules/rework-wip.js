@@ -1749,6 +1749,27 @@ var ReworkWipModule = (function () {
         return Storage.add(WIP_STORE, rec);
     }
 
+    /** 사출 LOT의 수입검사일 조회 — 수입검사일지 → 사출창고 입고 기록 순. 없으면 ''. */
+    function _findInjInspDate(carModel, partName, injLot) {
+        try {
+            const insps = Storage.getAll(DB.STORES.INJECTION_INSPECTIONS) || [];
+            for (let i = 0; i < insps.length; i++) {
+                const insp = insps[i];
+                if (!insp || !insp.date || !_partsMatch(insp.partName, partName, carModel || insp.carModel)) continue;
+                const lots = (insp.lots && insp.lots.length) ? insp.lots : (insp.lotNo ? [{ lotNo: insp.lotNo }] : []);
+                if (lots.some(function (x) { return String((x && x.lotNo) || '').trim() === injLot; })) {
+                    return String(insp.date).slice(0, 10);
+                }
+            }
+            const inv = (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || []).find(function (r) {
+                return r && r.type === '입고' && r.inspDate && String(r.lotNo || '').trim() === injLot &&
+                    _partsMatch(r.partName, partName, carModel || r.carModel);
+            });
+            if (inv) return String(inv.inspDate).slice(0, 10);
+        } catch (e) { /* 표시용 — 무시 */ }
+        return '';
+    }
+
     /**
      * 레이져 대기품 → 잔여 재공품 이관 입고 (MES 관리자 전용 흐름에서 호출).
      * lots: [{ lotNo(사출LOT), qty }], paintLot: 이관하는 도장 LOT.
@@ -1779,6 +1800,8 @@ var ReworkWipModule = (function () {
                     inspDate = _lotFieldsOf(src).inspDate;
                     trace = src.trace;
                 }
+                // 잔여 재공품에 없던 LOT은 사출 수입검사일지 / 사출창고 입고 기록에서 수입검사일을 찾는다.
+                if (!inspDate) inspDate = _findInjInspDate(carModel, partName, injLot);
             } else {
                 injLot = '';
             }
@@ -1792,7 +1815,8 @@ var ReworkWipModule = (function () {
                 source: 'laser_standby_transfer',
                 createdAt: new Date().toISOString()
             };
-            _applyLotFieldsToRec(rec, { injLot: injLot, inspDate: inspDate, paintLot: paintLot }, trace);
+            // 잔여 재공품은 사출 LOT(+수입검사일)만 기억한다 — 도장 LOT은 저장하지 않는다.
+            _applyLotFieldsToRec(rec, { injLot: injLot, inspDate: inspDate, paintLot: '' }, trace);
             created.push(await Storage.add(WIP_STORE, rec));
         }
         const el = document.getElementById('contentArea');

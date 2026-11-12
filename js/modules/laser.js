@@ -12295,14 +12295,14 @@ var LaserStandbyModule = (function() {
         const paintLot = decodeURIComponent(paintLotEnc || '');
         const parts = key.split('||');
         const carModel = parts[0] || '', partName = parts[1] || '', color = parts[2] || '';
-        const { inventoryMap } = _buildInventorySnapshot();
-        const item = inventoryMap[key];
-        const currentStock = item ? Math.max(0, item.inQty - item.outQty) : 0;
+        // 상세 화면(_showItemDetail)과 같은 기준 — 화면에 보이는 LOT 수량 그대로 이관한다(비율 축소 없음).
+        const snapshot = _getDetailSnapshot(key);
+        const item = snapshot.item;
+        const currentStock = Math.max(0, Number(snapshot.stock) || 0);
 
-        let allLots = _buildLotBalanceRows(key, item).map(function(lot) {
+        const allLots = _buildLotBalanceRows(key, item).map(function(lot) {
             return { paintLot: String(lot.paintLot || '').trim(), injectionLot: String(lot.lotNo || '').trim(), qty: _normalizeQty(lot.qty) };
         }).filter(function(lot) { return lot.injectionLot && lot.qty > 0; });
-        allLots = _scaleLotRowsToTotal(allLots, currentStock);
 
         const moving = allLots.filter(function(l) { return l.paintLot === paintLot; });
         const remaining = allLots.filter(function(l) { return l.paintLot !== paintLot; });

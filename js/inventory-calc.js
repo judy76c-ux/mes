@@ -105,6 +105,7 @@ var InvCalc = (function () {
 
     /** 기록 1건의 부호 있는 수량 (출고는 음수). 미차감 처리·현재고 확정은 순합계에 넣지 않는다. */
     function signedQtyOf(rec) {
+        if (isCancelledRec(rec)) return 0;
         if (rec && (rec.unmatchedAction === 'clear' || rec.unmatchedAction === 'absorb')) return 0;
         if (isStockBaseline(rec)) return 0;
         return (rec && rec.type === '출고' ? -1 : 1) * qtyOf(rec);
@@ -196,8 +197,14 @@ var InvCalc = (function () {
         return Object.values(map).reduce((s, l) => s + l.qty, 0);
     }
 
+    /** 계획 취소 등으로 무효 처리된 기록(type '취소' / cancelled) — 재고 재생에서 완전히 제외한다.
+     *  (제외하지 않으면 type이 '출고'가 아니라서 "입고"로 가산되어 재고가 그 수량의 2배로 늘어난다.) */
+    function isCancelledRec(rec) {
+        return !!(rec && (rec.cancelled === true || rec.type === '취소'));
+    }
+
     function _sortRecords(records) {
-        return (records || []).slice().sort((a, b) => {
+        return (records || []).filter(r => !isCancelledRec(r)).slice().sort((a, b) => {
             const sa = recordStamp(a);
             const sb = recordStamp(b);
             return sa.localeCompare(sb)
