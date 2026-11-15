@@ -8897,7 +8897,8 @@ const ShippingBypassModule = (function () {
     const BYPASS_NOTE = '출하검사 바이패스(임시) 자동 합격 — 외관·신뢰성 검사 미실시';
     const RECEIPT_PENDING = '입고대기';
     const RECEIPT_DONE    = '입고완료';
-    const CONFIRM_ROLES   = ['admin', 'logistics_worker'];
+    // 운영 서버의 물류 역할 키는 'logistics'(표시명 물류작업자)라 기본 키 'logistics_worker'와 둘 다 허용
+    const CONFIRM_ROLES   = ['admin', 'logistics_worker', 'logistics'];
 
     let _sweepPromise = null;
     let _sweepTimer = null;
