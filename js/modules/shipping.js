@@ -8924,7 +8924,12 @@ const ShippingBypassModule = (function () {
     }
     function canConfirmReceipt() {
         const roles = _userRoles(_user());
-        return roles.some(r => CONFIRM_ROLES.includes(r));
+        if (roles.some(r => CONFIRM_ROLES.includes(r))) return true;
+        // 직접 만든 역할(예: 물류담당자)도 제품 창고 입력 권한이 있으면 입고 확인 가능
+        try {
+            return typeof AuthModule !== 'undefined' && !!AuthModule.canWritePage
+                && AuthModule.canWritePage('product-warehouse') === true;
+        } catch (e) { return false; }
     }
     function _isAdmin() {
         return _userRoles(_user()).includes('admin');
@@ -9164,7 +9169,7 @@ const ShippingBypassModule = (function () {
     }
 
     function confirmReceipt(inspId) {
-        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 물류작업자 또는 관리자만 할 수 있습니다.', 'warning'); return; }
+        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 제품 창고 입력 권한이 있는 사용자(물류작업자·관리자 등)만 할 수 있습니다.', 'warning'); return; }
         const rec = Storage.getById(SI_STORE, inspId);
         if (!rec || rec.receiptStatus !== RECEIPT_PENDING) { UIUtils.toast('이미 처리되었거나 찾을 수 없는 건입니다.', 'warning'); _refreshReceiptViews(); return; }
         const label = [rec.carModel, rec.partName, rec.color].filter(Boolean).join(' / ');
@@ -9186,7 +9191,7 @@ const ShippingBypassModule = (function () {
     }
 
     function confirmAllReceipts() {
-        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 물류작업자 또는 관리자만 할 수 있습니다.', 'warning'); return; }
+        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 제품 창고 입력 권한이 있는 사용자(물류작업자·관리자 등)만 할 수 있습니다.', 'warning'); return; }
         const rows = listPendingReceipts();
         if (!rows.length) { UIUtils.toast('입고 확인 대기 품목이 없습니다.', 'info'); return; }
         const total = rows.reduce((s, r) => s + (Number(r.lotSize) || 0), 0);
@@ -9231,7 +9236,7 @@ const ShippingBypassModule = (function () {
                 ${can ? `<button class="btn btn-sm btn-primary" style="margin-left:auto;"
                     onclick="UIUtils.guardClick('pw-receipt-all', () => ShippingBypassModule.confirmAllReceipts(), event)">
                     <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">done_all</span> 전체 입고 확인</button>`
-                    : `<span style="margin-left:auto;font-size:0.78rem;color:var(--accent-red);">입고 확인 권한: 물류작업자·관리자</span>`}
+                    : `<span style="margin-left:auto;font-size:0.78rem;color:var(--accent-red);">입고 확인 권한: 제품 창고 입력 권한 필요</span>`}
             </div>
             <div class="card-body" style="padding:0;">
                 <div class="data-table-wrapper">
