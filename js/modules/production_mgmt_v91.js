@@ -33988,6 +33988,10 @@ var ProdEquipmentModule = (function() {
                 .filter(e => e.process === proc.name)
                 .sort(_equipOrderCompare);
             cols += renderCol(proc, equips, proc.common, false);
+            if (!(admin && _equipEditMode) && index + 1 === rowBreakIndex && index + 1 < visibleProcs.length) {
+                // 보기 모드에서도 저장된 행 경계를 그대로 적용 (화면 폭에 따른 자동 줄바꿈 방지)
+                cols += `<div style="flex:0 0 100%;width:100%;height:0;border-top:1px dashed var(--border-color);"></div>`;
+            }
             if (admin && _equipEditMode && index + 1 === rowBreakIndex && index + 1 < visibleProcs.length) {
                 cols += `<div data-proc-row-drop="true"
                     ondragover="ProdEquipmentModule._procRowDragOver(event)"
@@ -34018,6 +34022,7 @@ var ProdEquipmentModule = (function() {
 
         _fitEquipColRow();
         _bindEquipRowFit();
+        _pullProcLayout();
     }
 
     /**
@@ -34181,6 +34186,29 @@ var ProdEquipmentModule = (function() {
     }
     function _saveProcOrder(obj) {
         localStorage.setItem(_PROC_ORDER_KEY, JSON.stringify(obj));
+        _pushProcLayout();
+    }
+    // 공정 배치(순서/행 경계)를 서버 설정에도 저장해 다른 PC·브라우저의 보기 모드에도 적용
+    const _PROC_LAYOUT_CFG = 'equip_proc_layout_v1';
+    function _pushProcLayout() {
+        try {
+            Storage.setConfigValue(_PROC_LAYOUT_CFG, { order: _loadProcOrder(), breaks: _loadProcRowBreaks() })
+                .catch(() => {});
+        } catch (e) {}
+    }
+    let _procLayoutSynced = false;
+    async function _pullProcLayout() {
+        if (_procLayoutSynced) return;
+        _procLayoutSynced = true;
+        try {
+            const cfg = await Storage.getConfigValue(_PROC_LAYOUT_CFG);
+            if (!cfg || typeof cfg !== 'object') return;
+            const before = localStorage.getItem(_PROC_ORDER_KEY) + '|' + localStorage.getItem(_PROC_ROW_BREAK_KEY);
+            if (cfg.order) localStorage.setItem(_PROC_ORDER_KEY, JSON.stringify(cfg.order));
+            if (cfg.breaks) localStorage.setItem(_PROC_ROW_BREAK_KEY, JSON.stringify(cfg.breaks));
+            const after = localStorage.getItem(_PROC_ORDER_KEY) + '|' + localStorage.getItem(_PROC_ROW_BREAK_KEY);
+            if (before !== after) _renderEquipList();
+        } catch (e) {}
     }
     function _orderProcStations(stations, line) {
         const list = Array.isArray(stations) ? stations.slice() : [];
@@ -34198,6 +34226,7 @@ var ProdEquipmentModule = (function() {
     }
     function _saveProcRowBreaks(obj) {
         localStorage.setItem(_PROC_ROW_BREAK_KEY, JSON.stringify(obj));
+        _pushProcLayout();
     }
     function _getProcRowBreak(line, count, fallback) {
         const saved = Number(_loadProcRowBreaks()[line || _line]);
