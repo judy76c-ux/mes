@@ -1699,6 +1699,8 @@ var ReworkWipModule = (function () {
                       <td style="padding:7px 10px;white-space:nowrap;">
                         <button class="btn btn-sm btn-outline" style="padding:2px 8px;"
                             onclick="ReworkWipModule.openEditFromDetail('${_esc(r.id)}','${_esc(carModel || '')}','${_esc(partName)}','${_esc(color || '')}')">수정</button>
+                        ${_isAdminUser() ? `<button class="btn btn-sm" style="padding:2px 8px;color:#dc2626;border:1px solid #dc2626;background:transparent;margin-left:4px;"
+                            onclick="ReworkWipModule.deleteFromDetail('${_esc(r.id)}','${_esc(carModel || '')}','${_esc(partName)}','${_esc(color || '')}')">삭제</button>` : ''}
                       </td>
                     </tr>`;
                   }).join('')}
@@ -1812,6 +1814,25 @@ var ReworkWipModule = (function () {
             UIUtils.toast('보정 실패: ' + (e.message || e), 'error');
         } finally {
             _adjustBusy = false;
+        }
+    }
+
+    /** 「보기」 상세 모달에서 건 삭제 (MES 관리자 전용) — 삭제 후 상세를 새 데이터로 다시 연다. */
+    async function deleteFromDetail(id, carModel, partName, color) {
+        if (!_isAdminUser()) { UIUtils.toast('MES 관리자만 삭제할 수 있습니다.', 'warning'); return; }
+        const rec = _getAll().find(function (r) { return r.id === id; });
+        if (!rec) { UIUtils.toast('이미 삭제되었거나 찾을 수 없는 건입니다.', 'warning'); return; }
+        const lot = _lotFieldsOf(rec).injLot || '-';
+        if (!confirm('[' + rec.type + '] ' + (rec.date || '') + ' · 사출LOT ' + lot + ' · ' + _fmt(rec.qty) + ' EA 건을 삭제하시겠습니까?\n재공 수량이 바로 달라집니다.')) return;
+        try {
+            await Storage.remove(WIP_STORE, id);
+            UIUtils.toast('삭제되었습니다.', 'success');
+            const el = document.getElementById('contentArea');
+            if (el) render(el);
+            UIUtils.closeModal();
+            setTimeout(function () { openStockDetailModal(carModel, partName, color); }, 80);
+        } catch (e) {
+            UIUtils.toast('삭제 실패: ' + (e.message || e), 'error');
         }
     }
 
@@ -1955,6 +1976,7 @@ var ReworkWipModule = (function () {
         openStockDetailModal,
         openAdjustModal,
         saveAdjust,
+        deleteFromDetail,
         addFromPaintingInspection,
         getStockQty,
         getStockLots,
