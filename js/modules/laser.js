@@ -4271,11 +4271,15 @@ var LaserInspectionModule = (function() {
                 <span style="font-weight:700;font-size:0.98rem;color:${parseFloat(failRate) > 0 ? 'var(--accent-red)' : 'var(--accent-green)'};">${failRate}%</span>
             </div>
 
-            ${(Array.isArray(d.inspectors) && d.inspectors.length) ? `
+            ${(Array.isArray(d.inspectors) && d.inspectors.filter(Boolean).length) ? `
             <div style="background:var(--bg-secondary);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:0.82rem;">
-                <span style="color:var(--text-muted);">검사자</span>
-                <strong style="margin-left:6px;color:var(--text-primary);">${d.inspectors.join(', ')}</strong>
-            </div>` : ''}
+                <span style="color:var(--text-muted);">외관 검사자</span>
+                <strong style="margin-left:6px;color:var(--text-primary);">${d.inspectors.filter(Boolean).join(', ')}</strong>
+            </div>` : `
+            <div style="background:rgba(239,68,68,0.08);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:0.82rem;">
+                <span style="color:var(--text-muted);">외관 검사자</span>
+                <strong style="margin-left:6px;color:var(--accent-red);">미입력</strong>
+            </div>`}
 
             <!-- 포장 정보 -->
             ${(d.packQty > 0 || d.residualQty > 0 || d.packBoxCount > 0 || Number(d.prevResidualQty) > 0) ? `
@@ -5030,7 +5034,7 @@ var LaserInspectionModule = (function() {
     function _buildInspectorCard() {
         return `
         <div style="display:flex;align-items:flex-end;gap:8px;flex:1 1 auto;flex-wrap:wrap;min-width:0;">
-            <span style="font-size:0.82rem;font-weight:700;color:var(--text-primary);white-space:nowrap;align-self:center;padding-bottom:2px;">검사자</span>
+            <span style="font-size:0.82rem;font-weight:700;color:var(--text-primary);white-space:nowrap;align-self:center;padding-bottom:2px;">외관 검사자</span>
             <div style="display:flex;align-items:flex-end;gap:8px;flex:1 1 auto;flex-wrap:wrap;min-width:0;" id="liInspectorContainer"></div>
             <button type="button" class="btn btn-sm btn-primary" id="liAddInspectorBtn"
                 onclick="LaserInspectionModule._addInspectorField()"
@@ -5255,7 +5259,7 @@ var LaserInspectionModule = (function() {
             container.inspectorCount = container.querySelectorAll('[id^="liInspector"]').length;
         }
         if (!isFirst && container.inspectorCount >= 5) {
-            UIUtils.toast('검사자는 최대 5명까지 추가할 수 있습니다.', 'warning');
+            UIUtils.toast('외관 검사자는 최대 5명까지 추가할 수 있습니다.', 'warning');
             return;
         }
 
@@ -5264,14 +5268,20 @@ var LaserInspectionModule = (function() {
         const selectedId = selectedName
             ? (inspectors.find(insp => (insp.name || insp.id) === selectedName)?.id || '')
             : '';
+        // 저장된 검사자가 검사자 마스터에 없으면(삭제·개명 등) "선택 안함"으로 보이며 누락되므로,
+        // 저장된 이름 그대로 선택지에 넣어 보여 주고 다시 저장해도 유지되게 한다.
+        const orphanName = (selectedName && !selectedId) ? String(selectedName) : '';
+        const orphanAttr = orphanName.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const orphanText = orphanName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
         container.insertAdjacentHTML('beforeend', `
             <div class="form-group" id="liInspectorGroup${idx}" style="margin:0;flex:0 1 160px;min-width:120px;max-width:200px;">
-                <label class="form-label" style="font-size:0.72rem;margin-bottom:2px;">검사자${idx}</label>
+                <label class="form-label" style="font-size:0.72rem;margin-bottom:2px;white-space:nowrap;">외관 검사자${idx}</label>
                 <select id="liInspector${idx}" class="form-select"
                     style="padding:5px 6px;border:1px solid var(--border);font-size:0.85rem;width:100%;"
                     onchange="LaserInspectionModule._syncInspectorOptions()">
                     <option value="">선택 안함</option>
+                    ${orphanName ? `<option value="__saved__${orphanAttr}" selected>${orphanText}</option>` : ''}
                     ${inspectors.map(insp => {
                         const id = insp.id || '';
                         const name = insp.name || insp.id || '';
