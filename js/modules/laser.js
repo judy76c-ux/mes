@@ -3409,10 +3409,13 @@ var LaserInspectionModule = (function() {
     }
 
     // 수입검사일 목록 — 검사 기록이 있으면 클릭해 사출 수입검사 일지 상세로 이동
-    function _incomingLinkListHtml(refs) {
+    // 수입검사 기록이 없는 사출 LOT은 사내 제작(내작) 사출품으로 표시한다.
+    const _IN_HOUSE_INJ_LABEL = '<span style="color:var(--text-secondary);font-size:0.8em;font-weight:600;white-space:nowrap;">내작 사출품</span>';
+
+    function _incomingLinkListHtml(refs, hasMissing) {
         const rows = Array.isArray(refs) ? refs : [];
-        if (!rows.length) return '<span style="color:var(--text-muted);">-</span>';
-        return '<div style="display:flex;flex-direction:column;gap:5px;">' + rows.map(r => {
+        if (!rows.length) return _IN_HOUSE_INJ_LABEL;
+        return '<div style="display:flex;flex-direction:column;gap:5px;">' + (hasMissing ? _IN_HOUSE_INJ_LABEL : '') + rows.map(r => {
             if (!r.id) return _dateStack(r.date, '');
             return '<a href="javascript:void(0)" title="사출 수입검사 일지로 이동" ' +
                 'onclick="event.stopPropagation();LaserInspectionModule.goIncomingInspection(\'' + String(r.id).replace(/[^A-Za-z0-9_-]/g, '') + '\')" ' +
@@ -3475,7 +3478,11 @@ var LaserInspectionModule = (function() {
         });
         const incomingRefs = Object.keys(refMap).sort().map(k => refMap[k]);
         const incomingDates = [...new Set(incomingRefs.map(r => r.date))];
+        // 사출 LOT은 있는데 수입검사 기록이 없는 LOT 수 (내작 사출품 표시용)
+        const missingIncoming = lotPairs.filter(x => x.lotNo && !_incomingRefFor(carModel, x.lotNo, x.paintDate, partNames)).length;
         return {
+            machine: (work && work.machine) || (row && row.machine) || '',
+            missingIncoming,
             work,
             laserDate: source.date || row?.date || '',
             laserTime: source.startTime || row?.inspectionStartTime || '',
@@ -3692,6 +3699,7 @@ var LaserInspectionModule = (function() {
                             .li-hist-table th,.li-hist-table td{padding:clamp(6px,0.55vw,10px) clamp(6px,0.7vw,12px);vertical-align:middle;word-break:keep-all;}
                             .li-hist-table th{white-space:nowrap;line-height:1.25;}
                             .li-hist-table .col-date{min-width:5.5em;width:6%;}
+                            .li-hist-table .col-mach{min-width:4.5em;width:5%;white-space:nowrap;text-align:center;}
                             .li-hist-table .col-car{min-width:4.5em;width:5%;white-space:nowrap;}
                             .li-hist-table .col-part{min-width:10em;width:14%;}
                             .li-hist-table .col-lot{min-width:5.5em;width:7%;}
@@ -3719,6 +3727,7 @@ var LaserInspectionModule = (function() {
                                     <tr>
                                         <th class="col-date">검사일</th>
                                         <th class="col-date">레이져 작업일</th>
+                                        <th class="col-mach">레이져 호기</th>
                                         <th class="col-car">차종</th>
                                         <th class="col-part">품명</th>
                                         <th class="col-lot">도장LOT</th>
@@ -4071,7 +4080,7 @@ var LaserInspectionModule = (function() {
     function renderTable(data) {
         const tbody = document.getElementById('liTableBody');
         if (data.length === 0) {
-            tbody.innerHTML = `<tr><td colspan="21" style="text-align:center;padding:30px;color:var(--text-muted);">검사 기록이 없습니다.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="22" style="text-align:center;padding:30px;color:var(--text-muted);">검사 기록이 없습니다.</td></tr>`;
             return;
         }
         const canEdit = _canEditInspection();
@@ -4100,11 +4109,12 @@ var LaserInspectionModule = (function() {
                 <tr style="cursor:pointer;" onclick="LaserInspectionModule._showDetail('${d.id}', event)">
                     <td class="col-date">${_dateStack(d.date, d.inspectionStartTime)}</td>
                     <td class="col-date">${_laserDateLinkHtml(lotInfo)}</td>
+                    <td class="col-mach">${lotInfo.machine ? `<span class="badge badge-info">${String(lotInfo.machine).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>` : '-'}</td>
                     <td class="col-car">${d.carModel || '-'}</td>
                     <td class="col-part" style="font-weight:600;line-height:1.35;">${d.partName || '-'}</td>
                     <td class="col-lot">${_paintLinkListHtml(lotInfo)}</td>
                     <td class="col-inj">${_lotListHtml(lotInfo.injectionLots)}</td>
-                    <td class="col-date">${_incomingLinkListHtml(lotInfo.incomingRefs)}</td>
+                    <td class="col-date">${_incomingLinkListHtml(lotInfo.incomingRefs, lotInfo.missingIncoming > 0)}</td>
                     <td class="col-num">${UIUtils.formatNumber(d.inspQty)}</td>
                     <td class="col-num" style="color:var(--accent-green);font-weight:600;">${UIUtils.formatNumber(d.goodQty)}</td>
                     <td class="col-num" style="color:var(--accent-red);font-weight:700;">${UIUtils.formatNumber(d.failQty)}</td>
@@ -4233,7 +4243,7 @@ var LaserInspectionModule = (function() {
                 </div>
                 <div style="background:var(--bg-secondary);border-radius:8px;padding:8px 10px;">
                     <div style="font-size:0.68rem;color:var(--text-muted);margin-bottom:2px;">수입검사일</div>
-                    <div>${_incomingLinkListHtml(lotInfo.incomingRefs)}</div>
+                    <div>${_incomingLinkListHtml(lotInfo.incomingRefs, lotInfo.missingIncoming > 0)}</div>
                 </div>
             </div>
 
