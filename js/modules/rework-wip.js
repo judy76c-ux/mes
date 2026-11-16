@@ -753,6 +753,12 @@ var ReworkWipModule = (function () {
                                 onclick="ReworkWipModule.openStockDetailModal('${_esc(s.carModel || '')}','${_esc(s.partName || '')}','${_esc(s.color || '')}')">
                                 <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">visibility</span> 보기
                             </button>
+                            ${(s.qty > 0 && _isAdminUser())
+                              ? `<button class="btn btn-sm btn-outline" style="padding:3px 10px;font-size:.78rem;margin-left:4px;"
+                                    onclick="ReworkWipModule.openAdjustModal('${_esc(s.carModel || '')}','${_esc(s.partName || '')}','${_esc(s.color || '')}')">
+                                    <span class="material-symbols-outlined" style="font-size:14px;vertical-align:-3px;">edit</span> 수정
+                                 </button>`
+                              : ''}
                             ${s.qty > 0
                               ? `<button class="btn btn-sm btn-primary" style="padding:3px 10px;font-size:.78rem;margin-left:4px;"
                                     onclick="ReworkWipModule.openDispatchModal('${_esc(s.carModel || '')}','${_esc(s.partName || '')}','${_esc(s.color || '')}',${s.qty})">
@@ -1712,6 +1718,103 @@ var ReworkWipModule = (function () {
             '960px');
     }
 
+    // ── MES 관리자: 사출LOT별 재공 수량 직접 보정 ─────────────────────
+    // 기존 이력은 건드리지 않고, LOT별 현재 수량과 입력값의 차이만큼 보정 입고/출고 기록을 추가한다.
+    let _adjustCtx = null;
+    let _adjustBusy = false;
+
+    function _isAdminUser() {
+        const u = _currentUser();
+        if (!u) return false;
+        return [].concat(Array.isArray(u.roles) ? u.roles : [], u.role).map(String).indexOf('admin') >= 0;
+    }
+
+    function openAdjustModal(carModel, partName, color) {
+        if (!_isAdminUser()) { UIUtils.toast('MES 관리자만 수량을 보정할 수 있습니다.', 'warning'); return; }
+        const lots = getStockLots(carModel, partName, color);
+        _adjustCtx = { carModel: carModel, partName: partName, color: color, lots: lots };
+        if (!lots.length) { UIUtils.toast('보정할 재공 LOT이 없습니다.', 'info'); return; }
+        const th = 'padding:7px 10px;font-weight:600;color:var(--text-secondary);white-space:nowrap;';
+        const body = `<div style="padding:4px 0;">
+            <div style="padding:10px 12px;background:var(--bg-secondary);border-radius:8px;font-size:.84rem;margin-bottom:12px;">
+                ${_esc(carModel || '-')} · <strong>${_esc(partName)}</strong>${color ? ' · ' + _esc(color) : ''}<br>
+                <span style="color:var(--text-muted);">LOT별 "보정 후 수량"을 입력하세요. 차이만큼 보정 입고/출고 기록이 이력에 남습니다. 0을 입력하면 해당 LOT 재공이 모두 빠집니다.</span>
+            </div>
+            <table class="data-table data-table--content" style="width:100%;border-collapse:collapse;font-size:.88rem;">
+                <thead><tr style="background:var(--bg-secondary);text-align:left;">
+                    <th style="${th}">사출LOT</th><th style="${th}">수입검사일</th>
+                    <th style="${th}text-align:right;">현재 수량</th><th style="${th}text-align:right;">보정 후 수량</th>
+                </tr></thead>
+                <tbody>${lots.map(function (l, i) {
+                    return `<tr style="border-top:1px solid var(--border-color);">
+                        <td style="padding:7px 10px;white-space:nowrap;font-family:monospace;font-weight:700;">${_esc(l.injLot || '-')}</td>
+                        <td style="padding:7px 10px;white-space:nowrap;">${_esc(l.inspDate || '-')}</td>
+                        <td style="padding:7px 10px;text-align:right;white-space:nowrap;">${_fmt(l.qty)}</td>
+                        <td style="padding:7px 10px;text-align:right;"><input type="number" min="0" step="1" id="rwAdj${i}" value="${l.qty}"
+                            style="width:110px;text-align:right;padding:5px 8px;border:1px solid var(--border-color);border-radius:6px;"></td>
+                    </tr>`;
+                }).join('')}</tbody>
+            </table>
+            <div style="margin-top:12px;">
+                <label style="font-size:.82rem;color:var(--text-secondary);white-space:nowrap;">사유</label>
+                <input type="text" id="rwAdjReason" placeholder="예) 중복 입고 정정" style="width:100%;padding:6px 10px;border:1px solid var(--border-color);border-radius:6px;margin-top:4px;">
+            </div>
+        </div>`;
+        UIUtils.showModal('잔여 재공품 수량 보정 (관리자)', body, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="ReworkWipModule.saveAdjust()">보정 저장</button>
+        `, '640px');
+    }
+
+    async function saveAdjust() {
+        if (!_isAdminUser()) { UIUtils.toast('MES 관리자만 수량을 보정할 수 있습니다.', 'warning'); return; }
+        if (!_adjustCtx || _adjustBusy) return;
+        const ctx = _adjustCtx;
+        const reason = ((document.getElementById('rwAdjReason') || {}).value || '').trim();
+        const changes = [];
+        for (let i = 0; i < ctx.lots.length; i++) {
+            const raw = (document.getElementById('rwAdj' + i) || {}).value;
+            const next = Math.floor(Number(raw));
+            if (raw === '' || !Number.isFinite(next) || next < 0) {
+                UIUtils.toast('보정 후 수량은 0 이상의 숫자로 입력하세요.', 'error');
+                return;
+            }
+            const diff = next - ctx.lots[i].qty;
+            if (diff !== 0) changes.push({ lot: ctx.lots[i], from: ctx.lots[i].qty, to: next, diff: diff });
+        }
+        if (!changes.length) { UIUtils.toast('변경된 수량이 없습니다.', 'info'); return; }
+        _adjustBusy = true;
+        try {
+            const nowIso = new Date().toISOString();
+            for (const c of changes) {
+                const rec = {
+                    date: _today(),
+                    type: c.diff > 0 ? '입고' : '출고',
+                    carModel: ctx.carModel,
+                    partName: ctx.partName,
+                    color: ctx.color,
+                    qty: Math.abs(c.diff),
+                    location: '',
+                    note: '관리자 수량 보정 (' + _fmt(c.from) + '→' + _fmt(c.to) + ')' + (reason ? ' · ' + reason : ''),
+                    source: 'admin_adjust',
+                    requestedBy: _currentUserName(),
+                    createdAt: nowIso
+                };
+                // 이 LOT의 입고 계보(수입검사일 등)를 이어받아야 LOT 합산에서 같은 LOT으로 묶인다.
+                _applyLotFieldsToRec(rec, { injLot: c.lot.injLot, inspDate: c.lot.inspDate, paintLot: '' });
+                await Storage.add(WIP_STORE, rec);
+            }
+            UIUtils.closeModal();
+            UIUtils.toast('수량 보정 ' + changes.length + '건을 반영했습니다.', 'success');
+            const el = document.getElementById('contentArea');
+            if (el) render(el);
+        } catch (e) {
+            UIUtils.toast('보정 실패: ' + (e.message || e), 'error');
+        } finally {
+            _adjustBusy = false;
+        }
+    }
+
     /** 도장 검사 저장 시 리워크 입고 적립 */
     async function addFromPaintingInspection(payload) {
         const qty = Math.max(0, Number(payload && payload.qty) || 0);
@@ -1850,6 +1953,8 @@ var ReworkWipModule = (function () {
         removeSiteReturnReceipt,
         findSiteReturnReceipt,
         openStockDetailModal,
+        openAdjustModal,
+        saveAdjust,
         addFromPaintingInspection,
         getStockQty,
         getStockLots,
