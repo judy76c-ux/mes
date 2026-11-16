@@ -5202,7 +5202,12 @@ var SalesTodayShipmentModule = (function () {
     const _esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     /** onclick 인라인 문자열 인자용 이스케이프 (따옴표·역슬래시 깨짐 방지) */
     const _js = s => String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    /** 납품처별 출하 완료 상태 { 'YYYY-MM-DD||납품처': { time, by, at } } — 납품 시각이 납품처마다 달라 납품처 단위로 마감한다 */
+    const DONE_KEY = 'sales_today_shipment_done_v1';
     let _records = [];
+    let _done = {};
+    let _completeCtx = null;
+    let _completeBusy = false;
     /** 영업계획 행에서 [출하 완료]를 눌렀을 때 폼에 채울 값 */
     let _prefill = null;
 
@@ -5211,6 +5216,10 @@ var SalesTodayShipmentModule = (function () {
     async function _load() {
         _records = (await Storage.getConfigValue(CONFIG_KEY).catch(() => ([]))) || [];
         if (!Array.isArray(_records)) _records = [];
+        try {
+            const d = await Storage.getConfigValue(DONE_KEY);
+            _done = (d && typeof d === 'object' && !Array.isArray(d)) ? d : {};
+        } catch (e) { _done = {}; }
 
         // 기존 데이터도 양방향 연결이 되도록, 영업계획 출고·금일 출하로 식별되는
         // 납품 실적 중 아직 금일 출하 설정에 연결되지 않은 건을 1회 보정한다.
@@ -5442,16 +5451,14 @@ var SalesTodayShipmentModule = (function () {
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         <label class="form-label" style="margin:0;white-space:nowrap;">출하일자</label>
                         <input type="date" class="form-input" id="tsFilterDate" value="${UIUtils.today()}" style="width:150px;" onchange="SalesTodayShipmentModule.renderList()">
-                        <button class="btn btn-primary btn-sm" onclick="SalesTodayShipmentModule.openForm()">
-                            <span class="material-symbols-outlined" style="font-size:16px;">done_all</span> 출하 완료
-                        </button>
                     </div>
                 </div>
                 <div class="card-body" style="padding:12px 16px;">
                     <div id="tsSummary" style="display:flex;gap:10px;flex-wrap:wrap;"></div>
                     <div style="margin-top:10px;font-size:0.82rem;color:var(--text-secondary);line-height:1.55;">
                         선택한 출하일자의 <strong>영업 계획</strong>을 <strong>납품처별 카드</strong>로 자동 리스트업합니다.
-                        각 행의 [출하 완료]로 완제품 창고 재고(차종·품명·LOT)를 선택하면 완료 처리와 동시에 창고에서 자동 출고됩니다.
+                        납품 시각이 납품처마다 달라 <strong>납품처 카드의 [출하 완료]</strong>로 마감합니다(품목별 수량 확인 → 창고 자동 출고).
+                        계획보다 적게 출하한 수량은 <strong>익일 영업계획으로 자동 이월</strong>됩니다.
                     </div>
                 </div>
             </div>
@@ -5517,6 +5524,7 @@ var SalesTodayShipmentModule = (function () {
                 return acc + it.records.reduce((a2, r) => a2 + (Number(r.qty) || 0), 0) * price;
             }, 0);
             const gRemain = Math.max(0, gPlan - gShip);
+            const doneInfo = _done[`${date}||${g.customer}`] || null;
             totalPlan += gPlan; totalShip += gShip; totalAmount += gAmount;
 
             const rows = g.items.map(it => {
@@ -5528,6 +5536,8 @@ var SalesTodayShipmentModule = (function () {
                 const carArg = _js(base.carModel || '');
                 const partArg = _js(base.partName || '');
                 const colorArg = _js(base.color || '');
+                const stock = _stockQtyFor(base.carModel, base.partName, base.color);
+                const stockHtml = `<span style="font-weight:600;color:${stock > 0 ? 'var(--accent-green,#16a34a)' : 'var(--text-muted)'};" title="완제품 창고 현재 재고">${UIUtils.formatNumber(stock)}</span>`;
                 let out = '';
 
                 if (!it.records.length) {
@@ -5540,6 +5550,7 @@ var SalesTodayShipmentModule = (function () {
                         <td>${_esc(base.color || '-')}</td>
                         <td style="text-align:right;font-weight:600;">${UIUtils.formatNumber(plan)}</td>
                         <td style="text-align:right;color:var(--text-muted);">0</td>
+                        <td style="text-align:right;">${stockHtml}</td>
                         <td style="text-align:right;font-weight:600;color:var(--accent-red);">${UIUtils.formatNumber(remain)}</td>
                         <td style="text-align:right;">${price ? _won(price) : '<span style="color:var(--text-muted);">-</span>'}</td>
                         <td style="text-align:right;color:var(--text-muted);" title="계획 기준 예상 금액">${price ? '(' + _won(plan * price) + ')' : '-'}</td>
@@ -5561,6 +5572,7 @@ var SalesTodayShipmentModule = (function () {
                         <td>${_esc(r.color || '-')}</td>
                         <td style="text-align:right;">${idx === 0 && plan ? UIUtils.formatNumber(plan) : '-'}</td>
                         <td style="text-align:right;font-weight:600;color:var(--accent-blue);">${UIUtils.formatNumber(qty)}</td>
+                        <td style="text-align:right;">${idx === 0 ? stockHtml : '-'}</td>
                         <td style="text-align:right;color:${idx === 0 && remain > 0 ? 'var(--accent-red)' : 'var(--text-muted)'};">${idx === 0 && plan ? UIUtils.formatNumber(remain) : '-'}</td>
                         <td style="text-align:right;">${rowPrice ? _won(rowPrice) : '<span style="color:var(--text-muted);">-</span>'}</td>
                         <td style="text-align:right;font-weight:600;">${rowPrice ? _won(qty * rowPrice) : '<span style="color:var(--text-muted);">-</span>'}</td>
@@ -5579,6 +5591,7 @@ var SalesTodayShipmentModule = (function () {
                         <td colspan="6" style="text-align:right;font-size:0.82rem;color:var(--text-muted);">
                             ${_esc(base.carModel || '')} / ${_esc(base.partName || '')} 계획 잔량
                         </td>
+                        <td style="text-align:right;">${stockHtml}</td>
                         <td style="text-align:right;font-weight:600;color:var(--accent-red);">${UIUtils.formatNumber(remain)}</td>
                         <td colspan="3"></td>
                         <td style="text-align:center;">
@@ -5597,11 +5610,17 @@ var SalesTodayShipmentModule = (function () {
                         ${_esc(g.customer)}
                         <span style="font-size:0.75rem;font-weight:500;color:var(--text-muted);">${g.items.length}품목 · ${_esc(date)}</span>
                     </h4>
-                    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                         ${_badge('계획', UIUtils.formatNumber(gPlan), 'var(--text-primary)')}
                         ${_badge('출하', UIUtils.formatNumber(gShip), 'var(--accent-blue)')}
                         ${_badge('잔량', UIUtils.formatNumber(gRemain), gRemain > 0 ? 'var(--accent-red)' : 'var(--text-muted)')}
                         ${_badge('판매금액', _won(gAmount) + '원', theme.accent)}
+                        ${doneInfo
+                            ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:0.78rem;font-weight:700;white-space:nowrap;">
+                                    <span class="material-symbols-outlined" style="font-size:15px;">check_circle</span> 출하 완료 ${_esc(doneInfo.time || '')}</span>
+                               <button class="btn btn-sm btn-outline" style="padding:3px 9px;font-size:0.76rem;" onclick="SalesTodayShipmentModule.cancelComplete('${_js(g.customer)}')">완료 취소</button>`
+                            : `<button class="btn btn-sm btn-primary" style="white-space:nowrap;" onclick="SalesTodayShipmentModule.openCustomerComplete('${_js(g.customer)}')">
+                                    <span class="material-symbols-outlined" style="font-size:16px;">done_all</span> 출하 완료</button>`}
                     </div>
                 </div>
                 <div class="card-body" style="padding:0;">
@@ -5610,7 +5629,7 @@ var SalesTodayShipmentModule = (function () {
                             <thead>
                                 <tr>
                                     <th>차종</th><th>품명</th><th>LOT</th><th>컬러</th>
-                                    <th style="text-align:right;">계획수량</th><th style="text-align:right;">출하수량</th><th style="text-align:right;">잔량</th>
+                                    <th style="text-align:right;">계획수량</th><th style="text-align:right;">출하수량</th><th style="text-align:right;white-space:nowrap;">현재 창고 재고</th><th style="text-align:right;">잔량</th>
                                     <th style="text-align:right;">단가</th><th style="text-align:right;">판매금액</th><th>비고</th>
                                     <th style="text-align:center;width:120px;">작업</th>
                                 </tr>
@@ -5621,6 +5640,7 @@ var SalesTodayShipmentModule = (function () {
                                     <td colspan="4" style="text-align:right;">${_esc(g.customer)} 소계</td>
                                     <td style="text-align:right;">${UIUtils.formatNumber(gPlan)}</td>
                                     <td style="text-align:right;color:var(--accent-blue);">${UIUtils.formatNumber(gShip)}</td>
+                                    <td></td>
                                     <td style="text-align:right;color:${gRemain > 0 ? 'var(--accent-red)' : 'var(--text-muted)'};">${UIUtils.formatNumber(gRemain)}</td>
                                     <td></td>
                                     <td style="text-align:right;color:${theme.accent};">${_won(gAmount)}</td>
@@ -5687,6 +5707,246 @@ var SalesTodayShipmentModule = (function () {
         const want = _normKey(color);
         const hit = lots.filter(l => !l.color || _normKey(l.color) === want);
         return hit.length ? hit : lots;
+    }
+
+    /** 출하성적서 발행 확인은 우선 생략한다. 다시 적용하려면 false 로 바꾼다. */
+    const IGNORE_CERT_CHECK = true;
+
+    /** 완제품 창고 현재 재고(차종·품명·컬러) — 컬러 지정이 있으면 같은 컬러 LOT만 합산 */
+    function _stockQtyFor(carModel, partName, color) {
+        if (!carModel || !partName) return 0;
+        return _lotsForColor(_getLotBalances(carModel, partName), color)
+            .reduce((s, l) => s + (Number(l.balance) || 0), 0);
+    }
+
+    /** 이 품목이 출하 가능한지(출하검사 합격 · 성적서) 확인 — 가능하면 '' , 아니면 사유 */
+    async function _shipBlockReason(date, customer, car, part, color) {
+        if (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getShippingReadiness) {
+            const st = await ProductWarehouseModule.getShippingReadiness(car, part, color || '');
+            if (!st.eligible) return '출하검사(외관) 합격 필요';
+        }
+        if (!IGNORE_CERT_CHECK && typeof ShippingCertificateModule !== 'undefined' && ShippingCertificateModule.hasIssuedForShipment) {
+            const ok = await ShippingCertificateModule.hasIssuedForShipment({
+                id: '', date, customer, carModel: car, partName: part, color: color || ''
+            });
+            if (!ok) return '출하성적서 발행 필요';
+        }
+        return '';
+    }
+
+    async function _saveDone() { await Storage.setConfigValue(DONE_KEY, _done); }
+
+    function _nowHHMM() {
+        const d = new Date();
+        return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    /** 납품처 카드 데이터 한 건 찾기 */
+    function _groupFor(date, customer) {
+        return _buildGroups(date).find(g => g.customer === customer) || null;
+    }
+
+    /**
+     * 계획 대비 출하 부족분을 익일 영업계획으로 이월(또는 부족분이 없으면 기존 자동 이월 제거).
+     * 납품처가 [출하 완료]로 마감된 경우에만 호출한다 — 마감 전에는 같은 날 추가 출하가 가능하므로 이월하지 않는다.
+     */
+    async function _applyCarryoverForGroup(date, group) {
+        let shortQty = 0, shortItems = 0;
+        if (!group || typeof SalesDeliveryPlanModule === 'undefined' || !SalesDeliveryPlanModule.applyDeliveryShortfall) {
+            return { shortQty, shortItems };
+        }
+        for (const it of group.items) {
+            if (!it.plan) continue;
+            const shipped = it.records.reduce((a, r) => a + (Number(r.qty) || 0), 0);
+            const res = await SalesDeliveryPlanModule.applyDeliveryShortfall({
+                date,
+                customer: it.plan.customer || '',
+                carModel: it.plan.carModel || '',
+                partName: it.plan.partName || '',
+                color: it.plan.color || '',
+                qty: shipped
+            });
+            if (res && res.shortfall > 0) { shortQty += res.shortfall; shortItems++; }
+        }
+        return { shortQty, shortItems };
+    }
+
+    /** 마감된 납품처의 출하 내역이 바뀌면(수정·삭제·추가 출하) 익일 이월분도 다시 계산한다. */
+    async function _recalcDoneCarryover(date) {
+        for (const g of _buildGroups(date)) {
+            if (_done[`${date}||${g.customer}`]) await _applyCarryoverForGroup(date, g);
+        }
+    }
+
+    /** 납품처 [출하 완료] — 품목별 출하수량 확인 모달 */
+    async function openCustomerComplete(customerArg) {
+        await _load();
+        const date = _todayField();
+        const group = _groupFor(date, customerArg);
+        if (!group) { UIUtils.toast('납품처 정보를 찾을 수 없습니다.', 'warning'); return; }
+        const items = [];
+        group.items.forEach(it => {
+            const base = it.plan || it.records[0];
+            const plan = it.plan ? it.plan.planQty : 0;
+            const shipped = it.records.reduce((a, r) => a + (Number(r.qty) || 0), 0);
+            const remain = Math.max(0, plan - shipped);
+            if (!it.plan) return;               // 계획 없는 수기 건은 마감 대상이 아님
+            const lots = _lotsForColor(_getLotBalances(base.carModel, base.partName), base.color);
+            const avail = lots.reduce((s, l) => s + l.balance, 0);
+            items.push({ base, customer: it.plan.customer || '', plan, shipped, remain, avail,
+                defaultQty: Math.min(remain, avail) });
+        });
+        if (!items.length) { UIUtils.toast('마감할 계획 품목이 없습니다.', 'info'); return; }
+        _completeCtx = { date, customer: group.customer, items };
+
+        const th = 'padding:7px 10px;white-space:nowrap;font-weight:600;color:var(--text-secondary);';
+        const body = `
+        <div style="padding:10px 14px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.2);border-radius:8px;margin-bottom:12px;font-size:0.84rem;line-height:1.55;">
+            <strong>${_esc(group.customer)}</strong> · ${_esc(date)} — 품목별 출하수량을 확인하면 완제품 창고(선입선출 LOT)에서 자동 출고됩니다.<br>
+            <span style="color:var(--accent-red);font-weight:600;">계획보다 적게 출하한 수량은 익일(${_esc(_nextDay(date))}) 영업계획으로 자동 이월됩니다.</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+            <label class="form-label" style="margin:0;white-space:nowrap;">출하 시각</label>
+            <input type="time" class="form-input" id="tscTime" value="${_nowHHMM()}" style="width:130px;">
+        </div>
+        <div style="overflow-x:auto;">
+        <table class="data-table" style="width:100%;border-collapse:collapse;font-size:0.88rem;">
+            <thead><tr style="background:var(--bg-secondary);text-align:left;">
+                <th style="${th}">차종</th><th style="${th}">품명</th><th style="${th}">컬러</th>
+                <th style="${th}text-align:right;">계획</th><th style="${th}text-align:right;">기출하</th>
+                <th style="${th}text-align:right;">현재 창고 재고</th><th style="${th}text-align:right;">이번 출하수량</th>
+                <th style="${th}text-align:right;">미출하(익일 이월)</th>
+            </tr></thead>
+            <tbody>${items.map((x, i) => `
+                <tr style="border-top:1px solid var(--border-color);">
+                    <td style="padding:7px 10px;white-space:nowrap;">${_esc(x.base.carModel || '-')}</td>
+                    <td style="padding:7px 10px;font-weight:600;">${_esc(x.base.partName || '-')}</td>
+                    <td style="padding:7px 10px;white-space:nowrap;">${_esc(x.base.color || '-')}</td>
+                    <td style="padding:7px 10px;text-align:right;">${UIUtils.formatNumber(x.plan)}</td>
+                    <td style="padding:7px 10px;text-align:right;color:var(--accent-blue);">${UIUtils.formatNumber(x.shipped)}</td>
+                    <td style="padding:7px 10px;text-align:right;font-weight:600;color:${x.avail > 0 ? 'var(--accent-green,#16a34a)' : 'var(--text-muted)'};">${UIUtils.formatNumber(x.avail)}</td>
+                    <td style="padding:7px 10px;text-align:right;"><input type="number" min="0" max="${x.avail}" step="1" id="tscQty${i}" value="${x.defaultQty}"
+                        oninput="SalesTodayShipmentModule._onCompleteQty(${i})" style="width:100px;text-align:right;padding:5px 8px;border:1px solid var(--border-color);border-radius:6px;"></td>
+                    <td style="padding:7px 10px;text-align:right;font-weight:700;" id="tscShort${i}"></td>
+                </tr>`).join('')}</tbody>
+        </table></div>`;
+        UIUtils.showModal(`${group.customer} 출하 완료`, body, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="SalesTodayShipmentModule.saveComplete()">출하 완료</button>
+        `, 'lg');
+        items.forEach((_, i) => _onCompleteQty(i));
+    }
+
+    function _nextDay(dateText) {
+        const d = new Date(`${dateText}T00:00:00`);
+        d.setDate(d.getDate() + 1);
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    function _onCompleteQty(i) {
+        if (!_completeCtx) return;
+        const x = _completeCtx.items[i];
+        const el = document.getElementById('tscQty' + i);
+        const out = document.getElementById('tscShort' + i);
+        if (!x || !el || !out) return;
+        const qty = Math.max(0, parseInt(el.value || 0, 10) || 0);
+        const short = Math.max(0, x.plan - x.shipped - qty);
+        out.textContent = short > 0 ? UIUtils.formatNumber(short) : '-';
+        out.style.color = short > 0 ? 'var(--accent-red)' : 'var(--text-muted)';
+    }
+
+    async function saveComplete() {
+        if (!_completeCtx || _completeBusy) return;
+        const ctx = _completeCtx;
+        const time = (document.getElementById('tscTime') || {}).value || _nowHHMM();
+        const plans = [];
+        for (let i = 0; i < ctx.items.length; i++) {
+            const x = ctx.items[i];
+            const qty = Math.max(0, parseInt((document.getElementById('tscQty' + i) || {}).value || 0, 10) || 0);
+            if (qty > x.avail) {
+                UIUtils.toast(`${x.base.partName}: 창고 재고(${UIUtils.formatNumber(x.avail)} EA)보다 많이 출하할 수 없습니다.`, 'warning');
+                return;
+            }
+            if (qty > 0) plans.push({ x, qty });
+        }
+        _completeBusy = true;
+        try {
+            // 출하 가능 여부(출하검사 합격 등) 사전 확인 — 하나라도 막히면 아무것도 처리하지 않는다.
+            for (const p of plans) {
+                const lots = _lotsForColor(_getLotBalances(p.x.base.carModel, p.x.base.partName), p.x.base.color);
+                const why = await _shipBlockReason(ctx.date, ctx.customer, p.x.base.carModel, p.x.base.partName, (lots[0] && lots[0].color) || p.x.base.color);
+                if (why) {
+                    UIUtils.toast(`${p.x.base.partName}: ${why}`, 'warning');
+                    return;
+                }
+            }
+            await _load();
+            for (const p of plans) {
+                let need = p.qty;
+                const lots = _lotsForColor(_getLotBalances(p.x.base.carModel, p.x.base.partName), p.x.base.color);
+                for (const lot of lots) {
+                    if (need <= 0) break;
+                    const take = Math.min(lot.balance, need);
+                    if (take <= 0) continue;
+                    need -= take;
+                    const shipmentId = 'tsh_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+                    const payload = {
+                        id: shipmentId,
+                        date: ctx.date,
+                        carModel: p.x.base.carModel, partName: p.x.base.partName,
+                        color: lot.color || p.x.base.color || '',
+                        paintingDate: lot.paintingDate === '미표기' ? '' : (lot.paintingDate || ''),
+                        lotNo: lot.lotNo || '',
+                        customer: p.x.customer || (ctx.customer === '(납품처 미지정)' ? '' : ctx.customer),
+                        qty: take,
+                        shipTime: time,
+                        note: '납품처 출하 완료',
+                        createdAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString()
+                    };
+                    _records.push(payload);
+                    await _addInventoryOut(shipmentId, payload, lot);
+                    const deliveryId = await _syncSalesDelivery(payload, shipmentId, null);
+                    payload.salesDeliveryId = deliveryId || '';
+                }
+            }
+            await _save();
+            _done[`${ctx.date}||${ctx.customer}`] = { time, at: new Date().toISOString(), by: (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser && (AuthModule.getCurrentUser() || {}).displayName) || '' };
+            await _saveDone();
+            const group = _groupFor(ctx.date, ctx.customer);
+            const carry = await _applyCarryoverForGroup(ctx.date, group);
+            UIUtils.closeModal();
+            _completeCtx = null;
+            UIUtils.toast(`${ctx.customer} 출하 완료 (${time})` + (carry.shortItems ? ` — 미출하 ${carry.shortItems}품목 ${UIUtils.formatNumber(carry.shortQty)} EA 익일 이월` : ''), 'success');
+            renderList();
+        } catch (err) {
+            console.error('[SalesTodayShipment] complete failed:', err);
+            UIUtils.toast('출하 완료 처리 중 오류가 발생했습니다.', 'error');
+        } finally {
+            _completeBusy = false;
+        }
+    }
+
+    function cancelComplete(customerArg) {
+        const date = _todayField();
+        UIUtils.confirm(`${customerArg} 출하 완료를 취소하시겠습니까?\n익일로 이월된 미출하분은 취소됩니다. (이미 출고된 수량은 그대로입니다)`, async () => {
+            await _load();
+            delete _done[`${date}||${customerArg}`];
+            await _saveDone();
+            const group = _groupFor(date, customerArg);
+            if (group && typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
+                for (const it of group.items) {
+                    if (!it.plan) continue;
+                    // 계획 이상 출하된 것으로 계산 → 부족분 0 → 자동 이월 레코드 제거
+                    await SalesDeliveryPlanModule.applyDeliveryShortfall({
+                        date, customer: it.plan.customer || '', carModel: it.plan.carModel || '',
+                        partName: it.plan.partName || '', color: it.plan.color || '', qty: Number.MAX_SAFE_INTEGER
+                    });
+                }
+            }
+            UIUtils.toast('출하 완료를 취소했습니다.', 'success');
+            renderList();
+        });
     }
 
     function openForm(id) {
@@ -5830,7 +6090,22 @@ var SalesTodayShipmentModule = (function () {
         if (c) custEl.value = c;
     }
 
+    /** 같은 날·같은 품목(차종·품명·컬러·납품처)으로 등록된 금일 출하 합계 — LOT 여러 건으로 나눠 출하해도 납품 실적은 합계로 기록한다. */
+    function _shippedTotalFor(payload) {
+        const key = r => [String(r.date || '').slice(0, 10), _normKey(r.carModel), _normKey(r.partName), _normKey(r.color), _normKey(r.customer)].join('||');
+        const k = key(payload);
+        let total = 0;
+        let hasSelf = false;
+        _records.forEach(r => {
+            if (key(r) !== k) return;
+            if (payload.id && String(r.id) === String(payload.id)) hasSelf = true;
+            total += Number(r.qty) || 0;
+        });
+        return hasSelf ? total : total + (Number(payload.qty) || 0);
+    }
+
     async function _syncSalesDelivery(payload, shipmentId, previous = null) {
+        const totalQty = _shippedTotalFor({ ...payload, id: shipmentId });
         const deliveries = Storage.getAll(DB.STORES.SALES_DELIVERY) || [];
         const linkedId = previous && previous.salesDeliveryId;
         const existing = linkedId
@@ -5849,9 +6124,9 @@ var SalesTodayShipmentModule = (function () {
             carModel: payload.carModel,
             partName: payload.partName,
             color: payload.color || '',
-            qty: Number(payload.qty) || 0,
+            qty: totalQty,
             unitPrice: _unitPriceFor(payload.carModel, payload.partName, payload.color),
-            amount: (Number(payload.qty) || 0) * _unitPriceFor(payload.carModel, payload.partName, payload.color),
+            amount: totalQty * _unitPriceFor(payload.carModel, payload.partName, payload.color),
             note: payload.note || '금일 출하 자동 연동',
             todayShipmentId: shipmentId,
             source: '금일 출하',
@@ -5860,18 +6135,14 @@ var SalesTodayShipmentModule = (function () {
         if (existing) {
             const updated = { ...existing, ...data, salesDeliveryId: existing.id };
             await Storage.update(DB.STORES.SALES_DELIVERY, existing.id, updated);
-            if (typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
-                await SalesDeliveryPlanModule.applyDeliveryShortfall(updated);
-            }
+            // 익일 이월은 납품처 [출하 완료] 시점에 계산한다 (마감 전에는 같은 날 추가 출하가 가능).
             return existing.id;
         }
         const created = await Storage.add(DB.STORES.SALES_DELIVERY, data);
-        if (created && typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
-            await SalesDeliveryPlanModule.applyDeliveryShortfall(created);
-        }
         return created && created.id;
     }
 
+    /** 삭제된 출하 건의 납품 실적 정리 — 같은 품목의 다른 LOT 출하가 남아 있으면 실적 수량만 합계로 줄이고, 없으면 실적을 지운다. */
     async function _removeSalesDeliveryForShipment(record) {
         if (!record) return;
         const deliveries = Storage.getAll(DB.STORES.SALES_DELIVERY) || [];
@@ -5879,11 +6150,20 @@ var SalesTodayShipmentModule = (function () {
             (record.salesDeliveryId && String(d.id) === String(record.salesDeliveryId)) ||
             (d.todayShipmentId && String(d.todayShipmentId) === String(record.id))
         );
+        const key = r => [String(r.date || '').slice(0, 10), _normKey(r.carModel), _normKey(r.partName), _normKey(r.color), _normKey(r.customer)].join('||');
+        const siblings = _records.filter(r => String(r.id) !== String(record.id) && key(r) === key(record));
+        const siblingTotal = siblings.reduce((s, r) => s + (Number(r.qty) || 0), 0);
         for (const delivery of linked) {
-            if (typeof SalesDeliveryPlanModule !== 'undefined' && SalesDeliveryPlanModule.applyDeliveryShortfall) {
-                await SalesDeliveryPlanModule.applyDeliveryShortfall({ ...delivery, qty: 0 });
+            if (siblings.length) {
+                const price = _unitPriceFor(delivery.carModel, delivery.partName, delivery.color);
+                await Storage.update(DB.STORES.SALES_DELIVERY, delivery.id, {
+                    ...delivery, qty: siblingTotal, amount: siblingTotal * price,
+                    todayShipmentId: siblings[0].id, updatedAt: new Date().toISOString()
+                });
+                siblings.forEach(s => { s.salesDeliveryId = delivery.id; });
+            } else {
+                await Storage.remove(DB.STORES.SALES_DELIVERY, delivery.id);
             }
-            await Storage.remove(DB.STORES.SALES_DELIVERY, delivery.id);
         }
     }
 
@@ -5918,7 +6198,7 @@ var SalesTodayShipmentModule = (function () {
             }
         }
 
-        if (typeof ShippingCertificateModule !== 'undefined' && ShippingCertificateModule.hasIssuedForShipment) {
+        if (!IGNORE_CERT_CHECK && typeof ShippingCertificateModule !== 'undefined' && ShippingCertificateModule.hasIssuedForShipment) {
             const certReady = await ShippingCertificateModule.hasIssuedForShipment({
                 id: id || '', date, customer: g('tsCustomer').trim() || _customerFor(carModel, partName, lot.color),
                 carModel, partName, color: lot.color || ''
@@ -5960,6 +6240,7 @@ var SalesTodayShipmentModule = (function () {
             const savedIndex = _records.findIndex(r => String(r.id) === String(shipmentId));
             if (savedIndex >= 0) _records[savedIndex].salesDeliveryId = payload.salesDeliveryId;
             await _save();
+            await _recalcDoneCarryover(date);
         } catch (err) {
             console.error('[SalesTodayShipment] save failed:', err);
             UIUtils.toast('출고 처리 중 오류가 발생했습니다.', 'error');
@@ -5982,6 +6263,7 @@ var SalesTodayShipmentModule = (function () {
                 await _removeSalesDeliveryForShipment(record);
                 _records = _records.filter(r => r.id !== id);
                 await _save();
+                if (record) await _recalcDoneCarryover(String(record.date || '').slice(0, 10));
                 UIUtils.toast('삭제 및 창고 출고 취소가 완료되었습니다.', 'success');
                 renderList();
             } catch (err) {
@@ -5991,7 +6273,8 @@ var SalesTodayShipmentModule = (function () {
         });
     }
 
-    return { init, render, renderList, openForm, openFormForPlan, onCarChange, onPartChange, onLotChange, saveForm, remove };
+    return { init, render, renderList, openForm, openFormForPlan, onCarChange, onPartChange, onLotChange, saveForm, remove,
+        openCustomerComplete, saveComplete, cancelComplete, _onCompleteQty };
 })();
 /**
  * 6) 외주처 관리 — 외주처 마스터(등록·수정·삭제) + 외주처 입출고 이력(전용 원장)

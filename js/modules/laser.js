@@ -5276,7 +5276,7 @@ var LaserInspectionModule = (function() {
 
         container.insertAdjacentHTML('beforeend', `
             <div class="form-group" id="liInspectorGroup${idx}" style="margin:0;flex:0 1 160px;min-width:120px;max-width:200px;">
-                <label class="form-label" style="font-size:0.72rem;margin-bottom:2px;white-space:nowrap;">외관 검사자${idx}</label>
+                <label class="form-label" style="font-size:0.72rem;margin-bottom:2px;white-space:nowrap;">외관 검사자${idx}${idx === 1 ? ' <span style="color:var(--accent-red);">*</span>' : ''}</label>
                 <select id="liInspector${idx}" class="form-select"
                     style="padding:5px 6px;border:1px solid var(--border);font-size:0.85rem;width:100%;"
                     onchange="LaserInspectionModule._syncInspectorOptions()">
@@ -5656,6 +5656,15 @@ var LaserInspectionModule = (function() {
         const data = collectData();
         if (!data.inspQty || !data.partName) {
             UIUtils.toast('필수 항목(품명, 검사수량)을 입력하세요.', 'warning');
+            return;
+        }
+        // 외관 검사자는 최소 1명 필수 (임시 저장은 제외)
+        if (!Array.isArray(data.inspectors) || !data.inspectors.filter(Boolean).length) {
+            UIUtils.toast('외관 검사자를 1명 이상 선택해 주세요.', 'warning');
+            const firstInsp = document.getElementById('liInspector1');
+            if (firstInsp) {
+                try { firstInsp.focus(); firstInsp.style.borderColor = 'var(--accent-red)'; } catch (e) { /* ignore */ }
+            }
             return;
         }
         if (!_validateFailQty(data)) return;
