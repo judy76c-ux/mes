@@ -8023,7 +8023,33 @@ var LaserStandbyModule = (function() {
                         : (override.manualType === 'out' ? '수기출고' : '수기조정')))
                 });
             } else if (diff < 0) {
-                inventoryMap[key].outQty += Math.abs(diff);
+                // 잔여재공품 이관: 이력에는 실제 이관 수량을 출고로 보여 주고, 이관 전 장부(입고−출고)와
+                // 표시 재고(LOT 합계)의 차이(미차감 정리분)는 별도 "미차감 정리" 입고 행으로 남긴다.
+                // 두 행의 순증감은 diff 와 같아 합계 재고는 달라지지 않는다.
+                const transferQty = override.transferToRework ? _normalizeQty(override.transferQty) : 0;
+                const splitTransfer = transferQty > Math.abs(diff);
+                const outQtyRow = splitTransfer ? transferQty : Math.abs(diff);
+                if (splitTransfer) {
+                    const adjQty = transferQty - Math.abs(diff);
+                    inventoryMap[key].inQty += adjQty;
+                    inventoryMap[key].inRecords.push({
+                        sourceType: 'manual_override',
+                        sourceId: override.id || '',
+                        date: overrideDisplayDate,
+                        eventStamp: overrideEventStamp,
+                        paintingDate: _formatWorkDateTime(override.paintLot || override.date || '', ''),
+                        qty: adjQty,
+                        lotNo: '',
+                        injLotNo: '',
+                        paintLot: '',
+                        injectionLot: '',
+                        author: override.author || '',
+                        operator: override.author || '',
+                        isTransferAdjust: true,
+                        note: '미차감 정리 (잔여재공품 이관 시 자동)'
+                    });
+                }
+                inventoryMap[key].outQty += outQtyRow;
                 inventoryMap[key].outRecords.push({
                     sourceType: 'manual_override',
                     sourceId: override.id || '',
@@ -8033,7 +8059,7 @@ var LaserStandbyModule = (function() {
                     lotNo: override.injectionLot || '',
                     injLotNo: override.injectionLot || '',
                     paintLot: override.paintLot || '',
-                    qty: Math.abs(diff),
+                    qty: outQtyRow,
                     author: override.author || '',
                     operator: override.author || '',
                     isStocktake: !!override.isStocktake,
@@ -8255,6 +8281,9 @@ var LaserStandbyModule = (function() {
             return { label: '수동 출고', color: '#dc2626', detail: note || machine || '수기 출고' };
         }
 
+        if (r && r.isTransferAdjust) {
+            return { label: '미차감 정리', color: '#0369a1', detail: note || '잔여재공품 이관 시 미차감 정리' };
+        }
         // 입고: 재고 실사 증가 / 수동 입고 vs 도장 라인에서 입고
         if (srcType === 'manual_override' && (r.isStocktake || /재고\s*실사|정기\s*실사/.test(note))) {
             return { label: '재고 실사', color: '#16a34a', detail: note || '정기 재고실사' };
@@ -12336,6 +12365,9 @@ var LaserStandbyModule = (function() {
                 manualType: 'out',
                 note: note,
                 transferToRework: true,
+                transferQty: moveQty,
+                // 이 이관 기록을 지울 때 함께 지울 잔여 재공품 입고 기록 (중복 입고 방지)
+                reworkWipIds: created.map(function(c) { return c && c.id; }).filter(Boolean),
                 author: _currentAuthorName(),
                 effectiveAt,
                 updatedAt: effectiveAt
@@ -12355,6 +12387,26 @@ var LaserStandbyModule = (function() {
         renderAll();
         UIUtils.toast(`잔여 재공품으로 이관 완료 — 도장 LOT ${paintLot} · ${UIUtils.formatNumber(moveQty)} EA`, 'success');
         setTimeout(function() { _showItemDetail(keyEnc); }, 100);
+    }
+
+    // 이관 기록(override)과 연결된 잔여 재공품 입고 삭제.
+    // 신규 기록은 reworkWipIds 로, ID가 없는 예전 기록은 source+이관 메모(도장LOT)+품목이 같은 것만 찾아 지운다.
+    async function _removeTransferredReworkWip(override) {
+        const store = DB.STORES.REWORK_WIP;
+        let ids = Array.isArray(override.reworkWipIds) ? override.reworkWipIds.filter(Boolean) : [];
+        if (!ids.length) {
+            const note = String(override.note || '').trim();
+            ids = (Storage.getAll(store) || []).filter(function(r) {
+                return r && r.source === 'laser_standby_transfer'
+                    && String(r.note || '').trim() === note
+                    && String(r.partName || '') !== ''
+                    && String(r.carModel || '') === String(override.carModel || '');
+            }).map(function(r) { return r.id; });
+        }
+        for (const id of ids) {
+            if (Storage.getById(store, id)) await Storage.remove(store, id);
+        }
+        return ids.length;
     }
 
     async function deleteFlowRecord(kind, sourceTypeEnc, sourceIdEnc) {
@@ -12382,12 +12434,19 @@ var LaserStandbyModule = (function() {
                 if (sourceType === 'manual_override') {
                     await _ensureManualOverridesLoaded(true);
                     const before = _manualOverrides.length;
+                    const target = _manualOverrides.find(row => String(row.id || '') === String(sourceId));
                     _manualOverrides = _manualOverrides.filter(row => String(row.id || '') !== String(sourceId));
                     if (_manualOverrides.length === before) {
                         UIUtils.toast('삭제할 수기 내역을 찾을 수 없습니다.', 'warning');
                         return;
                     }
                     await _saveManualOverrides();
+                    // 잔여 재공품 이관 기록이면 그때 만든 잔여 재공품 입고도 함께 지운다.
+                    // (남겨 두면 대기품 재고는 복구되는데 재공품은 그대로라 중복 재고가 생긴다)
+                    if (target && target.transferToRework) {
+                        try { await _removeTransferredReworkWip(target); }
+                        catch (e2) { console.error('[LaserStandby] 이관 재공품 입고 삭제 실패:', e2); UIUtils.toast('잔여 재공품 입고 기록은 지우지 못했습니다. 잔여 재공품 화면에서 직접 삭제해 주세요.', 'warning'); }
+                    }
                 } else {
                     await Storage.remove(sourceType, sourceId);
                 }
