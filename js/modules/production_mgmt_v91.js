@@ -24514,9 +24514,43 @@ var ProdQualityModule = (function() {
         return colors.map(c => `<option value="${_esc(c)}" ${c === selected ? 'selected' : ''}>${_esc(c)}</option>`).join('');
     }
 
+    // 탭별 접근 권한 — 관리/설정 > 역할별 권한의 '초중종물 관리' 그룹 페이지 ID와 1:1 대응
+    const _QUALITY_TAB_PAGE = {
+        main: 'prod-quality', standard: 'pq-standard', colorGloss: 'pq-color-gloss',
+        film: 'pq-film', items: 'pq-items', itemList: 'pq-item-list'
+    };
+
+    // 비로그인은 기존 설계대로 전 탭 조회 가능 (router의 접근 게이트와 동일한 기준)
+    function _canViewTab(key) {
+        if (typeof AuthModule === 'undefined' || !AuthModule.getCurrentUser || !AuthModule.canAccessPage) return true;
+        if (!AuthModule.getCurrentUser()) return true;
+        return AuthModule.canAccessPage(_QUALITY_TAB_PAGE[key]);
+    }
+
+    function _openQualityTab(key) {
+        if (key === 'standard') return openQualityStandardPage();
+        if (key === 'colorGloss' || key === 'film') return openMeasureHistory(key);
+        if (key === 'items') return openStandardsPage();
+        if (key === 'itemList') return openItemListModal();
+        return render(_rootContainer || document.getElementById('contentArea'));
+    }
+
+    // 권한 없는 탭 진입 차단 — 기준 양식 발행(첫 화면)은 접근 가능한 다른 탭으로 넘기고, 나머지는 안내 화면을 보여 준다.
+    function _blockQualityTab(key, container) {
+        if (_canViewTab(key)) return false;
+        const first = Object.keys(_QUALITY_TAB_PAGE).find(_canViewTab);
+        if (key === 'main' && first) { _openQualityTab(first); return true; }
+        if (container) {
+            container.innerHTML = '<div class="fade-in-up">' + (first ? _qualityNav(first) : '') +
+                '<div class="empty-state"><span class="material-symbols-outlined" style="color:var(--accent-red);">lock</span>' +
+                '<h4>접근 권한이 없습니다</h4><p>현재 계정의 역할에는 이 탭에 대한 접근 권한이 없습니다. 관리자에게 문의하세요.</p></div></div>';
+        }
+        return true;
+    }
+
     function _qualityNav(activeKey) {
         return '<div class="mes-apple-menu-hero">' +
-            ProdAppleMenu.strip(_QUALITY_MENUS.map(function(m) {
+            ProdAppleMenu.strip(_QUALITY_MENUS.filter(function(m) { return _canViewTab(m.key); }).map(function(m) {
                 return { label: m.label, icon: m.icon, subtitle: m.subtitle, accent: m.accent, active: m.key === activeKey, onClick: m.onClick };
             })) +
             '</div>';
@@ -24533,6 +24567,7 @@ var ProdQualityModule = (function() {
 
     function render(container) {
         _rootContainer = container;
+        if (_blockQualityTab('main', container)) return;
         container.innerHTML = `
             <div class="fade-in-up">
                 ${_qualityNav('main')}
@@ -24626,6 +24661,7 @@ var ProdQualityModule = (function() {
         const container = _rootContainer || document.getElementById('contentArea');
         if (!container) return;
         _rootContainer = container;
+        if (_blockQualityTab('items', container)) return;
         const savedFilters = _getStdFilterState();
         container.innerHTML = `
             <div class="fade-in-up">
@@ -24670,6 +24706,7 @@ var ProdQualityModule = (function() {
         const container = _rootContainer || document.getElementById('contentArea');
         if (!container) return;
         _rootContainer = container;
+        if (_blockQualityTab('standard', container)) return;
         _qualityStandardImage = await _loadQualityStandardImage();
         const canUpload = _canUploadQualityStandard();
         container.innerHTML = `
@@ -28626,6 +28663,7 @@ var ProdQualityModule = (function() {
         const container = _rootContainer || document.getElementById('contentArea');
         if (!container) return;
         _rootContainer = container;
+        if (_blockQualityTab(kind, container)) return;
         container.innerHTML = `
             <div class="fade-in-up">
                 ${_qualityNav(kind)}
@@ -30228,6 +30266,7 @@ var ProdQualityModule = (function() {
         const container = _rootContainer || document.getElementById('contentArea');
         if (!container) return;
         _rootContainer = container;
+        if (_blockQualityTab('itemList', container)) return;
         container.innerHTML = `
             <div class="fade-in-up">
                 ${_qualityNav('itemList')}

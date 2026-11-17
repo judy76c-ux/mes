@@ -1249,11 +1249,17 @@ var SalesDeliveryPlanModule = (function() {
         if (!carEl) return;
 
         // 등록 화면은 양산품 대상 — A/S 전용 차종은 목록에 올리지 않는다.
-        const cars = _massProductionCars(_deliveryCars(customer));
+        const includeAs = !!document.getElementById('sdpGridIncludeAs')?.checked;
+        const cars = _massProductionCars(_deliveryCars(customer), includeAs);
         const current = carEl.value || '';
         const keepCurrent = !current || _unique(cars).some(c => _norm(c) === _norm(current));
         carEl.innerHTML = _selectOptions(cars, keepCurrent ? current : '', '-- 차종 선택 --');
         if (!keepCurrent) carEl.value = '';
+    }
+
+    function onGridIncludeAsChange() {
+        _refreshGridCarOptions();
+        requestGridReload();
     }
 
     function onGridCustomerChange() {
@@ -1430,7 +1436,9 @@ var SalesDeliveryPlanModule = (function() {
         if (customer) plans = plans.filter(p => _norm(_customerOf(p)) === customer);
         if (car) plans = plans.filter(p => {
             const product = _findProduct(p);
-            return _carKey(p.carModel) === car.replace(/\s+/g, '') || _carKey(product?.carModel) === car.replace(/\s+/g, '');
+            // GOLF_7 / GOLF-7 / GOLF 7 처럼 표기만 다른 차종은 같은 차종으로 필터한다
+            const want = UIUtils.normCarModel(car);
+            return UIUtils.normCarModel(p.carModel) === want || UIUtils.normCarModel(product?.carModel) === want;
         });
 
         // 계획이 하나도 없는 양산품도 목록에 나오도록, 제품 마스터의 양산품 전체를 먼저 행으로
@@ -1616,10 +1624,11 @@ var SalesDeliveryPlanModule = (function() {
      * 고를 일 없는 항목만 늘어난다(사용자 요청: "양산 품목만 나오면 됨").
      * 판정 기준은 제품 마스터의 itemType — 이 화면의 다른 곳들과 같은 기준을 쓴다.
      */
-    function _massProductionCars(cars) {
+    function _massProductionCars(cars, includeAs = false) {
         const allow = new Set();
         _products().forEach(p => {
-            if ((p.itemType || '') !== '양산품') return;
+            const type = p.itemType || '';
+            if (type !== '양산품' && !(includeAs && type === 'A/S품')) return;
             const car = String(p.carModel || '').trim();
             if (car) allow.add(_carKey(car));
         });
@@ -1633,7 +1642,7 @@ var SalesDeliveryPlanModule = (function() {
             if ((p.itemType || '') !== '양산품') return false;
             if (!(p.partName || p.name)) return false;
             if (customer && _norm(_customerOf(p)) !== customer) return false;
-            if (car && _carKey(p.carModel) !== car.replace(/\s+/g, '')) return false;
+            if (car && UIUtils.normCarModel(p.carModel) !== UIUtils.normCarModel(car)) return false;
             return true;
         });
     }
@@ -2281,6 +2290,12 @@ var SalesDeliveryPlanModule = (function() {
                     </select>
                 </div>
                 <div class="form-group" style="align-self:flex-end;">
+                    <label style="display:flex;align-items:center;gap:5px;white-space:nowrap;cursor:pointer;height:32px;" title="체크하면 A/S품이 있는 차종도 목록에 나오고, 표에 A/S품도 함께 표시됩니다.">
+                        <input type="checkbox" id="sdpGridIncludeAs" onchange="SalesDeliveryPlanModule.onGridIncludeAsChange()">
+                        <span>A/S품 포함</span>
+                    </label>
+                </div>
+                <div class="form-group" style="align-self:flex-end;">
                     <button class="btn btn-outline" onclick="SalesDeliveryPlanModule.saveGridOrder()" title="맨 왼쪽 '순번' 칸에 입력한 숫자를 저장하고, 그 순서대로 다시 정렬합니다.">
                         <span class="material-symbols-outlined">low_priority</span> 순서 저장
                     </button>
@@ -2484,8 +2499,10 @@ var SalesDeliveryPlanModule = (function() {
             return;
         }
 
+        const includeAs = !!document.getElementById('sdpGridIncludeAs')?.checked;
         const products = _productsByCustomer(customer)
             .filter(p => p.partName || p.name)
+            .filter(p => includeAs || (p.itemType || '') !== 'A/S품')
             .filter(p => !car || _norm(p.carModel) === _norm(car))
             // 순번(deliverySortOrder)이 1순위다. 예전에는 납품처·차종이 앞에 있어서, 순번을
             // 바꿔도 다시 그리면 납품처 순으로 되돌아갔다(드래그로 옮겨놓고 '순서 저장'을
@@ -4167,6 +4184,7 @@ var SalesDeliveryPlanModule = (function() {
         openGridModal,
         openSingleModal,
         onGridCustomerChange,
+        onGridIncludeAsChange,
         onMainCustomerChange,
         renderGridEditorRows,
         requestGridReload,

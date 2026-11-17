@@ -607,6 +607,8 @@ const Router = (function() {
         if (typeof AuthModule === 'undefined' || !AuthModule.getCurrentUser || !AuthModule.canAccessPage) return false;
         const user = AuthModule.getCurrentUser();
         if (!user) return false;
+        // 초중종물 관리처럼 탭별 권한이 있는 페이지는 탭 중 하나라도 가능하면 진입 허용 (탭별 차단은 모듈이 처리)
+        if (typeof AuthModule.canEnterPage === 'function') return !AuthModule.canEnterPage(pageName);
         return !AuthModule.canAccessPage(pageName);
     }
 

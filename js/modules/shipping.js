@@ -9132,7 +9132,8 @@ const ShippingBypassModule = (function () {
                 && String(d.standbyId || '') === String(rec.standbyId)));
     }
 
-    async function _doConfirm(rec) {
+    // lotQtys: [{ lot, qty }] — 입고 확인 시 LOT별로 입력한 실수량. 있으면 합계를 재고 입고 수량으로 쓴다.
+    async function _doConfirm(rec, lotQtys) {
         const fresh = Storage.getById(SI_STORE, rec.id);
         if (!fresh || fresh.receiptStatus !== RECEIPT_PENDING) return 'skip';
         if ((fresh.result || '') !== '합격') return 'skip';
@@ -9140,6 +9141,9 @@ const ShippingBypassModule = (function () {
         const who = _userName();
         const dup = _existingInbound(fresh);
         let invId = dup.length ? dup[0].id : '';
+        const hasLotQtys = Array.isArray(lotQtys) && lotQtys.length > 0;
+        const systemQty = Number(fresh.lotSize) || 0;
+        const receiptQty = hasLotQtys ? lotQtys.reduce((s, l) => s + (Number(l.qty) || 0), 0) : systemQty;
         if (!dup.length) {
             const added = await Storage.add(PI_STORE, {
                 id: 'pinv_' + fresh.id,
@@ -9149,14 +9153,15 @@ const ShippingBypassModule = (function () {
                 color: fresh.color || '',
                 paintingDate: fresh.paintingDate || '',
                 lotNo: fresh.lotNo || '',
-                quantity: Number(fresh.lotSize) || 0,
+                quantity: receiptQty,
                 type: '입고',
                 source: '출하검사 합격',
                 standbyId: fresh.standbyId || '',
                 inspectionId: fresh.id,
                 autoBypass: !!fresh.autoBypass,
                 receiptConfirmedBy: who,
-                receiptConfirmedAt: nowIso
+                receiptConfirmedAt: nowIso,
+                ...(hasLotQtys ? { lotQuantities: lotQtys.map(l => ({ lot: l.lot, qty: Number(l.qty) || 0 })), systemQty } : {})
             });
             invId = added && added.id ? added.id : 'pinv_' + fresh.id;
         }
@@ -9164,56 +9169,191 @@ const ShippingBypassModule = (function () {
             receiptStatus: RECEIPT_DONE,
             receiptConfirmedBy: who,
             receiptConfirmedAt: nowIso,
-            inventoryId: invId
+            inventoryId: invId,
+            ...(hasLotQtys && !dup.length ? {
+                receiptQty,
+                receiptDiffQty: receiptQty - systemQty,
+                receiptLots: lotQtys.map(l => ({ lot: l.lot, qty: Number(l.qty) || 0 }))
+            } : {})
         });
         return dup.length ? 'linked' : 'added';
+    }
+
+    // ── LOT별 실수량 입력 후 입고 확인 ─────────────────────────────
+    function _receiptLots(rec) {
+        const raw = String(rec.injectionLot || rec.lotNo || '');
+        return [...new Set(raw.split(/[,/|]/).map(s => s.trim()).filter(Boolean))];
+    }
+
+    let _receiptModalIds = [];
+
+    // LOT별 입고대기 수량 — 출하검사/대기 기록에는 LOT별 수량이 없어, 원천 레이져 실적(검사·작업일지)의
+    // LOT 내역에서 가져온다. 그 합이 입고대기 총량과 다르면 비율로 배분(estimated)한다. 근거가 없으면 null.
+    function _receiptExpectedQtys(rec, lots) {
+        const total = Number(rec.lotSize) || 0;
+        if (!lots.length || total <= 0) return null;
+        if (lots.length === 1) return { map: { [lots[0]]: total }, estimated: false };
+        const sb = rec.standbyId ? Storage.getById(SB_STORE, rec.standbyId) : null;
+        const inspId = rec.laserInspectionId || (sb && sb.laserInspectionId) || '';
+        const laserInsp = inspId ? Storage.getById(DB.STORES.LASER_INSPECTIONS, inspId) : null;
+        const workId = (sb && sb.laserWorkId) || (laserInsp && laserInsp.workLogId) || '';
+        const work = workId ? Storage.getById(DB.STORES.LASER_WORK_LOG, workId) : null;
+        // 도장 검사에서 넘어온 대기(paintingWorkId)는 도장 작업일지의 LOT 내역을 쓴다.
+        const paintWorkId = (sb && sb.paintingWorkId) || rec.paintingWorkId || '';
+        const paintWork = paintWorkId ? Storage.getById(DB.STORES.PAINTING_WORK, paintWorkId) : null;
+        // 여러 출처 중 이 LOT들과 실제로 겹치는 첫 출처를 쓴다.
+        let base = null;
+        for (const s of [laserInsp, work, paintWork]) {
+            if (!s) continue;
+            for (const arr of [s.paintLots, s.lots]) {
+                if (!Array.isArray(arr) || !arr.length) continue;
+                const m = {};
+                arr.forEach(l => {
+                    const key = String((l && (l.lotNo || l.injectionLot)) || '').trim();
+                    if (key && lots.includes(key)) m[key] = (m[key] || 0) + (Number(l.qty) || 0);
+                });
+                if (lots.some(l => m[l] > 0)) { base = m; break; }
+            }
+            if (base) break;
+        }
+        if (!base) return null;
+        const baseSum = lots.reduce((s, l) => s + (base[l] || 0), 0);
+        if (baseSum <= 0) return null;
+        if (baseSum === total) return { map: base, estimated: false };
+        // 비율 배분 (최대잔여법으로 합계를 총량에 정확히 맞춘다)
+        const raw = lots.map(l => ({ lot: l, v: (base[l] || 0) * total / baseSum }));
+        const out = {};
+        let used = 0;
+        raw.forEach(r => { out[r.lot] = Math.floor(r.v); used += out[r.lot]; });
+        raw.map(r => ({ lot: r.lot, f: r.v - Math.floor(r.v) })).sort((a, b) => b.f - a.f)
+            .slice(0, total - used).forEach(r => { out[r.lot] += 1; });
+        return { map: out, estimated: true };
+    }
+
+    function _openReceiptModal(recs) {
+        _receiptModalIds = recs.map(r => r.id);
+        const th = 'padding:6px 10px;white-space:nowrap;';
+        const sections = recs.map((r, ri) => {
+            const lots = _receiptLots(r);
+            const rowsLots = lots.length ? lots : [''];
+            const single = rowsLots.length === 1;
+            const label = [r.carModel, r.partName, r.color].filter(Boolean).join(' / ');
+            const sysQty = Number(r.lotSize) || 0;
+            const expected = _receiptExpectedQtys(r, lots);
+            return `
+            <div style="border:1px solid var(--border-color);border-radius:8px;margin-bottom:12px;overflow:hidden;">
+                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;background:var(--bg-secondary);">
+                    <strong>${_esc(label || '-')}</strong>
+                    <span style="font-size:0.8rem;color:var(--text-muted);">검사일 ${_esc(r.date || '-')} · 시스템 수량 ${UIUtils.formatNumber(sysQty)} EA</span>
+                </div>
+                <table class="data-table" style="width:100%;">
+                    <thead><tr><th style="${th}">사출 LOT</th><th style="${th}text-align:right;">입고대기 수량 (EA)${expected && expected.estimated ? ' <span style="font-weight:400;color:var(--text-muted);" title="LOT별 수량이 기록에 없어 실적 비율로 배분한 추정값입니다.">추정</span>' : ''}</th><th style="${th}text-align:right;">실수량 (EA)</th></tr></thead>
+                    <tbody>${rowsLots.map(lot => `
+                        <tr>
+                            <td style="${th}font-family:monospace;">${lot ? _esc(lot) : '<span style="color:var(--text-muted);">(LOT 없음)</span>'}</td>
+                            <td style="${th}text-align:right;">${expected && expected.map[lot] != null ? UIUtils.formatNumber(expected.map[lot]) : '<span style="color:var(--text-muted);">-</span>'}</td>
+                            <td style="${th}text-align:right;">
+                                <input type="number" class="form-input" min="0" step="1" data-rcpt="${ri}" data-lot="${_esc(lot)}"
+                                    value="${single ? sysQty : ''}" placeholder="0" oninput="ShippingBypassModule.updateReceiptSum()"
+                                    style="width:130px;text-align:right;display:inline-block;">
+                            </td>
+                        </tr>`).join('')}
+                    </tbody>
+                </table>
+                <div style="padding:8px 12px;text-align:right;font-size:0.85rem;">
+                    입고 합계 <strong id="rcptSum_${ri}">0</strong> EA
+                    <span id="rcptDiff_${ri}" style="margin-left:8px;"></span>
+                </div>
+            </div>`;
+        }).join('');
+        const total = recs.reduce((s, r) => s + (Number(r.lotSize) || 0), 0);
+        UIUtils.showModal(
+            recs.length > 1 ? `완제품 입고 확인 (${recs.length}건)` : '완제품 입고 확인',
+            `<div style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:10px;">
+                LOT별로 <strong>실물 수량</strong>을 입력하세요. 입력한 합계가 완제품 창고 재고로 입고됩니다.
+                ${recs.length > 1 ? `(시스템 수량 합계 ${UIUtils.formatNumber(total)} EA)` : ''}
+            </div>${sections}`,
+            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+             <button class="btn btn-primary" onclick="UIUtils.guardClick('pw-receipt-submit', () => ShippingBypassModule.submitReceipt(), event)">입고 처리</button>`,
+            'lg'
+        );
+        updateReceiptSum();
+    }
+
+    function updateReceiptSum() {
+        _receiptModalIds.forEach((id, ri) => {
+            const rec = Storage.getById(SI_STORE, id);
+            const inputs = document.querySelectorAll(`input[data-rcpt="${ri}"]`);
+            let sum = 0;
+            inputs.forEach(i => { sum += Number(i.value) || 0; });
+            const sumEl = document.getElementById('rcptSum_' + ri);
+            const diffEl = document.getElementById('rcptDiff_' + ri);
+            if (sumEl) sumEl.textContent = UIUtils.formatNumber(sum) === '-' ? '0' : UIUtils.formatNumber(sum);
+            if (diffEl && rec) {
+                const diff = sum - (Number(rec.lotSize) || 0);
+                diffEl.textContent = diff === 0 ? '시스템 수량과 일치' : `시스템 대비 ${diff > 0 ? '+' : ''}${UIUtils.formatNumber(diff) === '-' ? 0 : diff.toLocaleString('ko-KR')} EA`;
+                diffEl.style.color = diff === 0 ? 'var(--accent-green)' : 'var(--accent-red)';
+            }
+        });
+    }
+
+    async function submitReceipt() {
+        if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인 권한이 없습니다.', 'warning'); return; }
+        const ids = _receiptModalIds.slice();
+        const jobs = [];
+        for (let ri = 0; ri < ids.length; ri++) {
+            const rec = Storage.getById(SI_STORE, ids[ri]);
+            const inputs = [...document.querySelectorAll(`input[data-rcpt="${ri}"]`)];
+            const lotQtys = [];
+            for (const input of inputs) {
+                const raw = String(input.value).trim();
+                const qty = Number(raw);
+                if (raw === '' || !Number.isFinite(qty) || qty < 0) {
+                    UIUtils.toast('모든 LOT의 실수량을 0 이상의 숫자로 입력하세요.', 'warning');
+                    input.focus();
+                    return;
+                }
+                lotQtys.push({ lot: input.getAttribute('data-lot') || '', qty: Math.round(qty) });
+            }
+            if (!lotQtys.reduce((s, l) => s + l.qty, 0)) {
+                UIUtils.toast('입고 수량 합계가 0입니다. 실수량을 입력하세요.', 'warning');
+                return;
+            }
+            if (rec) jobs.push({ rec, lotQtys });
+        }
+        let ok = 0;
+        let skipped = 0;
+        UIUtils.closeModal();
+        for (const { rec, lotQtys } of jobs) {
+            if (_confirming.has(rec.id)) continue;
+            _confirming.add(rec.id);
+            try {
+                const res = await _doConfirm(rec, lotQtys);
+                if (res === 'skip') skipped++; else ok++;
+            } catch (e) {
+                console.error('[ShippingBypass] 입고 확인 실패:', rec.id, e);
+                UIUtils.toast('입고 확인에 실패했습니다: ' + (e && e.message ? e.message : '오류'), 'error');
+            } finally {
+                _confirming.delete(rec.id);
+            }
+        }
+        if (ok) UIUtils.toast(`완제품 창고 입고 확인 ${ok}건 완료`, 'success');
+        else if (skipped) UIUtils.toast('이미 처리된 건입니다.', 'warning');
+        _refreshReceiptViews();
     }
 
     function confirmReceipt(inspId) {
         if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 제품 창고 입력 권한이 있는 사용자(물류작업자·관리자 등)만 할 수 있습니다.', 'warning'); return; }
         const rec = Storage.getById(SI_STORE, inspId);
         if (!rec || rec.receiptStatus !== RECEIPT_PENDING) { UIUtils.toast('이미 처리되었거나 찾을 수 없는 건입니다.', 'warning'); _refreshReceiptViews(); return; }
-        const label = [rec.carModel, rec.partName, rec.color].filter(Boolean).join(' / ');
-        UIUtils.confirm(`[${label}] ${UIUtils.formatNumber(rec.lotSize || 0)} EA 를 완제품 창고에 입고 확인하시겠습니까? 품목·수량을 실물과 확인하세요.`, async () => {
-            if (_confirming.has(inspId)) return;
-            _confirming.add(inspId);
-            try {
-                const res = await _doConfirm(rec);
-                if (res === 'skip') UIUtils.toast('이미 처리된 건입니다.', 'warning');
-                else UIUtils.toast('완제품 창고 입고 확인 완료', 'success');
-            } catch (e) {
-                console.error('[ShippingBypass] 입고 확인 실패:', e);
-                UIUtils.toast('입고 확인에 실패했습니다: ' + (e && e.message ? e.message : '오류'), 'error');
-            } finally {
-                _confirming.delete(inspId);
-                _refreshReceiptViews();
-            }
-        });
+        _openReceiptModal([rec]);
     }
 
     function confirmAllReceipts() {
         if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 제품 창고 입력 권한이 있는 사용자(물류작업자·관리자 등)만 할 수 있습니다.', 'warning'); return; }
         const rows = listPendingReceipts();
         if (!rows.length) { UIUtils.toast('입고 확인 대기 품목이 없습니다.', 'info'); return; }
-        const total = rows.reduce((s, r) => s + (Number(r.lotSize) || 0), 0);
-        UIUtils.confirm(`입고 확인 대기 ${rows.length}건(총 ${UIUtils.formatNumber(total)} EA)을 모두 완제품 창고에 입고 확인하시겠습니까?`, async () => {
-            if (_confirming.has('*all')) return;
-            _confirming.add('*all');
-            let ok = 0;
-            try {
-                for (const r of rows) {
-                    if (_confirming.has(r.id)) continue;
-                    _confirming.add(r.id);
-                    try { if ((await _doConfirm(r)) !== 'skip') ok++; }
-                    catch (e) { console.error('[ShippingBypass] 입고 확인 실패:', r.id, e); }
-                    finally { _confirming.delete(r.id); }
-                }
-                UIUtils.toast(`완제품 창고 입고 확인 ${ok}건 완료`, ok ? 'success' : 'warning');
-            } finally {
-                _confirming.delete('*all');
-                _refreshReceiptViews();
-            }
-        });
+        _openReceiptModal(rows);
     }
 
     // ── 화면 ────────────────────────────────────────────────────────
@@ -9315,7 +9455,7 @@ const ShippingBypassModule = (function () {
         RECEIPT_PENDING, RECEIPT_DONE, BYPASS_INSPECTOR,
         getConfig, isEnabled, setEnabled,
         listEligible, sweep, sweepSoon, sweepAllBacklog,
-        canConfirmReceipt, listPendingReceipts, confirmReceipt, confirmAllReceipts,
+        canConfirmReceipt, listPendingReceipts, confirmReceipt, confirmAllReceipts, updateReceiptSum, submitReceipt,
         renderReceiptCard, renderStandbyBar
     };
 })();

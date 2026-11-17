@@ -142,7 +142,12 @@ const AuthModule = (function () {
         { id:'prod-equipment',            label:'설비관리',           group:'생산관리' },
         { id:'five-s',                    label:'3정5S 관리',         group:'생산관리' },
         { id:'equipment-oee',             label:'설비종합효율',       group:'생산관리' },
-        { id:'prod-quality',              label:'초중종물 관리',      group:'공정품질' },
+        { id:'prod-quality',              label:'초중종물 · 기준 양식 발행', group:'공정품질' },
+        { id:'pq-standard',               label:'초중종물 · 관리 기준서',    group:'공정품질' },
+        { id:'pq-color-gloss',            label:'초중종물 · 색차/광택 이력', group:'공정품질' },
+        { id:'pq-film',                   label:'초중종물 · 도막 이력',      group:'공정품질' },
+        { id:'pq-items',                  label:'초중종물 · 품목별 기준',    group:'공정품질' },
+        { id:'pq-item-list',              label:'초중종물 · 관리 항목',      group:'공정품질' },
         { id:'prod-spc',                  label:'SPC 관리',           group:'공정품질' },
         { id:'spc-color',                 label:'색차 SPC',           group:'공정품질' },
         { id:'spc-film',                  label:'도막두께 SPC',       group:'공정품질' },
@@ -195,7 +200,7 @@ const AuthModule = (function () {
         { key:'prod_submat',      label:'\ubd80\uc790\uc7ac \uad00\ub9ac', pages:['prod-sub-materials'] },
         { key:'prod_equipment',   label:'\uc124\ube44\uad00\ub9ac',      pages:['prod-equipment','equipment-oee'] },
         { key:'five_s',           label:'3\uc8155S \uad00\ub9ac',       pages:['five-s'] },
-        { key:'quality_prod',     label:'\ucd08\uc911\uc885\ubb3c \uad00\ub9ac', pages:['prod-quality'] },
+        { key:'quality_prod',     label:'\ucd08\uc911\uc885\ubb3c \uad00\ub9ac', pages:['prod-quality','pq-standard','pq-color-gloss','pq-film','pq-items','pq-item-list'] },
         { key:'quality_spc',      label:'SPC \uad00\ub9ac',            pages:['prod-spc','spc-color','spc-film','spc-gloss'] },
         { key:'quality_perf',     label:'\ud488\uc9c8 \uc2e4\uc801',    pages:['quality-performance','painting-quality-performance'] },
         { key:'quality_improve',  label:'\uac1c\uc120\ud65c\ub3d9',     pages:['improvement-activity'] },
@@ -375,7 +380,7 @@ const AuthModule = (function () {
                 'warehouse-overview','long-stock',
                 'painting-inspection','painting-rework-wip','laser-inspection',
                 'shipping-overview','shipping-standby','shipping-reliability','product-warehouse',
-                'prod-standards','prod-conditions','prod-quality','prod-spc','spc-color','spc-film','spc-gloss',
+                'prod-standards','prod-conditions','prod-quality','pq-standard','pq-color-gloss','pq-film','pq-items','pq-item-list','prod-spc','spc-color','spc-film','spc-gloss',
                 'quality-performance','improvement-activity','limit-samples',
             ]),
 
@@ -401,7 +406,7 @@ const AuthModule = (function () {
                 'dashboard',
                 'production-plan',
                 'painting-process','painting-work-a','painting-work-b','painting-inspection','painting-rework-wip',
-                'prod-quality','quality-performance',
+                'prod-quality','pq-standard','pq-color-gloss','pq-film','pq-items','pq-item-list','quality-performance',
                 'laser-inspection',
             ]),
 
@@ -706,6 +711,39 @@ const AuthModule = (function () {
     function fixShippingWritePermsNow() {
         const result = _stripShippingWriteFromLaserRoles();
         return result;
+    }
+
+    /* 초중종물 관리 탭별 권한 분리 — 기존엔 'prod-quality' 하나로 6개 탭을 모두 제어했다.
+       이미 prod-quality 권한(접근/입력/수량 보정)이 있는 역할엔 새 탭 권한을 한 번 복사해 기존 동작을
+       유지하고, 이후엔 관리/설정에서 탭별로 자유롭게 바꾼다(1회성이라 의도적으로 끈 권한은 되살리지 않음). */
+    const PQ_TAB_SPLIT_KEY = 'auth_pq_tabs_split_v1';
+    const PQ_TAB_PAGES = ['prod-quality', 'pq-standard', 'pq-color-gloss', 'pq-film', 'pq-items', 'pq-item-list'];
+    async function _splitProdQualityTabPermsOnce() {
+        try {
+            if (typeof Storage === 'undefined' || !Storage.getConfigValue) return;
+            if (await Storage.getConfigValue(PQ_TAB_SPLIT_KEY)) return;
+        } catch (e) { return; }
+        const perms = JSON.parse(JSON.stringify(_getPermissions()));
+        let changed = false;
+        Object.keys(perms).forEach(roleKey => {
+            const rp = perms[roleKey];
+            if (!rp || Array.isArray(rp)) return;
+            ['access', 'write', 'adjust'].forEach(field => {
+                if (!Array.isArray(rp[field]) || !rp[field].includes('prod-quality')) return;
+                PQ_TAB_PAGES.forEach(id => {
+                    if (!rp[field].includes(id)) { rp[field].push(id); changed = true; }
+                });
+            });
+        });
+        if (changed) await _savePermissions(perms);
+        try { await Storage.setConfigValue(PQ_TAB_SPLIT_KEY, true); } catch (e) { /* ignore */ }
+    }
+
+    /* 메뉴 진입 판정 — 초중종물 관리는 탭 중 하나라도 접근 가능하면 페이지에 들어갈 수 있다
+       (비로그인은 기존 설계대로 router에서 별도 처리). 각 탭은 canAccessPage(탭 id)로 개별 판정. */
+    function canEnterPage(pageId) {
+        if (pageId === 'prod-quality') return PQ_TAB_PAGES.some(id => canAccessPage(id));
+        return canAccessPage(pageId);
     }
 
     function _getMessages() {
@@ -1541,6 +1579,7 @@ const AuthModule = (function () {
     async function init() {
         await _loadAuthStateFromServer();
         await _fixShippingWritePermsOnce();
+        await _splitProdQualityTabPermsOnce();
         await ensureAdminUser();
         await ensureProdNotifyRecipients();
         await ensureIncomingInspNotifyRecipients();
@@ -2553,6 +2592,7 @@ const AuthModule = (function () {
         getCurrentUser,
         canWrite,
         canAccessPage,
+        canEnterPage,
         canWritePage,
         canUserWritePage,
         canAdjustPage,
