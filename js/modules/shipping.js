@@ -5178,9 +5178,29 @@ const ProductWarehouseModule = (function() {
             const k = String(p.carModel || '').trim() + '||' + strip(c);
             if (!map[k]) map[k] = c;
         });
-        return function (car, color) {
+        // 품목(차종+품명) 단위: 마스터 컬러가 BK+CLEAR 같은 복합 컬러인데 창고에는 공정별 컬러(BK / CLEAR)로
+        // 쌓인 재고를 복합 컬러 하나로 합친다. 마스터에 그 품목의 BK/CLEAR 단독 컬러가 따로 있으면 건드리지 않는다.
+        const partKey = (car, part) => String(car || '').trim() + '||' + String(part || '').normalize('NFKC').trim().replace(/\s+/g, ' ').toUpperCase();
+        const compoundByPart = {};
+        const exactByPart = {};
+        (Storage.getAll(DB.STORES.PRODUCTS) || []).forEach(p => {
+            const c = String(p.color || '').trim();
+            if (!c) return;
+            const pk = partKey(p.carModel, p.partName);
+            exactByPart[pk + '||' + strip(c)] = true;
+            if (c.indexOf('+') >= 0) {
+                const comps = c.split('+').map(strip).filter(Boolean);
+                if (comps.length > 1 && !compoundByPart[pk]) compoundByPart[pk] = { color: c, comps };
+            }
+        });
+        return function (car, color, part) {
             const c = String(color || '').trim();
             if (!c) return '';
+            if (part !== undefined) {
+                const pk = partKey(car, part);
+                const comp = compoundByPart[pk];
+                if (comp && !exactByPart[pk + '||' + strip(c)] && comp.comps.indexOf(strip(c)) >= 0) return comp.color;
+            }
             return map[String(car || '').trim() + '||' + strip(c)] || c;
         };
     }
@@ -5198,7 +5218,7 @@ const ProductWarehouseModule = (function() {
         data.forEach(d => {
             const car   = d.carModel || '';
             const part  = d.partName || '미분류';
-            const color = _canonColor(car, d.color);
+            const color = _canonColor(car, d.color, part);
             const key   = `${car}||${part}||${color}`;
             if (!itemMap[key]) {
                 itemMap[key] = { car, part, color, inQty: 0, outQty: 0, lastDate: '', traceable: false };
@@ -7060,7 +7080,7 @@ const ProductWarehouseModule = (function() {
             .filter(d => {
                 const dCar   = d.carModel || '';
                 const dPart  = d.partName || '미분류';
-                const dColor = _canonColor(dCar, d.color);
+                const dColor = _canonColor(dCar, d.color, dPart);
                 return dCar === car && dPart === part && dColor === color;
             });
 

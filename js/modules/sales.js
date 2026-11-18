@@ -1299,7 +1299,7 @@ var SalesDeliveryPlanModule = (function() {
         return _recordsForCell(base, date).reduce((sum, plan) => sum + _num(plan.planQty), 0);
     }
 
-    async function _upsertPlanCell(base, date, qty, note = '') {
+    async function _upsertPlanCell(base, date, qty, note = '', memo = undefined) {
         const product = base.product || _findProduct(base);
         const records = _recordsForCell(base, date);
         const data = {
@@ -1313,6 +1313,8 @@ var SalesDeliveryPlanModule = (function() {
             planQty: qty,
             note
         };
+        // 셀 메모: undefined면 기존 메모를 그대로 유지한다(다른 경로의 저장이 메모를 지우지 않도록)
+        if (memo !== undefined) data.memo = memo;
 
         if (qty > 0) {
             if (records[0]) {
@@ -1737,6 +1739,12 @@ var SalesDeliveryPlanModule = (function() {
             row.planByDate[planDate] = (row.planByDate[planDate] || 0) + _num(plan.planQty);
             if (!row.planIdsByDate[planDate]) row.planIdsByDate[planDate] = [];
             row.planIdsByDate[planDate].push(plan.id);
+            const planMemo = String(plan.memo || '').trim();
+            if (planMemo) {
+                if (!row.memoByDate) row.memoByDate = {};
+                row.memoByDate[planDate] = row.memoByDate[planDate]
+                    ? `${row.memoByDate[planDate]} / ${planMemo}` : planMemo;
+            }
         });
 
         Object.values(map).forEach(row => {
@@ -1910,6 +1918,8 @@ var SalesDeliveryPlanModule = (function() {
         const coverageClass = isStockCovered ? 'sdp-stock-covered' : '';
         const isDone = plan > 0 && delivered >= plan;   // 계획 수량을 모두 납품
         const doneClass = isDone ? 'sdp-plan-done' : '';
+        const memo = row.memoByDate?.[day] || '';
+        const baseTitle = isStockCovered ? '현재 완제품 재고로 납품 가능한 구간' : '클릭해서 납품 계획 수량 입력 / 드래그해서 같은 품목 날짜로 이동';
         return `
             <td onclick="SalesDeliveryPlanModule.handleDayCellClick(event,'${_js(row.key)}','${day}')"
                 draggable="${plan > 0 ? 'true' : 'false'}"
@@ -1918,7 +1928,7 @@ var SalesDeliveryPlanModule = (function() {
                 ondragleave="SalesDeliveryPlanModule.leavePlanDrop(event)"
                 ondrop="SalesDeliveryPlanModule.dropPlan(event,'${_js(row.key)}','${day}')"
                 ondragend="SalesDeliveryPlanModule.endPlanDrag(event)"
-                title="${isStockCovered ? '현재 완제품 재고로 납품 가능한 구간' : '클릭해서 납품 계획 수량 입력 / 드래그해서 같은 품목 날짜로 이동'}"
+                title="${_esc(memo ? `메모: ${memo}\n${baseTitle}` : baseTitle)}"
                 class="${info.className} sdp-plan-day-cell ${coverageClass} ${doneClass} ${plan > 0 ? 'sdp-plan-draggable' : ''}"
                 style="min-width:${colW};max-width:${colW};text-align:center;font-size:10px;cursor:pointer;padding:3px 1px;${borderStyle}">
                 ${plan ? `<div style="font-weight:${isDone ? 600 : 400};">${_fmt(plan)}</div>` : ''}
@@ -1928,6 +1938,7 @@ var SalesDeliveryPlanModule = (function() {
                         ? `<div style="color:var(--accent-green);font-weight:600;">납 ${_fmt(delivered)}</div>` +
                           (plan > 0 ? `<div class="sdp-progress" title="납품 ${_fmt(delivered)} / 계획 ${_fmt(plan)}"><span style="width:${Math.min(100, Math.round(delivered / plan * 100))}%;"></span></div>` : '')
                         : '')}
+                ${memo ? `<div class="sdp-cell-memo"><span class="material-symbols-outlined">sticky_note_2</span>${_esc(memo)}</div>` : ''}
             </td>
         `;
     }
@@ -3037,6 +3048,7 @@ var SalesDeliveryPlanModule = (function() {
         );
         // 납품수량 기본값: 기존 실적 > 계획수량
         const defaultDelivQty = existingDelivery ? _num(existingDelivery.qty ?? existingDelivery.quantity) : planQty;
+        const existingMemo = _recordsForCell(row, date).map(r => String(r.memo || '').trim()).find(Boolean) || '';
 
         UIUtils.showModal({
             title: '납품 계획 / 실적 입력',
@@ -3070,6 +3082,16 @@ var SalesDeliveryPlanModule = (function() {
                             value="${defaultDelivQty || ''}" placeholder="0"
                             style="text-align:right;font-weight:700;font-size:1rem;${defaultDelivQty !== planQty ? 'border-color:var(--accent-orange);' : ''}">
                         <div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">기본값은 계획 수량이며, 실제 납품 수량으로 조정 가능합니다. 0이면 실적 삭제.</div>
+                    </div>
+                    <hr style="border:none;border-top:1px dashed var(--border-color);margin:0;">
+                    <div class="form-group" style="margin:0;">
+                        <label class="form-label" style="display:flex;align-items:center;gap:6px;">
+                            <span class="material-symbols-outlined" style="font-size:16px;color:var(--accent-orange);">sticky_note_2</span>
+                            메모
+                        </label>
+                        <textarea class="form-textarea" id="sdpCellMemo" rows="2" maxlength="200"
+                            placeholder="영업 계획 표에 표시됩니다 (예: 긴급, 오전 납품)">${_esc(existingMemo)}</textarea>
+                        <div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">메모는 납품 계획 수량이 있는 날짜에 저장되며, 계획이 삭제되면 함께 삭제됩니다.</div>
                     </div>
                 </div>
             `,
@@ -3115,7 +3137,8 @@ var SalesDeliveryPlanModule = (function() {
         }
 
         // 2) 계획 저장
-        await _upsertPlanCell(row, date, planQty);
+        const memoEl = document.getElementById('sdpCellMemo');
+        await _upsertPlanCell(row, date, planQty, '', memoEl ? memoEl.value.trim() : undefined);
 
         // 3) 납품 실적 저장 → SALES_DELIVERY 스토어 upsert
         const allDeliveries = Storage.getAll(DB.STORES.SALES_DELIVERY) || [];

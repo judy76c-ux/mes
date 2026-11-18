@@ -12782,6 +12782,26 @@ const PaintingInspectionModule = (function() {
         }) || null;
     }
 
+    // 공정별 도장 컬러(BK, CLEAR)로 저장된 작업 컬러를 제품 마스터 컬러(BK+CLEAR)로 통일한다.
+    // 검사 실적·출하검사 대기·제품 창고가 BK / CLEAR / BK+CLEAR 로 쪼개져 쌓이는 것을 막는다.
+    // 마스터에 같은 컬러가 이미 있거나, 마스터 복합 컬러에 속하지 않으면 원래 값을 그대로 쓴다.
+    function _canonicalWorkColor(work) {
+        const raw = String((work && work.color) || '').trim();
+        if (!raw || !work) return raw;
+        const products = (Storage.getAll(DB.STORES.PRODUCTS) || []).filter(p =>
+            String(p.carModel || '').trim() === String(work.carModel || '').trim() &&
+            String(p.partName || '').trim() === String(work.partName || '').trim());
+        if (!products.length) return raw;
+        const up = s => String(s || '').trim().toUpperCase().replace(/\s+/g, '');
+        if (products.some(p => up(p.color) === up(raw))) return raw;
+        const compound = products.find(p => {
+            const c = String(p.color || '');
+            if (c.indexOf('+') < 0) return false;
+            return c.split('+').map(up).includes(up(raw));
+        });
+        return compound ? String(compound.color).trim() : raw;
+    }
+
     // 도장 작업 → 레이저 대기 입고 대상인지 판단 (LaserStandbyModule 과 동일 기준)
     // true  → 레이저 대기품으로 이동 (외관검사 대기 제외)
     // false → 도장 외관검사 → 출하대기
@@ -16042,7 +16062,8 @@ const PaintingInspectionModule = (function() {
         const inspectionStartTime = inspectionStartTimeEl ? inspectionStartTimeEl.value : '';
         const inspectionEndTime = inspectionEndTimeEl ? inspectionEndTimeEl.value : '';
 
-        const productDisplay = `${work.carModel} ${work.partName} ${work.color}`;
+        const _canonColor = _canonicalWorkColor(work);
+        const productDisplay = `${work.carModel} ${work.partName} ${_canonColor}`;
         const registered = _captureRegisteredBy();
         const baseData = {
             date: inspectionDate,
@@ -16053,7 +16074,7 @@ const PaintingInspectionModule = (function() {
             productName: productDisplay,
             carModel: work.carModel,
             partName: work.partName,
-            color: work.color,
+            color: _canonColor,
             paintingDate: work.date,
             paintingTime: work.startTime ? (work.startTime + (work.endTime ? '~' + work.endTime : '')) : '',
             lotNo: work.lots && work.lots.length > 0 ? work.lots.map(l => l.lotNo).join(', ') : (work.lotNo || ''),
@@ -16178,7 +16199,7 @@ const PaintingInspectionModule = (function() {
                 paintingWorkId: workId,
                 carModel     : work.carModel     || '',
                 partName     : work.partName     || '',
-                color        : work.color        || '',
+                color        : _canonColor       || '',
                 paintingDate : work.date         || '',
                 lotNo        : work.lots && work.lots.length > 0
                                 ? work.lots.map(l => l.lotNo).join(', ')
@@ -16704,7 +16725,7 @@ const PaintingInspectionModule = (function() {
                     <td style="white-space:nowrap;"><span class="badge badge-info">${_line}</span></td>
                     <td style="white-space:nowrap;">${d.carModel || ''}</td>
                     <td style="white-space:nowrap;"><strong>${d.partName || ''}</strong></td>
-                    <td style="white-space:nowrap;">${d.color || ''}</td>
+                    <td style="white-space:nowrap;">${_canonicalWorkColor(d) || ''}</td>
                     <td style="text-align:right;font-weight:600;white-space:nowrap;">${UIUtils.formatNumber(d.inspectionQty || 0)}</td>
                     <td style="text-align:right;color:var(--accent-green);font-weight:600;white-space:nowrap;">${UIUtils.formatNumber(d.goodQty || 0)}</td>
                     <td style="text-align:right;color:var(--accent-red);font-weight:600;white-space:nowrap;">${UIUtils.formatNumber(d.defectQty || 0)}</td>
@@ -16907,7 +16928,7 @@ const PaintingInspectionModule = (function() {
                     </div>
                     <div>
                         <div style="color:var(--text-muted); margin-bottom:2px; font-size:0.72rem;">컬러</div>
-                        <div style="font-weight:600;">${d.color || '-'}</div>
+                        <div style="font-weight:600;">${_canonicalWorkColor(d) || '-'}</div>
                     </div>
                 </div>
             </div>
