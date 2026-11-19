@@ -9062,7 +9062,7 @@ var LaserStandbyModule = (function() {
             const paintLot = String(_paintingWorkDateTime(w) || w.date || '').replace(/-/g, '').slice(2, 8);
             const lots = (Array.isArray(w.lots) && w.lots.length > 0)
                 ? w.lots.map(function(l) {
-                    return { paintLot: paintLot, injectionLot: String((l && l.lotNo) || '').trim(), qty: _normalizeQty(l && l.qty) };
+                    return { paintLot: paintLot, injectionLot: String((l && l.lotNo) || '').trim(), qty: _normalizeQty(_workLotQty(l)) };
                 }).filter(function(l) { return l.injectionLot && l.qty > 0; })
                 : (w.lotNo ? [{ paintLot: paintLot, injectionLot: String(w.lotNo).trim(), qty: paintQty }] : []);
             list.push({
@@ -9095,7 +9095,7 @@ var LaserStandbyModule = (function() {
                 const paintLot = String(w.date || '').replace(/-/g, '').slice(2, 8);
                 const lots = (Array.isArray(w.lots) && w.lots.length > 0)
                     ? w.lots.map(function(l) {
-                        return { paintLot: paintLot, injectionLot: String((l && l.lotNo) || '').trim(), qty: _normalizeQty(l && l.qty) };
+                        return { paintLot: paintLot, injectionLot: String((l && l.lotNo) || '').trim(), qty: _normalizeQty(_workLotQty(l)) };
                     }).filter(function(l) { return l.injectionLot && l.qty > 0; })
                     : (w.lotNo ? [{ paintLot: paintLot, injectionLot: String(w.lotNo).trim(), qty: outQty }] : []);
                 list.push({
@@ -10087,6 +10087,14 @@ var LaserStandbyModule = (function() {
         return sourceType === 'injection_direct_laser' ? DB.STORES.INJECTION_INVENTORY : DB.STORES.PAINTING_WORK;
     }
 
+    // 도장 작업 LOT의 수량 — 도장에서 LOT별 실수량을 보정했다면 그 값(actualQty)을, 아니면 투입(포장) 수량을 쓴다.
+    // 레이져 입고 확인의 LOT 배분 기준이 되므로, 포장 오차가 레이져 LOT 관리로 번지지 않게 실수량을 우선한다.
+    function _workLotQty(l) {
+        if (!l) return 0;
+        const a = l.actualQty;
+        return (a != null && a !== '' && isFinite(Number(a))) ? Number(a) : l.qty;
+    }
+
     async function openInboundConfirmModal(sourceIdEnc, sourceTypeEnc) {
         if (!_canAdjustStandby()) {
             UIUtils.toast('입고 처리 권한이 있는 레이저 운영자(수정/보정)만 처리할 수 있습니다.', 'warning');
@@ -10114,7 +10122,7 @@ var LaserStandbyModule = (function() {
         const initialLots = (existing && Array.isArray(existing.lots) && existing.lots.length > 0)
             ? existing.lots
             : ((Array.isArray(w.lots) && w.lots.length > 0)
-                ? w.lots.map(function(l) { return { paintLot: paintLot, injectionLot: String((l && l.lotNo) || '').trim(), qty: _normalizeQty(l && l.qty) }; })
+                ? w.lots.map(function(l) { return { paintLot: paintLot, injectionLot: String((l && l.lotNo) || '').trim(), qty: _normalizeQty(_workLotQty(l)) }; })
                 : [{ paintLot: paintLot, injectionLot: String(w.lotNo || '').trim(), qty: paintQty }]);
         const actualDefault = existing ? _normalizeQty(existing.actualQty) : paintQty;
         const label = [w.carModel, w.partName, w.color && w.color !== '-' ? w.color : ''].filter(Boolean).join(' · ');
