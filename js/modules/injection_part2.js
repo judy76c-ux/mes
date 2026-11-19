@@ -5988,8 +5988,8 @@ var InjectionWarehouseModule = (function() {
                         ? '반납 확정됐지만 사출 창고가 아니라 <strong>잔여 재공품</strong>로 입고됐습니다.'
                         : '반납 확정됐지만 <strong>사출 창고 재고에 반영되지 않았습니다</strong>(입고 기록 없음). 실물을 확인한 뒤 옮기세요.'}</td>
                 <td style="white-space:nowrap;">
-                    ${!isAdmin
-                        ? '<span style="font-size:0.78rem;color:var(--text-muted);">관리자 처리 필요</span>'
+                    ${!(isAdmin || _canManageStockData())
+                        ? '<span style="font-size:0.78rem;color:var(--text-muted);" title="사출 창고 입력 권한이 필요합니다. 관리/설정 › 사용자 관리에서 해당 사용자에게 사출 창고 입력 권한을 부여하세요.">사출 창고 입력 권한 필요</span>'
                         : (r._resolvedColor
                             ? `<button class="btn btn-sm btn-primary" onclick="InjectionWarehouseModule.repairMisroutedReturn('${r.id}')">사출창고로 이동</button>`
                             : `<button class="btn btn-sm btn-outline" onclick="InjectionWarehouseModule.repairMisroutedReturn('${r.id}')">컬러 입력 후 이동</button>`)}

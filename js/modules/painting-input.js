@@ -2494,6 +2494,44 @@ var PaintingInputModule = (function () {
         }
     }
 
+    /** 도장 작업 LOT별 실수량 보정 — 기록된 투입량과 실제 사용량의 차이를 현장 재고에 반영한다.
+     *  delta > 0 : 실제로 더 썼음 → 현장 재고 출고 조정
+     *  delta < 0 : 실제로 덜 썼음 → 그만큼 현장 재고로 되돌림(수기 입고 형태)
+     *  재고를 새로 만들 수 있으므로 관리자만 호출 가능. */
+    async function adjustLotUsage(work, lotNo, delta, reason) {
+        if (!_canAdminCorrectInbound()) return null;
+        const d = Math.round(Number(delta) || 0);
+        lotNo = String(lotNo || '').trim();
+        if (!work || !lotNo || !d) return null;
+        const line = _normLine(work.line);
+        const l = (Array.isArray(work.lots) ? work.lots : []).find(function (x) { return String((x && x.lotNo) || '').trim() === lotNo; }) || {};
+        const partName = l.partName || work.injPartName || work.partName || '';
+        const color = l.color || work.injColor || _inboundColorForLot(line, work.carModel, partName, lotNo) || work.color || '';
+        const now = UIUtils.now ? UIUtils.now() : new Date().toISOString().slice(0, 16).replace('T', ' ');
+        const qty = Math.abs(d);
+        return Storage.add(STORE, {
+            date: now,
+            type: d > 0 ? '출고' : '입고',
+            line: line,
+            paintLine: line,
+            carModel: work.carModel || '',
+            partName: partName,
+            color: color,
+            lots: [{ lotNo: lotNo, qty: qty }],
+            lotNo: lotNo,
+            quantity: qty,
+            shipQty: d > 0 ? undefined : qty,
+            unit: 'EA',
+            source: '실수량 보정',
+            isActualQtyAdjust: true,
+            siteReceived: d > 0 ? undefined : true,
+            isManualInbound: d > 0 ? undefined : true,
+            refWorkId: work.id || '',
+            receivedBy: _currentActorLabel(),
+            note: '도장 작업 LOT 실수량 보정 (' + (d > 0 ? '+' : '-') + qty + ' EA' + (reason ? ' · ' + reason : '') + ')'
+        });
+    }
+
     /** 도장 생산일이 지난 사출 LOT 현장 잔량을 0 처리한다.
      *  keepByLot: 이번 도장작업일 입고분 중 이월로 남길 수량. 그 외 잔량은 출고(0 처리)로 떨어낸다. */
     async function writeOffExpiredSiteLots(opts) {
@@ -4390,6 +4428,8 @@ var PaintingInputModule = (function () {
         colorLooseMatch: _colorLooseMatch,
         deductForWork: deductForWork,
         writeOffExpiredSiteLots: writeOffExpiredSiteLots,
+        adjustLotUsage: adjustLotUsage,
+        canAdminCorrectInbound: _canAdminCorrectInbound,
         openSiteStocktake: openSiteStocktake,
         saveSiteStocktake: saveSiteStocktake,
         createSiteReturn: createSiteReturn,
