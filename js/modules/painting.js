@@ -6665,6 +6665,53 @@ const PaintingWorkModule = (function() {
         return '<span style="color:#16a34a;">✓ 선택됨</span>';
     }
 
+    // ── 사출 LOT별 실수량 입력(선택) ─────────────────────────────────
+    // 포장(투입) 수량과 실제 수량이 다를 때만 입력한다. 비워 두면 포장 수량 그대로 본다.
+    var LOT_ACTUAL_ROW_REASONS = ['포장 수량 오차', '낱개 수량 확인', '불량·파손 제외', '기타'];
+
+    function _lotActualRowHtml(ctx, packQty) {
+        var c = ctx || {};
+        var has = c.actualQty != null && c.actualQty !== '' && isFinite(Number(c.actualQty));
+        var actual = has ? Number(c.actualQty) : '';
+        var pack = Number(packQty) || 0;
+        var diff = has ? actual - pack : 0;
+        var reasonOpts = LOT_ACTUAL_ROW_REASONS.map(function (r) {
+            return '<option value="' + _pwEsc(r) + '"' + (c.actualReason === r ? ' selected' : '') + '>' + _pwEsc(r) + '</option>';
+        }).join('');
+        return '<div class="pw-lot-actual-wrap" style="display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;padding-right:42px;' +
+            'font-size:0.72rem;color:#7c3aed;font-weight:700;">' +
+            '<span title="포장(투입) 수량과 실제 수량이 다를 때만 입력하세요">사출 LOT 실수량</span>' +
+            '<input type="number" min="0" class="form-input pw-lot-actual"' + (has ? ' value="' + actual + '"' : '') +
+            ' data-orig="' + (has ? actual : '') + '" data-by="' + _pwEsc(c.actualBy || '') + '" data-at="' + _pwEsc(c.actualAt || '') + '"' +
+            ' placeholder="다를 때만 입력" oninput="PaintingWorkModule._onLotActualInput(this)"' +
+            ' style="width:130px;font-size:0.8rem;text-align:right;border-color:rgba(124,58,237,.45);">' +
+            '<span class="pw-lot-actual-diff" style="min-width:56px;text-align:right;color:' + (diff < 0 ? 'var(--accent-red)' : 'var(--accent-blue)') + ';">' +
+            (has && diff !== 0 ? (diff > 0 ? '+' : '') + UIUtils.formatNumber(diff) : '') + '</span>' +
+            '<select class="form-select pw-lot-actual-reason" style="display:' + (has && diff !== 0 ? 'inline-block' : 'none') +
+            ';font-size:0.75rem;width:140px;">' + reasonOpts + '</select>' +
+            '</div>';
+    }
+
+    // 실수량/포장수량 입력 시 차이 표시·사유 선택 노출
+    function _onLotActualInput(el) {
+        var row = el && el.closest ? el.closest('.pw-lot-row') : null;
+        if (!row) return;
+        var actEl = row.querySelector('.pw-lot-actual');
+        var qtyEl = row.querySelector('.pw-lot-qty');
+        var diffEl = row.querySelector('.pw-lot-actual-diff');
+        var reasonEl = row.querySelector('.pw-lot-actual-reason');
+        if (!actEl) return;
+        var raw = actEl.value;
+        var pack = Number(qtyEl ? qtyEl.value : 0) || 0;
+        var has = raw !== '' && isFinite(Number(raw)) && Number(raw) >= 0;
+        var diff = has ? Math.round(Number(raw)) - pack : 0;
+        if (diffEl) {
+            diffEl.textContent = has && diff !== 0 ? (diff > 0 ? '+' : '') + UIUtils.formatNumber(diff) : '';
+            diffEl.style.color = diff < 0 ? 'var(--accent-red)' : 'var(--accent-blue)';
+        }
+        if (reasonEl) reasonEl.style.display = (has && diff !== 0) ? 'inline-block' : 'none';
+    }
+
     function _buildLotRow(lotsHtml, lotNo, qty, ctx) {
         // 선입선출: lotNo 미지정 시 첫 번째 유효 LOT 자동 사용
         var autoLotNo = lotNo ? String(lotNo) : '';
@@ -6738,7 +6785,7 @@ const PaintingWorkModule = (function() {
             '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">' +
             '<input type="number" class="form-input pw-lot-qty"' + qtyVal + maxAttr +
             ' min="0" style="font-size:0.84rem;text-align:right;flex:1 1 90px;min-width:0;"' +
-            ' oninput="PaintingWorkModule._validateLotQty(this)">' +
+            ' oninput="PaintingWorkModule._validateLotQty(this);PaintingWorkModule._onLotActualInput(this)">' +
             '<div class="pw-lot-status" style="font-size:0.68rem;font-weight:700;white-space:nowrap;">' +
             _lotRowStatusHtml(autoBalance, qty) + '</div>' +
             '</div>' +
@@ -6748,6 +6795,7 @@ const PaintingWorkModule = (function() {
             '<span class="material-symbols-outlined" style="font-size:15px;display:block;">remove</span>' +
             '</button>' +
             '</div>' +
+            _lotActualRowHtml(_lotCtx, qty) +
             '<div class="pw-fifo-warn" style="display:none;margin-top:5px;padding:8px 12px;' +
             'background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.55);border-radius:6px;">' +
             '<div style="display:flex;align-items:center;gap:5px;color:#b45309;font-weight:700;margin-bottom:7px;font-size:0.78rem;">' +
@@ -7237,6 +7285,18 @@ const PaintingWorkModule = (function() {
                 : '';
             if (lotNo) {
                 const rowData = { lotNo, qty, fifoReason, partName, color };
+                // 사출 LOT 실수량(포장 수량과 다를 때만 저장)
+                const actEl = row.querySelector('.pw-lot-actual');
+                const actRaw = actEl ? actEl.value : '';
+                if (actRaw !== '' && isFinite(Number(actRaw)) && Number(actRaw) >= 0 && Math.round(Number(actRaw)) !== qty) {
+                    const actual = Math.round(Number(actRaw));
+                    const unchanged = actEl.getAttribute('data-orig') !== '' && Number(actEl.getAttribute('data-orig')) === actual;
+                    const reasonEl = row.querySelector('.pw-lot-actual-reason');
+                    rowData.actualQty = actual;
+                    rowData.actualReason = reasonEl ? reasonEl.value : '';
+                    rowData.actualBy = unchanged ? (actEl.getAttribute('data-by') || '') : _workActorLabel();
+                    rowData.actualAt = unchanged ? (actEl.getAttribute('data-at') || '') : (UIUtils.now ? UIUtils.now() : new Date().toISOString().slice(0, 16).replace('T', ' '));
+                }
                 if (paintLot) {
                     rowData.paintLot = paintLot;
                     rowData.paintDate = paintLot;
@@ -9997,6 +10057,12 @@ const PaintingWorkModule = (function() {
     // 실수량은 lots[i].actualQty 에 저장하고, 관리자는 차이를 현장 재고에도 반영할 수 있다.
     var LOT_ACTUAL_REASONS = ['포장 수량 오차', '낱개 수량 확인', '불량·파손 제외', '기타'];
 
+    function _workActorLabel() {
+        if (typeof AuthModule === 'undefined' || !AuthModule.getCurrentUser) return '';
+        var u = AuthModule.getCurrentUser();
+        return u ? String(u.displayName || u.name || u.username || u.id || '') : '';
+    }
+
     function _canAdjustLotActual() {
         if (typeof AuthModule === 'undefined') return true;
         if (typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser()) return true;
@@ -11461,7 +11527,8 @@ const PaintingWorkModule = (function() {
         var initialLotRows = existLots.map(function(l) {
             return _buildLotRow(lotsHtml, l.lotNo, l.qty, {
                 workDate: d.date, carModel: d.carModel,
-                injPartName: _resolveInjPartNameForWork(d.carModel, d.partName, d.color)
+                injPartName: _resolveInjPartNameForWork(d.carModel, d.partName, d.color),
+                actualQty: l.actualQty, actualReason: l.actualReason, actualBy: l.actualBy, actualAt: l.actualAt
             });
         }).join('');
 
@@ -11662,7 +11729,8 @@ const PaintingWorkModule = (function() {
         const initialLotRows = existLots.map(function(l) {
             return _buildLotRow(lotsHtml, l.lotNo, l.qty, {
                 workDate: d.date, carModel: d.carModel,
-                injPartName: _resolveInjPartNameForWork(d.carModel, d.partName, d.color)
+                injPartName: _resolveInjPartNameForWork(d.carModel, d.partName, d.color),
+                actualQty: l.actualQty, actualReason: l.actualReason, actualBy: l.actualBy, actualAt: l.actualAt
             });
         }).join('');
         const editPlanReasonHtml = editPlanQty > 0
@@ -11985,17 +12053,8 @@ const PaintingWorkModule = (function() {
             return;
         }
 
-        // 수정 화면은 LOT 행을 새로 만들어 저장하므로, 이전에 보정한 실수량(LOT·투입수량이 그대로인 행)은 유지한다.
-        var _prevActualByLot = {};
-        (originalWork.lots || []).forEach(function (pl) {
-            if (pl && pl.actualQty != null) _prevActualByLot[String(pl.lotNo || '').trim()] = pl;
-        });
-        const lotsToSave = lots.map(function (l) {
-            var p = _prevActualByLot[String((l && l.lotNo) || '').trim()];
-            return (p && Number(p.qty) === Number(l.qty))
-                ? Object.assign({}, l, { actualQty: p.actualQty, actualReason: p.actualReason, actualBy: p.actualBy, actualAt: p.actualAt })
-                : l;
-        });
+        // 실수량은 수정 화면의 LOT 행(.pw-lot-actual)에서 함께 수집된다.
+        const lotsToSave = lots;
 
         await Storage.update(STORE, id, {
             carModel: editCarModel,
@@ -12598,6 +12657,7 @@ const PaintingWorkModule = (function() {
         openWorkViewPage,
         openLotActualQtyModal,
         saveLotActualQty,
+        _onLotActualInput,
         _refreshLotActualDiff,
         openWorkEditPage,
         _closeWorkViewPage,
