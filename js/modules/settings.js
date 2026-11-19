@@ -10959,6 +10959,12 @@ const SettingsModule = (function() {
                             <div style="padding:12px;color:var(--text-muted);text-align:center;">경로 로딩 중...</div>
                         </div>
                     </div>
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:8px;background:var(--bg-secondary);border:1px dashed var(--border-color);">
+                        <span style="font-size:.8rem;color:var(--text-secondary);flex:1;min-width:240px;">부자재 관리: 기존에 DB(base64)로 저장된 사진을 NAS로 옮기면 페이지 로딩이 빨라집니다.</span>
+                        <button class="btn btn-sm btn-outline" onclick="SettingsModule.migrateSubMaterialPhotos()" style="white-space:nowrap;">
+                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">cloud_upload</span> 부자재 사진 NAS 이관
+                        </button>
+                    </div>
                 </div>
             </div>
             <div class="card">
@@ -11189,6 +11195,7 @@ const SettingsModule = (function() {
         { name: '작업조건 관리',   subdir: 'work-conditions' },
         { name: '설비관리',        subdir: 'equipment' },
         { name: '설비 매뉴얼',     subdir: 'equipment-manual' },
+        { name: '부자재 관리',     subdir: 'sub-materials' },
         { name: '3정5S',           subdir: '5s-management' },
         { name: '한도견본',        subdir: 'limit-samples' },
         { name: '개선활동',        subdir: 'improvement' }
@@ -11206,8 +11213,48 @@ const SettingsModule = (function() {
         'paint_jig':          '도장지그 › 도장 지그 대장',
         'quality-checksheet': '초중종물 관리 (체크시트 사진, 연/월 하위 폴더)',
         'equipment':          '설비관리 (설비 사진)',
-        'equipment-manual':   '설비관리 (설비 매뉴얼 첨부)'
+        'equipment-manual':   '설비관리 (설비 매뉴얼 첨부)',
+        'sub-materials':      '제조 관리 › 부자재 관리 (부자재 사진)'
     };
+
+    // 기존에 base64로 DB에 저장된 부자재 사진을 NAS(sub-materials)로 이관
+    async function migrateSubMaterialPhotos() {
+        const ST = DB.STORES.PROD_SUB_MATERIALS;
+        UIUtils.confirm('DB에 base64로 저장된 부자재 사진을 모두 NAS(sub-materials 폴더)로 이관합니다. 계속하시겠습니까?', async () => {
+            try {
+                await Storage.ensurePhotos([ST]);
+                const list = Storage.getAll(ST) || [];
+                const targets = list.filter(d => (d.photos || []).some(p => typeof p === 'string' && p.startsWith('data:')));
+                if (!targets.length) { UIUtils.toast('이관할 base64 사진이 없습니다.', 'info'); return; }
+                UIUtils.toast('부자재 사진 이관을 시작합니다...', 'info');
+                let docs = 0, ok = 0, fail = 0;
+                for (const d of targets) {
+                    const next = [];
+                    let changed = false;
+                    for (let i = 0; i < d.photos.length; i++) {
+                        const p = d.photos[i];
+                        if (typeof p === 'string' && p.startsWith('data:')) {
+                            try {
+                                const parts = p.split(',');
+                                const mime = (parts[0].match(/data:([^;]+)/) || [])[1] || 'image/jpeg';
+                                const bin = atob(parts[1] || '');
+                                const bytes = new Uint8Array(bin.length);
+                                for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
+                                const file = new File([bytes], 'submat_' + d.id + '_' + i + '.jpg', { type: mime });
+                                next.push(await ApiClient.uploadPhoto(file, 'sub-materials'));
+                                ok++; changed = true;
+                            } catch (e) { next.push(p); fail++; }
+                        } else { next.push(p); }
+                    }
+                    if (changed) { await Storage.update(ST, d.id, { ...d, photos: next }); docs++; }
+                }
+                UIUtils.toast('이관 완료: 부자재 ' + docs + '건 · 사진 ' + ok + '장' + (fail ? ' (실패 ' + fail + '장)' : ''), fail ? 'warning' : 'success');
+                _renderPhotoProcessTable(document.getElementById('sysNasUploadDirInput')?.value?.trim() || '');
+            } catch (e) {
+                UIUtils.toast('이관 실패: ' + e.message, 'error');
+            }
+        });
+    }
     function _photoPageUsage(subdir) {
         const label = PHOTO_PAGE_USAGE[subdir];
         return label
@@ -14473,6 +14520,7 @@ const SettingsModule = (function() {
         clearApiBase,
         refreshSystemInfo,
         saveImageStoragePolicy,
+        migrateSubMaterialPhotos,
         createAllPhotoDirs,
         addPhotoDir,
         removePhotoDir,

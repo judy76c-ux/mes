@@ -23149,7 +23149,7 @@ var ProdSubMaterialsModule = (function() {
                        <div style="position:relative;aspect-ratio:4/3;overflow:hidden;
                                    border-radius:7px;border:1px solid var(--border-color);cursor:pointer;"
                             onclick="ProdSubMaterialsModule.openTypePhotoViewer(${i})">
-                           <img src="${p}" style="width:100%;height:100%;object-fit:cover;">
+                           <img src="${_esc(ApiClient.photoUrl(p))}" loading="lazy" style="width:100%;height:100%;object-fit:cover;">
                            <button type="button" onclick="event.stopPropagation();ProdSubMaterialsModule.deleteTypePhoto(${i})"
                                style="position:absolute;top:3px;right:3px;background:rgba(0,0,0,.55);border:none;
                                       border-radius:50%;width:22px;height:22px;color:#fff;cursor:pointer;
@@ -23235,8 +23235,19 @@ var ProdSubMaterialsModule = (function() {
     async function _addTypePhotoFiles(files) {
         const imgs = (files || []).filter(f => f && (!f.type || f.type.startsWith('image/')));
         if (!imgs.length) return;
-        const results = await Promise.all(imgs.map(_shrinkTypePhoto));
-        results.filter(Boolean).forEach(src => _typePhotos.push(src));
+        // NAS(이미지 저장 정책 › sub-materials 폴더)에 업로드하고 URL만 저장한다.
+        // 업로드 실패 시 base64로 되돌려 저장하지 않는다 (DB 비대화 → 페이지 로딩 지연 방지).
+        let failed = 0;
+        for (const file of imgs) {
+            try {
+                const url = await ApiClient.uploadPhoto(file, 'sub-materials');
+                if (url) _typePhotos.push(url);
+            } catch (e) {
+                failed++;
+                console.warn('[부자재 사진] NAS 업로드 실패', e);
+            }
+        }
+        if (failed) UIUtils.toast('사진 ' + failed + '장 업로드 실패 — NAS 연결/경로를 확인하세요.', 'error');
         _typePhotoAddMode = false;
         _refreshTypePhotoSection();
     }
@@ -23319,7 +23330,7 @@ var ProdSubMaterialsModule = (function() {
         if (!_typePhotos[idx]) return;
         UIUtils.showModal('부자재 사진', `
             <div style="text-align:center;">
-                <img src="${_typePhotos[idx]}" title="클릭하여 확대" style="max-width:100%;max-height:520px;border-radius:8px;display:inline-block;cursor:zoom-in;"
+                <img src="${_esc(ApiClient.photoUrl(_typePhotos[idx]))}" title="클릭하여 확대" style="max-width:100%;max-height:520px;border-radius:8px;display:inline-block;cursor:zoom-in;"
                      onclick="MesImgZoom.open(this.src)">
             </div>`, `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`, 'lg');
@@ -23334,7 +23345,7 @@ var ProdSubMaterialsModule = (function() {
                 ${photos.map(p => `
                 <div style="overflow:hidden;border-radius:8px;border:1px solid var(--border-color);
                             display:flex;align-items:center;justify-content:center;background:var(--bg-secondary);">
-                    <img src="${p}" style="max-width:100%;max-height:420px;width:auto;height:auto;display:block;cursor:zoom-in;"
+                    <img src="${_esc(ApiClient.photoUrl(p))}" style="max-width:100%;max-height:420px;width:auto;height:auto;display:block;cursor:zoom-in;"
                          onclick="MesImgZoom.open(this.src)">
                 </div>`).join('')}
             </div>`, `
@@ -23612,7 +23623,7 @@ var ProdSubMaterialsModule = (function() {
                         ${(d.photos && d.photos.length)
                             ? `<div style="display:flex;gap:4px;flex-wrap:nowrap;align-items:center;">
                                    ${d.photos.map(p => `
-                                   <img src="${p}" onclick="ProdSubMaterialsModule.viewTypePhotos('${_js(d.id)}')"
+                                   <img src="${_esc(ApiClient.photoUrl(p))}" loading="lazy" onclick="ProdSubMaterialsModule.viewTypePhotos('${_js(d.id)}')"
                                         style="height:40px;width:auto;max-width:64px;object-fit:cover;border-radius:5px;border:1px solid var(--border-color);cursor:pointer;">`).join('')}
                                </div>`
                             : `<span style="color:var(--text-muted);font-size:.78rem;">-</span>`}
@@ -24435,12 +24446,12 @@ var ProdQualityModule = (function() {
 
     function _canUploadQualityStandard() {
         const user = _currentUser();
-        return !!(user && QUALITY_STANDARD_UPLOAD_ROLES.includes(String(user.role || '')));
+        return !!(user && QUALITY_STANDARD_UPLOAD_ROLES.includes(String(user.role || ''))) && _canWriteTab('standard');
     }
 
     function _canEditQualityPreset() {
         const user = _currentUser();
-        return !!(user && QUALITY_PRESET_EDIT_ROLES.includes(String(user.role || '')));
+        return !!(user && QUALITY_PRESET_EDIT_ROLES.includes(String(user.role || ''))) && _canWriteTab('items');
     }
 
     function _isAdminUser() {
@@ -24546,6 +24557,20 @@ var ProdQualityModule = (function() {
                 '<h4>접근 권한이 없습니다</h4><p>현재 계정의 역할에는 이 탭에 대한 접근 권한이 없습니다. 관리자에게 문의하세요.</p></div></div>';
         }
         return true;
+    }
+
+    // 탭별 입력 권한 — 관리/설정의 '입력' 체크와 연결. 비로그인은 기존 동작(제한 없음) 유지.
+    function _canWriteTab(key) {
+        if (typeof AuthModule === 'undefined' || !AuthModule.getCurrentUser || !AuthModule.canWritePage) return true;
+        if (!AuthModule.getCurrentUser()) return true;
+        return AuthModule.canWritePage(_QUALITY_TAB_PAGE[key]);
+    }
+
+    // 저장·수정·삭제 진입점 가드: 권한이 없으면 안내 토스트를 띄우고 false를 돌려준다.
+    function _requireQualityWrite(key) {
+        if (_canWriteTab(key)) return true;
+        UIUtils.toast('이 탭에 대한 입력 권한이 없습니다. 관리자에게 문의하세요.', 'warning');
+        return false;
     }
 
     function _qualityNav(activeKey) {
@@ -25324,6 +25349,7 @@ var ProdQualityModule = (function() {
     }
 
     function openSpecModal(productId) {
+        if (!_requireQualityWrite('items')) return;
         const product = (Storage.getAll(DB.STORES.PRODUCTS) || []).find(p => p.id === productId);
         if (!product) { UIUtils.toast('제품 정보를 찾을 수 없습니다.', 'error'); return; }
         const carModel = _normText(product.carModel);
@@ -25353,6 +25379,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveSpecModal() {
+        if (!_requireQualityWrite('items')) return;
         const productId = document.getElementById('pqSpecProductId')?.value;
         const product = productId ? (Storage.getAll(DB.STORES.PRODUCTS)||[]).find(p=>p.id===productId) : null;
         if (!product) { UIUtils.toast('제품 정보를 찾을 수 없습니다.', 'error'); return; }
@@ -25403,7 +25430,7 @@ var ProdQualityModule = (function() {
         const product = allProducts.find(p => p.id === productId);
         if (!product) { UIUtils.toast('제품 정보를 찾을 수 없습니다.', 'error'); return; }
         // 품목별 기준값은 MES 관리자만 변경 가능
-        const canEdit = _isAdminUser();
+        const canEdit = _isAdminUser() && _canWriteTab('items');
         let viewOnly = String(mode || 'view').toLowerCase() !== 'edit';
         if (!viewOnly && !canEdit) {
             UIUtils.toast('품목별 기준값은 MES 관리자만 변경할 수 있습니다.', 'warning');
@@ -25825,6 +25852,7 @@ var ProdQualityModule = (function() {
     }
 
     async function undoSameColorChange(snapshotId) {
+        if (!_requireQualityWrite('items')) return;
         const snap = _sccUndoList().find(d => d.id === snapshotId);
         if (!snap) return;
         if (!window.confirm(`'${snap.label}' 변경을 되돌리시겠습니까?
@@ -25854,6 +25882,7 @@ var ProdQualityModule = (function() {
 
     // 해당 없음 해제. 보관된 기준값이 있으면 함께 복원한다. templateId/key 없으면 전체.
     async function restoreSameColorNA(templateId = '', key = '') {
+        if (!_requireQualityWrite('items')) return;
         const targets = _templates().filter(t => (!templateId || t.id === templateId)
             && (t.items || []).some(i => i.notApplicable === true && (!key || i.key === key)));
         if (!targets.length) return;
@@ -25879,6 +25908,7 @@ var ProdQualityModule = (function() {
 
     // 품목별 기준 목록의 미설정(X) 셀을 눌러 해당 항목을 '해당 없음'으로 처리한다.
     async function markItemNotApplicable(productId, paintProcess, itemKey) {
+        if (!_requireQualityWrite('items')) return;
         if (!_isAdminUser()) { UIUtils.toast('품목별 기준값은 MES 관리자만 변경할 수 있습니다.', 'warning'); return; }
         const product = (Storage.getAll(DB.STORES.PRODUCTS) || []).find(p => p.id === productId);
         if (!product) { UIUtils.toast('제품 정보를 찾을 수 없습니다.', 'error'); return; }
@@ -25918,6 +25948,7 @@ var ProdQualityModule = (function() {
     }
 
     async function setSameColorNotApplicable(templateId, itemKey, checked) {
+        if (!_requireQualityWrite('items')) return;
         if (!checked || !SAME_COLOR_STANDARD_KEYS.includes(String(itemKey || ''))) return;
         const template = _templates().find(row => row.id === templateId);
         if (!template) {
@@ -26057,6 +26088,7 @@ var ProdQualityModule = (function() {
 
     // 불일치 품목의 해당 기준 항목을 현재 입력값으로 일괄 덮어쓴다. conflictFilter로 일부 항목만 지정 가능.
     async function applySameColorConflictsToAll(groupIndex = null, conflictKey = null) {
+        if (!_requireQualityWrite('items')) return;
         const pending = _pendingSameColorFix;
         if (!pending) return;
         const updates = new Map(); // templateId → { template, keys:Set }
@@ -26148,6 +26180,7 @@ var ProdQualityModule = (function() {
     let _sccBulkTargets = [];
 
     async function applySameColorBulk(groupIndex) {
+        if (!_requireQualityWrite('items')) return;
         const target = _sccBulkTargets[groupIndex];
         if (!target) return;
         const read = f => String(document.getElementById(`pqSccBulk_${groupIndex}_${f}`)?.value ?? '').trim().replace(/[−–—]/g, '-');
@@ -26203,6 +26236,7 @@ var ProdQualityModule = (function() {
 
     // 카드에 속한 모든 품목의 해당 항목을 '해당 없음'으로 처리 (비교 대상에서 제외)
     async function applySameColorBulkNA(groupIndex) {
+        if (!_requireQualityWrite('items')) return;
         const target = _sccBulkTargets[groupIndex];
         if (!target) return;
         if (!window.confirm(`${SAME_COLOR_STANDARD_LABELS[target.key]} 기준 ${target.ids.length}건을 모두 '해당 없음'으로 처리하시겠습니까?
@@ -26238,6 +26272,7 @@ var ProdQualityModule = (function() {
 
     // 제품을 특정할 수 없는 구형(차종/컬러 전용) 기준 삭제. templateId 없으면 전체 삭제.
     function deleteOrphanSameColorTemplates(templateId = '') {
+        if (!_requireQualityWrite('items')) return;
         const orphans = _templates().filter(t => _normText(t.color || '') && !_sameColorTemplateHasProduct(t)
             && (!templateId || t.id === templateId));
         if (!orphans.length) { UIUtils.toast('삭제할 기준이 없습니다.', 'info'); return; }
@@ -26614,6 +26649,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveSpecPage() {
+        if (!_requireQualityWrite('items')) return;
         const productId = document.getElementById('pqSpecProductId')?.value;
         const mode = document.getElementById('pqSpecMode')?.value || 'view';
         if (mode !== 'edit') {
@@ -28402,6 +28438,7 @@ var ProdQualityModule = (function() {
     }
 
     async function addPqDataPhotos(input, type) {
+        if (!_requireQualityWrite('main')) return;
         if (_pqDataPhotoReadOnly) return;
         const files = Array.from(input?.files || []);
         if (!files.length) return;
@@ -28426,12 +28463,14 @@ var ProdQualityModule = (function() {
     }
 
     function removePqDataPhoto(idx) {
+        if (!_requireQualityWrite('main')) return;
         if (idx < 0 || idx >= _pqDataPhotos.length) return;
         _pqDataPhotos.splice(idx, 1);
         _renderAllPqDataPhotoLists();
     }
 
     function openDataModal(issueId) {
+        if (!_requireQualityWrite('main')) return;
         _confirmSpecChangesThen(issueId, () => _openDataModalCore(issueId));
     }
 
@@ -28579,6 +28618,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveMeasureRecord(issueId, recordId = '') {
+        if (!_requireQualityWrite('main')) return;
         const issue = Storage.getById(STORE, issueId);
         if (!issue) return;
         const rows = [...document.querySelectorAll('.pq-data-row')];
@@ -29218,6 +29258,7 @@ var ProdQualityModule = (function() {
     }
 
     function removeMeasureFilmData(recordId) {
+        if (!_requireQualityWrite('film')) return;
         if (!_isAdminUser()) {
             UIUtils.toast('관리자만 삭제할 수 있습니다.', 'warning');
             return;
@@ -30083,10 +30124,12 @@ var ProdQualityModule = (function() {
     }
 
     function openAddModal() {
+        if (!_requireQualityWrite('main')) return;
         UIUtils.showModal('초중종물 기준 양식 발행', fillForm(), `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button><button class="btn btn-primary" onclick="ProdQualityModule.saveNew()">기준 양식 발행</button>`, 'xl');
     }
 
     async function saveNew() {
+        if (!_requireQualityWrite('main')) return;
         const data = collectData();
             if (!data.date || !data.carModel || !data.partName || !data.line) { UIUtils.toast('발행일자, 차종, 품명, 라인을 입력하세요.', 'warning'); return; }
             if (!data.items.length) { UIUtils.toast('관리항목을 1개 이상 입력하세요.', 'warning'); return; }
@@ -30116,11 +30159,13 @@ var ProdQualityModule = (function() {
     }
 
     function edit(id) {
+        if (!_requireQualityWrite('main')) return;
         const d = Storage.getById(STORE, id);
         UIUtils.showModal('초중종물 C/S 수정', fillForm(d), `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button><button class="btn btn-primary" onclick="ProdQualityModule.saveEdit('${_js(id)}')">저장</button>`, 'xl');
     }
 
     async function saveEdit(id) {
+        if (!_requireQualityWrite('main')) return;
         const data = collectData();
         if (!data.date || !data.carModel || !data.partName || !data.line) { UIUtils.toast('발행일자, 차종, 품명, 라인을 입력하세요.', 'warning'); return; }
         if (!data.items.length) { UIUtils.toast('관리항목을 1개 이상 입력하세요.', 'warning'); return; }
@@ -30132,6 +30177,7 @@ var ProdQualityModule = (function() {
     }
 
     function remove(id) {
+        if (!_requireQualityWrite('main')) return;
         if (!_isAdminUser()) {
             UIUtils.toast('삭제 권한은 관리자에게만 있습니다.', 'warning');
             return;
@@ -30143,6 +30189,7 @@ var ProdQualityModule = (function() {
     }
 
     function removeWorkLog(workId) {
+        if (!_requireQualityWrite('main')) return;
         if (!_isAdminUser()) {
             UIUtils.toast('삭제 권한은 관리자에게만 있습니다.', 'warning');
             return;
@@ -30178,6 +30225,7 @@ var ProdQualityModule = (function() {
     }
 
     function openWriteFromWork(workId) {
+        if (!_requireQualityWrite('main')) return;
         const work = _resolveQualitySource(workId);
         if (!work) return;
         // 목록 뒤에 깔린 기준 화면도 해당 기준일자가 보이도록 날짜 필터를 확장 (기본 최근 7일이라 오래된 미발행 건이 목록에서 안 보이는 문제 방지)
@@ -30205,6 +30253,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveWriteAndPrint(workId, issueId = '') {
+        if (!_requireQualityWrite('main')) return;
         const data = collectData();
         const source = _resolveQualitySource(workId);
         data.workId = (source && !source._fromPlan) ? (source.id || '') : (_isPlanSourceId(workId) ? '' : (workId || data.workId || ''));
@@ -30227,6 +30276,7 @@ var ProdQualityModule = (function() {
     }
 
     async function issueAndPrintFromWork(workId) {
+        if (!_requireQualityWrite('main')) return;
         const work = _resolveQualitySource(workId);
         if (!work) return;
         const existing = _existingIssueForPlan(work.planId, work._fromPlan ? '' : work.id, work);
@@ -30247,6 +30297,7 @@ var ProdQualityModule = (function() {
     }
 
     async function issueFromWork(workId) {
+        if (!_requireQualityWrite('main')) return;
         const work = _resolveQualitySource(workId);
         if (!work) return;
         const data = _buildIssueFromSource(work);
@@ -30425,6 +30476,7 @@ var ProdQualityModule = (function() {
     }
 
     function addMasterItemRow() {
+        if (!_requireQualityWrite('itemList')) return;
         UIUtils.showModal('초중종 관리 항목 추가', `
             <p style="font-size:0.88rem;color:var(--text-secondary);margin:0 0 14px;">기준 입력 방식을 선택하세요. 추가 후에도 <strong>기준 방식</strong> 열에서 변경할 수 있습니다.</p>
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;">
@@ -30477,6 +30529,7 @@ var ProdQualityModule = (function() {
     }
 
     function deleteCheckedMasterItems() {
+        if (!_requireQualityWrite('itemList')) return;
         const rows = [...document.querySelectorAll('.pq-master-item-row')];
         const targets = rows.filter(row => row.querySelector('.pq-master-delete')?.checked);
         if (!targets.length) {
@@ -30492,6 +30545,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveItemMaster() {
+        if (!_requireQualityWrite('itemList')) return;
         const items = [...document.querySelectorAll('.pq-master-item-row')].map(row => {
             const obj = _readMasterRowItem(row);
             obj.label = obj.label.trim();
@@ -30543,6 +30597,7 @@ var ProdQualityModule = (function() {
     }
 
     function openTemplateModal(carModel = '', color = '') {
+        if (!_requireQualityWrite('items')) return;
         const selectedCar   = carModel || (document.getElementById('pqFilterCar')?.value || '');
         const selectedColor = color || '';
         const tmpl      = _templateFor(selectedCar, selectedColor);
@@ -30756,6 +30811,7 @@ var ProdQualityModule = (function() {
             ${listHtml}`;
     }
     function openPresetEditModal(presetId, mode = 'edit') {
+        if (!_requireQualityWrite('items')) return;
         const canEdit = _canEditQualityPreset();
         const viewOnly = String(mode || 'edit') === 'view';
         if (!viewOnly && !canEdit) {
@@ -31161,6 +31217,7 @@ var ProdQualityModule = (function() {
     }
 
     async function savePresetEdit(presetId) {
+        if (!_requireQualityWrite('items')) return;
         const name = document.getElementById('pqPresetEditName')?.value.trim();
         if (!name) { UIUtils.toast('프레셋 이름을 입력하세요.', 'warning'); return; }
 
@@ -31217,6 +31274,7 @@ var ProdQualityModule = (function() {
     let _pendingPresetItems = []; // 프레셋 저장 대기 항목 (모달 간 전달용 임시 변수)
 
     async function saveCurrentAsPreset() {
+        if (!_requireQualityWrite('items')) return;
         const rows = [...document.querySelectorAll('.pq-template-item-row')];
         _pendingPresetItems = rows.map(row => {
             const obj = {
@@ -31254,6 +31312,7 @@ var ProdQualityModule = (function() {
     }
 
     async function _confirmSavePreset() {
+        if (!_requireQualityWrite('items')) return;
         const name  = document.getElementById('pqPresetNameInput')?.value.trim();
         const items = _pendingPresetItems;
         if (!name)  { UIUtils.toast('프레셋 이름을 입력하세요.', 'warning'); return; }
@@ -31275,6 +31334,7 @@ var ProdQualityModule = (function() {
     }
 
     async function deleteUserPreset(presetId) {
+        if (!_requireQualityWrite('items')) return;
         const preset = (Storage.getAll(STORE) || []).find(d => d._docKind === PRESET_KIND && d.id === presetId);
         if (!preset) return;
         if (!confirm(`"${preset.name}" 프레셋을 삭제하시겠습니까?`)) return;
@@ -31284,6 +31344,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveTemplate() {
+        if (!_requireQualityWrite('items')) return;
         const carModel = document.getElementById('pqTplCarModel')?.value || '';
         if (!carModel) { UIUtils.toast('차종을 선택하세요.', 'warning'); return; }
         const color = document.getElementById('pqTplColor')?.value || '';
@@ -31308,6 +31369,7 @@ var ProdQualityModule = (function() {
     }
 
     function openBulkTemplateModal() {
+        if (!_requireQualityWrite('items')) return;
         const combos = _carColorCombos();
         if (!combos.length) {
             UIUtils.toast('등록할 차종/컬러 정보가 없습니다. 제품 정보 또는 도장 작업일지를 먼저 확인하세요.', 'warning');
@@ -31401,6 +31463,7 @@ var ProdQualityModule = (function() {
     }
 
     async function saveBulkTemplate() {
+        if (!_requireQualityWrite('items')) return;
         const targets = [...document.querySelectorAll('.pq-bulk-target:checked')].map(chk => ({
             carModel: chk.dataset.car || '',
             color: chk.dataset.color || ''
@@ -31906,6 +31969,7 @@ var ProdQualityModule = (function() {
     const PRINT_ROW_HEIGHT_STORE = 'prod_quality_print_row_heights';
     function _printRowHeightKey(parts) { return (parts || []).map(v => _normText(v || '')).join('|'); }
     async function savePrintRowHeights(key, heights) {
+        if (!_requireQualityWrite('items')) return;
         if (!key) return false;
         const rows = Storage.getAll(DB.STORES.CONFIG) || [];
         const old = rows.find(r => r.key === PRINT_ROW_HEIGHT_STORE && r.presetKey === key);
