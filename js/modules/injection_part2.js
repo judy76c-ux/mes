@@ -4216,9 +4216,27 @@ var InjectionWarehouseModule = (function() {
                 style="font-size:0.8rem;white-space:nowrap;color:var(--accent-blue);text-decoration:underline;cursor:pointer;">${_escapeHtml(text)}</a>`;
         };
 
+        // 선입 역전(보관 LOT): 더 최신 LOT이 이 LOT보다 먼저 창고에 입고된 경우.
+        // 출고 FIFO는 창고 입고일 기준이라 이 LOT이 뒤로 밀려 오래 남게 된다.
+        const _stockedLots = currentLots.filter(x => x.qty > 0 && _isComparableLot(x.lot));
+        const _lateLotInfo = (d) => {
+            if (!(d.qty > 0) || !_isComparableLot(d.lot) || !d.date) return null;
+            const lotNo = String(d.lot).trim();
+            let newer = '';
+            _stockedLots.forEach(x => {
+                const ln = String(x.lot).trim();
+                if (ln > lotNo && x.date && String(x.date) < String(d.date) && ln > newer) newer = ln;
+            });
+            return newer || null;
+        };
         const rows = currentLots.map(d => {
             const _lotJs = d.lot.replace(/'/g, "\\'");
             const isNeg = d.qty < 0;
+            const _lateNewer = _lateLotInfo(d);
+            const lateBadge = _lateNewer
+                ? _fifoInversionBadge(_lateNewer, '선입 역전',
+                    '더 최신 LOT ' + _lateNewer + '이(가) 이 LOT(' + d.lot + ')보다 먼저 입고되어 있습니다. 시스템 FIFO는 입고일 기준이므로 이 오래된 LOT을 먼저 출고하도록 확인하세요.')
+                : '';
             const pendingQty = listupPendingByLot[_normInvLotNo(d.lot)] || 0;
             const availQty = isNeg ? d.qty : Math.max(0, (Number(d.qty) || 0) - pendingQty);
             // 형식 오류 LOT(빈 값·무표기·잘못된 날짜) → 빨간 강조 + 배지로 어느 행이 문제인지 즉시 보이게 한다.
@@ -4235,7 +4253,8 @@ var InjectionWarehouseModule = (function() {
                 : '';
             const rowStyle = isNeg ? ' style="background:rgba(239,68,68,.06);"'
                 : (isBadLot ? ' style="background:rgba(239,68,68,.1);"'
-                : (pendingQty > 0 && availQty <= 0 ? ' style="background:rgba(220,38,38,.04);opacity:0.85;"' : ''));
+                : (_lateNewer ? ' style="background:rgba(234,88,12,.07);"'
+                : (pendingQty > 0 && availQty <= 0 ? ' style="background:rgba(220,38,38,.04);opacity:0.85;"' : '')));
             const qtyCell = pendingQty > 0
                 ? `<span style="text-decoration:line-through;color:var(--text-muted);font-weight:500;">${UIUtils.formatNumber(d.qty)}</span>
                    <span style="margin-left:6px;color:${availQty > 0 ? 'var(--accent-green)' : 'var(--text-muted)'};font-weight:700;">${UIUtils.formatNumber(availQty)}</span>`
@@ -4255,7 +4274,7 @@ var InjectionWarehouseModule = (function() {
             return `
                 <tr${rowStyle}>
                     <td style="white-space:nowrap;">${d.date || '-'}</td>
-                    <td>${d.lot || '-'}${fifoBadge}${pendingBadge}${badLotBadge}${isNeg ? ' <span title="입고보다 출고가 많아 어느 LOT에서도 차감하지 못한 수량" style="font-size:0.7rem;color:var(--accent-red);font-weight:700;">⚠ 과다출고</span>' : ''}</td>
+                    <td>${d.lot || '-'}${fifoBadge}${lateBadge}${pendingBadge}${badLotBadge}${isNeg ? ' <span title="입고보다 출고가 많아 어느 LOT에서도 차감하지 못한 수량" style="font-size:0.7rem;color:var(--accent-red);font-weight:700;">⚠ 과다출고</span>' : ''}</td>
                     <td style="white-space:nowrap;">${isNeg ? '-' : _lotInspCell(d.lot)}</td>
                     <td>${d.supplier || '-'}</td>
                     <td style="text-align:right; color:${isNeg ? 'var(--accent-red)' : 'var(--accent-green)'}; font-weight:600;">
@@ -6443,6 +6462,23 @@ var InjectionWarehouseModule = (function() {
         pendingRows.forEach(r => { inspGroupCount[r.inspId] = (inspGroupCount[r.inspId] || 0) + 1; });
         const inspGroupSeen = new Set();
 
+        // 선입 역전: 창고에 더 최신 LOT이 이미 있는데 오래된 LOT이 나중에 입고 대기 중인 건
+        const _fifoStockCache = {};
+        const fifoInvMap = new Map();
+        pendingRows.forEach(r => {
+            const inv = _pendingLotFifoInversion(r, _fifoStockCache);
+            if (inv) fifoInvMap.set(r.inspId + '|' + r.lotNo, inv);
+        });
+        if (fifoInvMap.size > 0) {
+            const hdr = card.querySelector('.card-header h4');
+            if (hdr) {
+                hdr.insertAdjacentHTML('beforeend',
+                    '<span style="font-size:0.78rem;background:#ea580c;color:#fff;padding:2px 8px;border-radius:12px;font-weight:700;" ' +
+                    'title="창고에 이미 더 최신 LOT이 입고되어 있는데, 그보다 오래된 LOT이 나중에 검사·입고 대기 중입니다. 오래된 LOT부터 사용하도록 현장에 안내하세요.">' +
+                    '선입 역전 ' + fifoInvMap.size + '건</span>');
+            }
+        }
+
         const body = card.querySelector('#injInspStandbyBody');
         body.innerHTML = `
             <div class="data-table-wrapper">
@@ -6470,8 +6506,13 @@ var InjectionWarehouseModule = (function() {
                             // 늦어져 미차감(과다출고)이 생긴다. 3일 넘으면 눈에 띄게 표시.
                             const waitDays = _daysSince(r.date);
                             const waitColor = waitDays >= 7 ? 'var(--accent-red)' : (waitDays >= 3 ? '#b45309' : 'var(--text-muted)');
+                            const fifoInv = fifoInvMap.get(r.inspId + '|' + r.lotNo);
+                            const fifoInvBadge = fifoInv
+                                ? _fifoInversionBadge(fifoInv.newerLot, '선입 역전',
+                                    '창고에 더 최신 LOT ' + fifoInv.newerLot + '이(가) 이미 입고되어 있습니다. 이 LOT(' + r.lotNo + ')이 더 오래된 물량이니 먼저 사용하도록 확인하세요.')
+                                : '';
                             return `
-                            <tr style="background:rgba(245,158,11,0.06);">
+                            <tr style="background:${fifoInv ? 'rgba(234,88,12,0.10)' : 'rgba(245,158,11,0.06)'};">
                                 <td style="font-size:0.82rem;">
                                     ${(r.date || '').slice(0, 10)}
                                     ${waitDays != null ? `<div style="font-size:0.7rem;font-weight:${waitDays >= 3 ? '700' : '400'};color:${waitColor};">
@@ -6481,7 +6522,7 @@ var InjectionWarehouseModule = (function() {
                                 <td><strong>${r.partName || '-'}</strong></td>
                                 <td>${r.color || '-'}</td>
                                 <td style="font-size:0.82rem;">${r.supplierName || '-'}</td>
-                                <td style="font-family:monospace; font-weight:600;">${r.lotNo || '-'}</td>
+                                <td style="font-family:monospace; font-weight:600;">${r.lotNo || '-'}${fifoInvBadge}</td>
                                 <td style="text-align:center;">
                                     ${r.certReceived
                                         ? '<span class="material-symbols-outlined" style="font-size:1.1rem;color:var(--accent-green);vertical-align:middle;">check_circle</span>'
@@ -10052,6 +10093,34 @@ var InjectionWarehouseModule = (function() {
     function _normInvLotNo(lotNo) {
         const s = String(lotNo || '').trim();
         return s || '무표기';
+    }
+
+    // ── 선입 역전(LOT 번호 기준) 판정 ───────────────────────────────
+    // 사출 LOT은 YYMMDD 6자리라 문자열 비교가 곧 생산 순서다. 형식이 다르면 비교하지 않는다.
+    function _isComparableLot(lotNo) { return /^\d{6}$/.test(String(lotNo || '').trim()); }
+
+    function _fifoInversionBadge(newerLot, text, title) {
+        return ' <span title="' + _escapeHtml(title) + '" style="display:inline-flex;align-items:center;gap:2px;font-size:0.65rem;' +
+            'background:#fff7ed;color:#c2410c;border:1px solid #fb923c;border-radius:4px;padding:1px 5px;font-weight:800;white-space:nowrap;">' +
+            '<span class="material-symbols-outlined" style="font-size:0.8rem;">swap_vert</span>' + _escapeHtml(text) + '</span>';
+    }
+
+    // 입고 대기 LOT가 창고에 이미 있는 더 최신 LOT보다 오래된 경우 → { newerLot } (없으면 null)
+    function _pendingLotFifoInversion(row, cache) {
+        if (!_isComparableLot(row.lotNo)) return null;
+        const key = [row.carModel, row.partName, row.color || ''].join('|');
+        if (!cache[key]) {
+            let lots = [];
+            try { lots = _getLotBalancesForProduct(row.carModel, row.partName, row.color).lots; } catch (e) { lots = []; }
+            cache[key] = lots.filter(l => (Number(l.qty) || 0) > 0 && _isComparableLot(l.lotNo));
+        }
+        const lotNo = String(row.lotNo).trim();
+        let newer = '';
+        cache[key].forEach(l => {
+            const ln = String(l.lotNo).trim();
+            if (ln > lotNo && ln > newer) newer = ln;
+        });
+        return newer ? { newerLot: newer } : null;
     }
 
     function _getFifoOrderedLots(carModel, partName, color) {
