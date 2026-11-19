@@ -34393,8 +34393,18 @@ var ProdEquipmentModule = (function() {
         const rect = event.currentTarget ? event.currentTarget.getBoundingClientRect() : null;
         const toUpperRow = rect && event.clientY < rect.top + rect.height / 2;
         const boundary = Number(rowIndex) || 0;
-        const insertAt = toUpperRow ? boundary - 1 : boundary;
-        names.splice(Math.max(0, Math.min(insertAt, names.length)), 0, _procTileDragSrc);
+        // 원래 타일이 1행에 있었다면 빠진 만큼 1행 개수가 줄어든다.
+        const upperCount = boundary - (from < boundary ? 1 : 0);
+        // 위쪽에 놓기 = 1행 맨 끝(오른쪽 끝), 아래쪽에 놓기 = 2행 맨 앞.
+        // 어느 쪽이든 행 경계를 함께 갱신해 기존 타일이 다른 행으로 밀리지 않게 한다.
+        const insertAt = Math.max(0, Math.min(upperCount, names.length));
+        const newBreak = toUpperRow ? upperCount + 1 : upperCount;
+        names.splice(insertAt, 0, _procTileDragSrc);
+        if (newBreak > 0 && newBreak < names.length) {
+            const breaks = _loadProcRowBreaks();
+            breaks[_line] = newBreak;
+            _saveProcRowBreaks(breaks);
+        }
         const obj = _loadProcOrder();
         obj[_line] = names;
         _saveProcOrder(obj);
