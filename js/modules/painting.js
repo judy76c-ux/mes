@@ -3455,6 +3455,13 @@ const PaintingWorkModule = (function() {
 
         var planPart = String(plan.partName || '').trim();
         var candidates = _injPartCandidatesForPlan(plan);
+        // 실적 등록 화면이 쓰는 사출명 해석과 같은 결과도 후보에 넣는다.
+        // (이 판정만 더 엄격해서 입고가 있는데도 「소재입고 필요」로 막히는 불일치 방지)
+        try {
+            var _resolvedInj = _resolveInjPartNameForWork(carModel, planPart, plan.color);
+            if (_resolvedInj) candidates[_resolvedInj] = true;
+        } catch (eRes) { /* ignore */ }
+        var planTokens = planPart.toLowerCase().split(/[\s\[\]\(\)\{\}\-_\/·.,]+/).filter(Boolean);
 
         function _partMatchesInbound(rPart) {
             var p = String(rPart || '').trim();
@@ -3463,7 +3470,10 @@ const PaintingWorkModule = (function() {
             if (candidates[p]) return true;
             var pl = p.toLowerCase();
             if (Object.keys(candidates).some(function (k) { return String(k).toLowerCase() === pl; })) return true;
-            return _partsLooselyRelated(planPart, p);
+            if (_partsLooselyRelated(planPart, p)) return true;
+            // 사출명이 LH/RH처럼 2자 이하 구분값이면 계획 품명의 단어와 정확히 같을 때만 같은 품목으로 본다.
+            // (예: 계획 "knob LH (GRAY 75)" ↔ 사출명 "LH". RH 입고는 LH 계획과 매칭되지 않는다)
+            return pl.length <= 2 && planTokens.indexOf(pl) >= 0;
         }
 
         function _dayHitsPlan(r) {
@@ -5420,7 +5430,7 @@ const PaintingWorkModule = (function() {
             ? [
                 '[원인] 포장 수량 오기 — 입고 수량 자체가 실제보다 적게 기록되었습니다(박스 표기·카운터 오류).',
                 '과거 수입검사·입고·출고 기록은 수정하지 않습니다. 아래 순서로 처리해 주세요.',
-                '1) 사출 창고 > [수량 정정 입고]에서 아래 현장 LOT을 선택, 정정 후 실제 수량 = 해당 LOT 현재 입고 합계 + ' + fmt(over) + ' EA 입력 (사유: 포장 수량 오기)',
+                '1) 사출 창고 > [재고실사]에서 아래 현장 LOT의 실제 수량을 해당 LOT 현재 입고 합계 + ' + fmt(over) + ' EA 로 보정 (사유: 포장 수량 오기)',
                 '2) 같은 LOT로 정정분 ' + fmt(over) + ' EA 생산출고 → 도장 현장 입고 확인',
                 '3) 도장 작업일지 LOT 수량을 실제 투입 수량에 맞춰 등록/수정'
               ]
@@ -6678,17 +6688,19 @@ const PaintingWorkModule = (function() {
         var reasonOpts = LOT_ACTUAL_ROW_REASONS.map(function (r) {
             return '<option value="' + _pwEsc(r) + '"' + (c.actualReason === r ? ' selected' : '') + '>' + _pwEsc(r) + '</option>';
         }).join('');
-        return '<div class="pw-lot-actual-wrap" style="display:flex;justify-content:flex-end;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;padding-right:42px;' +
-            'font-size:0.72rem;color:#7c3aed;font-weight:700;">' +
-            '<span title="포장(투입) 수량과 실제 수량이 다를 때만 입력하세요">사출 LOT 실수량</span>' +
+        return '<div class="pw-lot-actual-wrap" style="display:flex;flex-direction:column;gap:3px;min-width:0;' +
+            'background:rgba(124,58,237,.10);border:1px solid rgba(124,58,237,.30);border-radius:8px;padding:4px 6px;">' +
+            '<div style="display:flex;align-items:center;gap:6px;">' +
             '<input type="number" min="0" class="form-input pw-lot-actual"' + (has ? ' value="' + actual + '"' : '') +
             ' data-orig="' + (has ? actual : '') + '" data-by="' + _pwEsc(c.actualBy || '') + '" data-at="' + _pwEsc(c.actualAt || '') + '"' +
+            ' title="포장(투입) 수량과 실제 수량이 다를 때만 입력하세요"' +
             ' placeholder="다를 때만 입력" oninput="PaintingWorkModule._onLotActualInput(this)"' +
-            ' style="width:130px;font-size:0.8rem;text-align:right;border-color:rgba(124,58,237,.45);">' +
-            '<span class="pw-lot-actual-diff" style="min-width:56px;text-align:right;color:' + (diff < 0 ? 'var(--accent-red)' : 'var(--accent-blue)') + ';">' +
+            ' style="flex:1 1 80px;min-width:0;font-size:0.84rem;text-align:right;background:rgba(255,255,255,.65);border-color:rgba(124,58,237,.45);">' +
+            '<span class="pw-lot-actual-diff" style="font-size:0.72rem;font-weight:700;white-space:nowrap;color:' + (diff < 0 ? 'var(--accent-red)' : 'var(--accent-blue)') + ';">' +
             (has && diff !== 0 ? (diff > 0 ? '+' : '') + UIUtils.formatNumber(diff) : '') + '</span>' +
-            '<select class="form-select pw-lot-actual-reason" style="display:' + (has && diff !== 0 ? 'inline-block' : 'none') +
-            ';font-size:0.75rem;width:140px;">' + reasonOpts + '</select>' +
+            '</div>' +
+            '<select class="form-select pw-lot-actual-reason" style="display:' + (has && diff !== 0 ? 'block' : 'none') +
+            ';font-size:0.74rem;">' + reasonOpts + '</select>' +
             '</div>';
     }
 
@@ -6709,7 +6721,7 @@ const PaintingWorkModule = (function() {
             diffEl.textContent = has && diff !== 0 ? (diff > 0 ? '+' : '') + UIUtils.formatNumber(diff) : '';
             diffEl.style.color = diff < 0 ? 'var(--accent-red)' : 'var(--accent-blue)';
         }
-        if (reasonEl) reasonEl.style.display = (has && diff !== 0) ? 'inline-block' : 'none';
+        if (reasonEl) reasonEl.style.display = (has && diff !== 0) ? 'block' : 'none';
     }
 
     function _buildLotRow(lotsHtml, lotNo, qty, ctx) {
@@ -6776,7 +6788,7 @@ const PaintingWorkModule = (function() {
                 '<div>' + day + '</div>' + (time ? '<div>' + time + '</div>' : '') + '</div>';
         })();
         return '<div class="pw-lot-row" style="margin-bottom:6px;">' +
-            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 34px;gap:8px;align-items:center;">' +
+            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 1fr 34px;gap:8px;align-items:center;">' +
             inboundDateHtml +
             '<select class="form-select pw-lot-sel" style="font-size:0.84rem;"' +
             ' onchange="PaintingWorkModule.onLotRowSelect(this)">' +
@@ -6788,14 +6800,14 @@ const PaintingWorkModule = (function() {
             ' oninput="PaintingWorkModule._validateLotQty(this);PaintingWorkModule._onLotActualInput(this)">' +
             '<div class="pw-lot-status" style="font-size:0.68rem;font-weight:700;white-space:nowrap;">' +
             _lotRowStatusHtml(autoBalance, qty) + '</div>' +
-            '</div>' +
+'</div>' +
+            _lotActualRowHtml(_lotCtx, qty) +
             '<button class="btn btn-sm" title="삭제" onclick="PaintingWorkModule.removeLotRow(this)"' +
             ' style="background:transparent;color:var(--text-muted);border:1px solid var(--border);' +
             'border-radius:6px;padding:4px 6px;min-width:34px;">' +
             '<span class="material-symbols-outlined" style="font-size:15px;display:block;">remove</span>' +
             '</button>' +
             '</div>' +
-            _lotActualRowHtml(_lotCtx, qty) +
             '<div class="pw-fifo-warn" style="display:none;margin-top:5px;padding:8px 12px;' +
             'background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.55);border-radius:6px;">' +
             '<div style="display:flex;align-items:center;gap:5px;color:#b45309;font-weight:700;margin-bottom:7px;font-size:0.78rem;">' +
@@ -8255,10 +8267,10 @@ const PaintingWorkModule = (function() {
                   injPartOptsHtml + '</select>' +
                   '</div>') +
             // LOT 행 헤더
-            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 34px;gap:8px;' +
+            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 1fr 34px;gap:8px;' +
             'font-size:0.71rem;color:var(--text-muted);margin-bottom:5px;padding:0 4px;">' +
             '<div style="text-align:center;">현장입고</div><div>' + _lotColHeader + '</div>' +
-            '<div style="text-align:right;">수량(EA)</div><div></div></div>' +
+            '<div style="text-align:right;">수량(EA)</div><div style="text-align:right;color:#7c3aed;font-weight:700;">사출 LOT 실수량</div><div></div></div>' +
             '<div id="pwLotRows">' + initialLotRow + '</div>' +
             '<button id="pwAddLotBtn" class="btn btn-outline btn-sm" onclick="PaintingWorkModule.addLotRow()"' +
             ' style="margin-top:7px;font-size:0.82rem;"' + _lotAddBtnDisabled + '>' +
@@ -11636,10 +11648,10 @@ const PaintingWorkModule = (function() {
             '<div style="margin-top:14px;">' +
             _lotFlowStepHeaderHtml('2', '#7c3aed', '도장 투입', '(이 작업실적에 실제 투입한 LOT·수량)') +
             '<div style="background:var(--bg-secondary);border-radius:8px;padding:10px 12px;">' +
-            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 34px;gap:8px;' +
+            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 1fr 34px;gap:8px;' +
             'font-size:0.71rem;color:var(--text-muted);margin-bottom:5px;padding:0 4px;">' +
             '<div style="text-align:center;">현장입고</div><div>현장 투입 LOT 선택</div>' +
-            '<div style="text-align:right;">수량(EA)</div><div></div></div>' +
+            '<div style="text-align:right;">수량(EA)</div><div style="text-align:right;color:#7c3aed;font-weight:700;">사출 LOT 실수량</div><div></div></div>' +
             '<div id="pwLotRows">' + initialLotRows + '</div>' +
             '<button class="btn btn-outline btn-sm" onclick="PaintingWorkModule.addLotRow()"' +
             ' style="margin-top:7px;font-size:0.82rem;">' +
@@ -11841,10 +11853,10 @@ const PaintingWorkModule = (function() {
             '<div style="margin-top:14px;">' +
             _lotFlowStepHeaderHtml('2', '#7c3aed', '도장 투입', '(이 작업실적에 실제 투입한 LOT·수량)') +
             '<div style="background:var(--bg-secondary);border-radius:8px;padding:10px 12px;">' +
-            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 34px;gap:8px;' +
+            '<div style="display:grid;grid-template-columns:56px 3.2fr 1.1fr 1fr 34px;gap:8px;' +
             'font-size:0.71rem;color:var(--text-muted);margin-bottom:5px;padding:0 4px;">' +
             '<div style="text-align:center;">현장입고</div><div>현장 투입 LOT 선택</div>' +
-            '<div style="text-align:right;">수량(EA)</div><div></div></div>' +
+            '<div style="text-align:right;">수량(EA)</div><div style="text-align:right;color:#7c3aed;font-weight:700;">사출 LOT 실수량</div><div></div></div>' +
             '<div id="pwLotRows">' + initialLotRows + '</div>' +
             '<button class="btn btn-outline btn-sm" onclick="PaintingWorkModule.addLotRow()"' +
             ' style="margin-top:7px;font-size:0.82rem;">' +

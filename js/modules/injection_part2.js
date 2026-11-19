@@ -2733,7 +2733,6 @@ var InjectionWarehouseModule = (function() {
                 ${ProdAppleMenu.card({ label: '레이아웃', subtitle: '보관창고 배치도', icon: 'map', accent: '#06b6d4', onClick: "sessionStorage.setItem('mes_layout_back','injection-warehouse');Router.navigate('injection-layout')" })}
                 ${ProdAppleMenu.card({ label: '사출입고', subtitle: '사출 자재 입고', icon: 'move_to_inbox', accent: '#10b981', onClick: "InjectionWarehouseModule.openAddModal('입고')" })}
                 ${ProdAppleMenu.card({ label: '사출 출고', subtitle: '사출 자재 출고', icon: 'outbox', accent: '#f59e0b', onClick: "InjectionWarehouseModule.openAddModal('출고')" })}
-                ${_canEditWarehouseLot() ? ProdAppleMenu.card({ label: '수량 정정 입고', subtitle: '포장 수량 오기 보정', icon: 'edit_note', accent: '#b45309', onClick: "InjectionWarehouseModule.openQtyCorrectionModal()" }) : ''}
                 ${_canEditWarehouseLot() ? ProdAppleMenu.card({ label: '재고실사', subtitle: '실사수량 일괄 보정', icon: 'fact_check', accent: '#0f766e', onClick: "InjectionWarehouseModule.openStockCountModal()" }) : ''}
             </div>`;
 
@@ -10736,205 +10735,10 @@ var InjectionWarehouseModule = (function() {
         return hasNonAs ? 0 : 1; // 0=양산(또는 혼합), 1=A/S품 전용
     }
 
-    // ── 수량 정정 입고 ──────────────────────────────────────────────
-    // 포장 수량 오기(예: 박스 1,000×5 표기인데 실제 8,000)처럼 이미 입고·출고·생산까지 끝난 LOT의
-    // 실제 수량이 나중에 더 많은 것으로 확인된 경우. 수입검사·기존 입고·출고 기록은 건드리지 않고
-    // 오늘 날짜로 같은 LOT에 차이만큼 +입고를 한 건 추가한다. 수입검사와 연결하지 않으므로(inspId 없음)
-    // "수입검사 없는 입고"·초과 입고 점검에는 걸리지 않고, 이력에는 '수량 정정 입고'로 표시된다.
-    const QTY_CORRECTION_REASONS = ['포장 수량 오기', '카운터 오류', '검수 수량 착오', '기타'];
-
+    // 수량 정정 입고 메뉴는 재고실사와 중복이라 제거했다. 과거에 등록된 '수량 정정 입고' 기록은
+    // 이력 표시·입고 점검 제외를 위해 계속 식별한다.
     function _isQtyCorrectionRecord(d) {
         return !!(d && (d.isQtyCorrection || /수량 정정 입고/.test(String(d.source || ''))));
-    }
-
-    /** 정정 대상이 될 수 있는 입고 LOT 목록 — 품목·LOT별 입고 합계(정정 입고 포함), 최근 입고순 */
-    function _qtyCorrectionLotRows() {
-        const map = {};
-        (Storage.getAll(STORE) || []).forEach(function (d) {
-            if (!d || d.type !== '입고') return;
-            if (_isStockBaselineRecord(d) || _isStockErrorResetRecord(d) || _isUnmatchedActionRecord(d)) return;
-            if (_isStockCountAdjustmentRecord(d) || _isSiteReturnInbound(d)) return;
-            _inboundLotList(d).forEach(function (l) {
-                if (!l.lotNo || l.lotNo === '무표기' || !(l.qty > 0)) return;
-                const key = [d.carModel || '', d.partName || '', d.color || '', l.lotNo].join('||');
-                const g = map[key] || (map[key] = {
-                    carModel: d.carModel || '', partName: d.partName || '', color: d.color || '',
-                    supplier: d.supplier || '', lotNo: l.lotNo, qty: 0, date: '', inspId: ''
-                });
-                g.qty += l.qty;
-                const day = String(d.date || '').slice(0, 10);
-                if (day > g.date) g.date = day;
-                if (d.inspId && !g.inspId) g.inspId = String(d.inspId);
-            });
-        });
-        return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
-            return (b.date || '').localeCompare(a.date || '') || a.lotNo.localeCompare(b.lotNo);
-        });
-    }
-
-    function openQtyCorrectionModal(prefill) {
-        if (!_canEditWarehouseLot()) {
-            UIUtils.toast('수량 보정 권한이 있는 사용자만 수량 정정 입고를 할 수 있습니다.', 'warning');
-            return;
-        }
-        window._injQcRows = _qtyCorrectionLotRows();
-        window._injQcPick = -1;
-        const filterText = String((prefill && (prefill.lotNo || prefill.partName)) || '').trim();
-        UIUtils.showModal('사출 수량 정정 입고', `
-            <div style="background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.4);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:0.82rem;line-height:1.6;">
-                포장 수량이 잘못 기록되어 이미 출고·생산까지 끝난 LOT의 <strong>실제 수량이 더 많은 경우</strong>에 사용합니다.<br>
-                수입검사·기존 입고/출고 기록은 그대로 두고, <strong>오늘 날짜로 차이만큼 +입고</strong>가 한 건 추가됩니다. 사유와 근거는 필수입니다.
-            </div>
-            <div class="form-group">
-                <label class="form-label">정정할 LOT 검색 (차종·품명·컬러·LOT)</label>
-                <input type="text" class="form-input" id="injQcFilter" value="${_escapeHtml(filterText)}"
-                    placeholder="예: LOT 번호 일부" oninput="InjectionWarehouseModule._qcRenderList()">
-            </div>
-            <div id="injQcList" style="max-height:210px;overflow:auto;border:1px solid var(--border-color);border-radius:8px;margin-bottom:12px;"></div>
-            <div id="injQcForm" style="display:none;">
-                <div id="injQcPicked" style="font-size:0.84rem;margin-bottom:10px;padding:8px 10px;background:var(--bg-secondary);border-radius:6px;"></div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label class="form-label">정정 후 실제 수량 (EA) <span style="color:var(--accent-red);">*</span></label>
-                        <input type="number" min="1" class="form-input" id="injQcActual" oninput="InjectionWarehouseModule._qcUpdateDiff()">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">정정 입고 수량 (자동)</label>
-                        <input type="text" class="form-input" id="injQcDiff" readonly
-                            style="background:var(--bg-secondary);color:var(--accent-blue);font-weight:700;">
-                    </div>
-                </div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label class="form-label">사유 <span style="color:var(--accent-red);">*</span></label>
-                        <select class="form-select" id="injQcReason">
-                            <option value="">-- 선택 --</option>
-                            ${QTY_CORRECTION_REASONS.map(function (r) { return '<option value="' + r + '">' + r + '</option>'; }).join('')}
-                        </select>
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label">근거 <span style="color:var(--accent-red);">*</span></label>
-                        <input type="text" class="form-input" id="injQcEvidence" placeholder="예: 도장 후 카운트 8,000 (박스 1,000×5 표기)">
-                    </div>
-                </div>
-            </div>`,
-            `<button type="button" class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
-             <button type="button" class="btn btn-primary" id="injQcSaveBtn" onclick="InjectionWarehouseModule.saveQtyCorrection()">
-                <span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">add_task</span> 정정 입고</button>`,
-            '640px');
-        _qcRenderList();
-    }
-
-    function _qcRenderList() {
-        const box = document.getElementById('injQcList');
-        if (!box) return;
-        const q = String((document.getElementById('injQcFilter') || {}).value || '').trim().toLowerCase();
-        const rows = window._injQcRows || [];
-        const shown = [];
-        rows.forEach(function (r, i) {
-            const hay = [r.carModel, r.partName, r.color, r.lotNo].join(' ').toLowerCase();
-            if (!q || hay.indexOf(q) >= 0) shown.push(i);
-        });
-        const cap = shown.slice(0, 60);
-        if (!cap.length) {
-            box.innerHTML = '<div style="padding:12px;font-size:0.82rem;color:var(--text-muted);">조건에 맞는 입고 LOT이 없습니다.</div>';
-            return;
-        }
-        const th = 'style="padding:4px 8px;font-size:0.72rem;color:var(--text-muted);text-align:left;white-space:nowrap;position:sticky;top:0;background:var(--bg-primary);"';
-        const td = 'style="padding:4px 8px;font-size:0.8rem;white-space:nowrap;"';
-        box.innerHTML = '<table style="border-collapse:collapse;width:100%;"><thead><tr>' +
-            ['차종', '품명', '컬러', 'LOT', '입고일', '입고 합계'].map(function (h) { return '<th ' + th + '>' + h + '</th>'; }).join('') +
-            '</tr></thead><tbody>' +
-            cap.map(function (i) {
-                const r = rows[i];
-                const sel = i === window._injQcPick;
-                return '<tr style="cursor:pointer;' + (sel ? 'background:rgba(37,99,235,0.12);' : '') + '" onclick="InjectionWarehouseModule._qcPick(' + i + ')">' +
-                    '<td ' + td + '>' + _escapeHtml(r.carModel) + '</td><td ' + td + '>' + _escapeHtml(r.partName) + '</td>' +
-                    '<td ' + td + '>' + _escapeHtml(r.color) + '</td><td ' + td + '><strong>' + _escapeHtml(r.lotNo) + '</strong></td>' +
-                    '<td ' + td + '>' + _escapeHtml(r.date) + '</td><td ' + td + ' align="right">' + UIUtils.formatNumber(r.qty) + '</td></tr>';
-            }).join('') + '</tbody></table>' +
-            (shown.length > cap.length ? '<div style="padding:6px 10px;font-size:0.74rem;color:var(--text-muted);">상위 60건만 표시 — 검색어를 더 입력하세요 (' + shown.length + '건)</div>' : '');
-    }
-
-    function _qcPick(i) {
-        const r = (window._injQcRows || [])[i];
-        if (!r) return;
-        window._injQcPick = i;
-        _qcRenderList();
-        const form = document.getElementById('injQcForm');
-        if (form) form.style.display = 'block';
-        const info = document.getElementById('injQcPicked');
-        if (info) {
-            info.innerHTML = '<strong>' + _escapeHtml(r.carModel) + ' / ' + _escapeHtml(r.partName) + ' / ' + _escapeHtml(r.color || '-') +
-                '</strong> · LOT <strong>' + _escapeHtml(r.lotNo) + '</strong> · 현재 입고 합계 <strong>' + UIUtils.formatNumber(r.qty) + ' EA</strong>';
-        }
-        const actual = document.getElementById('injQcActual');
-        if (actual) { actual.value = ''; actual.focus(); }
-        _qcUpdateDiff();
-    }
-
-    function _qcUpdateDiff() {
-        const r = (window._injQcRows || [])[window._injQcPick];
-        const out = document.getElementById('injQcDiff');
-        if (!r || !out) return;
-        const actual = Number((document.getElementById('injQcActual') || {}).value) || 0;
-        const diff = actual - r.qty;
-        out.value = actual > 0 ? ((diff > 0 ? '+' : '') + UIUtils.formatNumber(diff) + ' EA') : '';
-        out.style.color = diff > 0 ? 'var(--accent-blue)' : '#dc2626';
-    }
-
-    async function saveQtyCorrection() {
-        const r = (window._injQcRows || [])[window._injQcPick];
-        if (!r) { UIUtils.toast('정정할 LOT을 선택하세요.', 'warning'); return; }
-        const actual = Math.round(Number((document.getElementById('injQcActual') || {}).value) || 0);
-        const diff = actual - r.qty;
-        const reason = String((document.getElementById('injQcReason') || {}).value || '').trim();
-        const evidence = String((document.getElementById('injQcEvidence') || {}).value || '').trim();
-        if (!(actual > 0)) { UIUtils.toast('정정 후 실제 수량을 입력하세요.', 'warning'); return; }
-        if (diff <= 0) { UIUtils.toast('정정 후 수량이 현재 입고 합계(' + UIUtils.formatNumber(r.qty) + ' EA)보다 많아야 합니다.', 'warning'); return; }
-        if (!reason) { UIUtils.toast('사유를 선택하세요.', 'warning'); return; }
-        if (!evidence) { UIUtils.toast('근거를 입력하세요.', 'warning'); return; }
-        const actor = _requireInboundActor('수량 정정 입고');
-        if (!actor) return;
-        const btn = document.getElementById('injQcSaveBtn');
-        if (btn) btn.disabled = true;
-        try {
-            const materials = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
-            const material = materials.find(function (m) {
-                return m && m.partName === r.partName && (!r.carModel || m.carModel === r.carModel);
-            });
-            await _addInventoryRecord({
-                date: InvCalc.stampFor(UIUtils.today()),
-                type: '입고',
-                carModel: r.carModel,
-                partName: r.partName,
-                color: r.color,
-                supplier: r.supplier,
-                lotNo: r.lotNo,
-                lots: [{ lotNo: r.lotNo, qty: diff }],
-                quantity: diff,
-                unit: 'EA',
-                source: '수량 정정 입고',
-                isQtyCorrection: true,
-                qtyCorrectionReason: reason,
-                qtyCorrectionEvidence: evidence,
-                qtyCorrectionBefore: r.qty,
-                qtyCorrectionAfter: actual,
-                refInspId: r.inspId || undefined,
-                resetReason: reason,
-                note: '[수량 정정] ' + reason + ' · ' + UIUtils.formatNumber(r.qty) + ' → ' + UIUtils.formatNumber(actual) + ' EA · ' + evidence,
-                injMaterialId: material ? material.id : undefined,
-                ...actor,
-                receivedAt: new Date().toISOString()
-            });
-            UIUtils.closeModal();
-            UIUtils.toast('LOT ' + r.lotNo + ' 에 +' + UIUtils.formatNumber(diff) + ' EA 정정 입고했습니다. 이어서 생산출고 → 현장 입고 확인을 진행하세요.', 'success');
-            loadData();
-        } catch (e) {
-            console.error('[InjectionWarehouse] 수량 정정 입고 실패:', e);
-            UIUtils.toast('정정 입고 실패: ' + (e && e.message ? e.message : e), 'error');
-            if (btn) btn.disabled = false;
-        }
     }
 
     function openStockCountModal() {
@@ -13904,11 +13708,6 @@ var InjectionWarehouseModule = (function() {
         removeBulkPreviewRow,
         confirmBulkPaste,
         openStockCountModal,
-        openQtyCorrectionModal,
-        _qcRenderList,
-        _qcPick,
-        _qcUpdateDiff,
-        saveQtyCorrection,
         onStockCountCarModelChange,
         filterStockCountRows,
         _addCountLotRow,
