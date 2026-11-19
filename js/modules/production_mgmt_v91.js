@@ -34078,7 +34078,12 @@ var ProdEquipmentModule = (function() {
             </div>`;
         };
 
+        // 행(1행/2행)마다 줄바꿈 없는 flex 컨테이너로 묶는다.
+        // 한 줄에 flex-wrap을 쓰면 폭이 넘칠 때 타일이 아래로 내려가 버려
+        // 1행 오른쪽 끝으로 옮길 수 없고, 배율 맞춤(_fitEquipColRow)도 넘침을 감지하지 못한다.
+        const rowChunks = [];
         let cols = '';
+        const flushRow = () => { rowChunks.push(`<div style="display:flex;flex-wrap:nowrap;align-items:flex-start;">${cols}</div>`); cols = ''; };
         // 기본 행 경계는 하도 스프레이 앞(없으면 6개 공정 뒤)으로 둔다.
         // 관리자는 가운데 드롭 라인에 타일을 놓아 행을 이동시킬 수 있다.
         const fallbackRowBreak = (() => {
@@ -34093,20 +34098,22 @@ var ProdEquipmentModule = (function() {
             cols += renderCol(proc, equips, proc.common, false);
             if (!(admin && _equipEditMode) && index + 1 === rowBreakIndex && index + 1 < visibleProcs.length) {
                 // 보기 모드에서도 저장된 행 경계를 그대로 적용 (화면 폭에 따른 자동 줄바꿈 방지)
-                cols += `<div style="flex:0 0 100%;width:100%;height:0;border-top:1px dashed var(--border-color);"></div>`;
+                flushRow();
+                rowChunks.push(`<div style="height:0;border-top:1px dashed var(--border-color);"></div>`);
             }
             if (admin && _equipEditMode && index + 1 === rowBreakIndex && index + 1 < visibleProcs.length) {
-                cols += `<div data-proc-row-drop="true"
+                flushRow();
+                rowChunks.push(`<div data-proc-row-drop="true"
                     ondragover="ProdEquipmentModule._procRowDragOver(event)"
                     ondragleave="ProdEquipmentModule._procRowDragLeave(event)"
                     ondrop="ProdEquipmentModule._procRowDrop(${rowBreakIndex},event)"
                     title="여기에 공정 타일을 놓으면 다음 행으로 이동"
-                    style="flex:0 0 100%;width:100%;height:24px;box-sizing:border-box;
+                    style="height:24px;box-sizing:border-box;
                            border-top:2px dashed #94a3b8;border-bottom:1px solid #e2e8f0;
                            display:flex;align-items:center;justify-content:center;
                            color:#64748b;font-size:.72rem;cursor:copy;background:#f8fafc;">
                     <span>▲ 위쪽에 놓기: 1행으로 이동　|　▼ 아래쪽에 놓기: 2행으로 이동</span>
-                </div>`;
+                </div>`);
             }
         });
 
@@ -34116,7 +34123,8 @@ var ProdEquipmentModule = (function() {
             cols += renderCol({ name:'미분류', icon:'inbox', no:null }, uncat, false, true);
         }
 
-        html += `<div id="equipColRow" style="display:flex;flex-wrap:wrap;align-items:flex-start;overflow-x:auto;">${cols}</div>`;
+        flushRow();
+        html += `<div id="equipColRow" style="overflow-x:auto;">${rowChunks.join('')}</div>`;
 
         el.innerHTML = html;
 
