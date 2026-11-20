@@ -43648,7 +43648,7 @@ var WastewaterModule = (function () {
         return p[0] + '. ' + Number(p[1]) + '. ' + Number(p[2]) + '.';
     }
     function _dailyRows() {
-        return (Storage.getAll(ST_DAILY) || []).filter(r => r && r.date).sort((a, b) => a.date.localeCompare(b.date));
+        return (Storage.getAll(ST_DAILY) || []).filter(r => r && !r.kind && r.date && !EnvHolidays.hideWw(r)).sort((a, b) => a.date.localeCompare(b.date));
     }
     function _monthRange(ym) {
         const p = ym.split('-').map(Number);
@@ -43872,10 +43872,8 @@ var WastewaterModule = (function () {
         let d = new Date(a[0], a[1] - 1, a[2]);
         const end = new Date(b[0], b[1] - 1, b[2]);
         while (d <= end && out.length < 400) {
-            const dow = d.getDay();
-            if (weekend || (dow !== 0 && dow !== 6)) {
-                out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
-            }
+            const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            if (weekend || !EnvHolidays.isOff(ds)) out.push(ds);   // 토·일·공휴일은 가동하지 않으므로 기본 제외
             d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
         }
         return out;
@@ -43908,14 +43906,12 @@ var WastewaterModule = (function () {
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
                 <div style="flex:1;min-width:140px;">${lbl('시작일')}<input type="date" ${f} id="wwbFrom" value="${range.from}" onchange="WastewaterModule._bulkPreview()"></div>
                 <div style="flex:1;min-width:140px;">${lbl('종료일')}<input type="date" ${f} id="wwbTo" value="${range.to}" onchange="WastewaterModule._bulkPreview()"></div>
-                <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;white-space:nowrap;padding-bottom:6px;">
-                    <input type="checkbox" id="wwbWeekend" checked onchange="WastewaterModule._bulkPreview()"> 토·일 포함
-                </label>
+                <span style="font-size:0.8rem;color:var(--text-secondary);padding-bottom:8px;">토·일·공휴일은 가동하지 않아 항상 제외됩니다.</span>
             </div>
             <div>${lbl('기존 일지가 있는 날짜')}
                 <select ${f} id="wwbMode">
+                    <option value="over" selected>입력한 항목은 덮어쓰기 (기존 값 변경)</option>
                     <option value="fill">빈 칸만 채우기 (이미 입력한 값은 유지)</option>
-                    <option value="over">입력한 항목은 덮어쓰기</option>
                 </select>
             </div>
             <div style="font-size:0.8rem;font-weight:600;border-bottom:1px solid var(--border-color);padding-bottom:4px;">채울 값 (비워 둔 항목은 건드리지 않습니다)</div>
@@ -43944,7 +43940,7 @@ var WastewaterModule = (function () {
         if (!el) return;
         const from = (document.getElementById('wwbFrom') || {}).value, to = (document.getElementById('wwbTo') || {}).value;
         if (!from || !to || from > to) { el.textContent = '기간을 확인하세요.'; return; }
-        const dates = _bulkDates(from, to, !!(document.getElementById('wwbWeekend') || {}).checked);
+        const dates = _bulkDates(from, to, false);
         const have = {};
         (Storage.getAll(ST_DAILY) || []).forEach(r => { if (r && !r.kind && r.date) have[r.date] = 1; });
         const old = dates.filter(d => have[d]).length;
@@ -43956,7 +43952,7 @@ var WastewaterModule = (function () {
         const g = id => ((document.getElementById(id) || {}).value || '').trim();
         const from = g('wwbFrom'), to = g('wwbTo');
         if (!from || !to || from > to) { UIUtils.toast('기간을 확인하세요.', 'error'); return; }
-        const dates = _bulkDates(from, to, !!(document.getElementById('wwbWeekend') || {}).checked);
+        const dates = _bulkDates(from, to, false);
         if (!dates.length) { UIUtils.toast('대상 날짜가 없습니다.', 'error'); return; }
         if (dates.length > 366) { UIUtils.toast('한 번에 최대 366일까지 입력할 수 있습니다.', 'error'); return; }
         const vals = _bulkVals();
@@ -44030,6 +44026,10 @@ var WastewaterModule = (function () {
             consignType: g('wwdConsType'), consignAmount: _num(g('wwdConsAmt')), consignSerial: g('wwdConsNo'), consignCompany: g('wwdConsCo'),
             storedAmount: _num(g('wwdStored')), note: g('wwdNote')
         };
+        if (EnvHolidays.hideWw(Object.assign({ date: date }, data))) {
+            UIUtils.toast('토·일·공휴일은 가동하지 않아 일지를 기록하지 않습니다. (위탁 처리 기록만 예외)', 'error');
+            return;
+        }
         const all = Storage.getAll(ST_DAILY) || [];
         // 일자 1행 원칙: 같은 날짜가 이미 있으면 그 행을 덮어쓴다
         const same = all.find(r => r && r.date === date);
@@ -44628,6 +44628,7 @@ var DischargeFacilityModule = (function () {
     function _paint() {
         if (!_el) return;
         const exists = !!_recFor(_date);
+        const restInfo = EnvHolidays.offInfo(_date);
         const allOff = !!(_draft.ops && _draft.ops.length && _draft.ops.every(op => _status(op) === '비가동'));
         _el.innerHTML = `
         <style>${_css()}</style>
@@ -44642,7 +44643,7 @@ var DischargeFacilityModule = (function () {
                     <input type="date" class="form-input" value="${_date}" style="width:150px;" onchange="DischargeFacilityModule._setDate(this.value)">
                     <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._go(1)">다음날 ▶</button>
                     <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._setDate('')">오늘</button>
-                    <span style="font-size:0.8rem;padding:3px 10px;border-radius:12px;background:${exists ? 'var(--accent-green)' : 'var(--bg-secondary)'};color:${exists ? '#fff' : 'var(--text-secondary)'};">${exists ? '저장됨' : '미작성'}</span>
+                    <span style="font-size:0.8rem;padding:3px 10px;border-radius:12px;background:${exists ? 'var(--accent-green)' : 'var(--bg-secondary)'};color:${exists ? '#fff' : 'var(--text-secondary)'};">${exists ? '저장됨' : (EnvHolidays.isOff(_date) ? '휴무일 (' + EnvHolidays.offInfo(_date).label + ')' : '미작성')}</span>
                     <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._openMaster()">
                         <span class="material-symbols-outlined" style="font-size:16px;">tune</span> 시설 기준
                     </button>
@@ -44658,12 +44659,13 @@ var DischargeFacilityModule = (function () {
                 </label>
                 <span style="font-size:0.78rem;color:var(--text-secondary);">일부 설비만 멈춘 경우에는 아래 표 비고의 구분(정상 / 비정상 / 비가동)을 설비별로 선택하세요. 비가동을 고르면 가동시간이 0으로 기록됩니다.</span>
             </div>
+            ${restInfo.off ? `<div style="max-width:780px;margin:0 auto 10px;padding:12px 14px;border:1px dashed #9ca3af;border-radius:8px;background:var(--bg-secondary);color:var(--text-secondary);font-weight:600;">휴무일(${_esc(restInfo.label)})은 가동하지 않아 일지를 기록하지 않습니다.${exists ? ' 이 날짜에 이미 저장된 기록은 달력과 인쇄에 나오지 않습니다.' : ''}</div>` : ''}
             <div id="dfSheetWrap">${_sheet(_draft, _master(), true)}</div>
             <div style="max-width:780px;margin:10px auto 0;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;">
                 <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._addRepair()">+ 보수사항 행 추가</button>
                 <div style="display:flex;gap:8px;">
                     ${exists ? `<button class="btn btn-danger" onclick="DischargeFacilityModule._delete()">이 날짜 삭제</button>` : ''}
-                    <button class="btn btn-primary" onclick="DischargeFacilityModule._save()">${exists ? '수정 저장' : '저장'}</button>
+                    <button class="btn btn-primary" ${restInfo.off ? 'disabled title="휴무일은 기록하지 않습니다"' : ''} onclick="DischargeFacilityModule._save()">${exists ? '수정 저장' : '저장'}</button>
                 </div>
             </div>
         </div>`;
@@ -44699,7 +44701,7 @@ var DischargeFacilityModule = (function () {
     let _wxBusy = false;
     function _autoWeather() {
         // 날씨·온도가 모두 비어 있는 오늘/지난 날짜만 조용히 채운다 (직접 입력한 값은 덮어쓰지 않음)
-        if (_date <= _today() && _draft && !_draft.weather && !_draft.temp) _fetchWeather(true);
+        if (_date <= _today() && !EnvHolidays.isOff(_date) && _draft && !_draft.weather && !_draft.temp) _fetchWeather(true);
     }
     async function _fetchWeather(silent) {
         if (_wxBusy) return;
@@ -44768,6 +44770,7 @@ var DischargeFacilityModule = (function () {
 
     async function _save() {
         if (_saving) return;
+        if (EnvHolidays.isOff(_date)) { UIUtils.toast('휴무일(토·일·공휴일)은 일지를 기록하지 않습니다.', 'error'); return; }
         const d = _collect();
         d.repairs = d.repairs.filter(r => Object.keys(r).some(k => r[k]));
         _saving = true;
@@ -44875,7 +44878,7 @@ var DischargeFacilityModule = (function () {
         const g = id => ((document.getElementById(id) || {}).value || '').trim();
         const from = g('dfpFrom'), to = g('dfpTo');
         if (!from || !to || from > to) { UIUtils.toast('조회 기간을 확인하세요.', 'error'); return; }
-        const days = _days().filter(r => r.date >= from && r.date <= to);
+        const days = _days().filter(r => r.date >= from && r.date <= to && !EnvHolidays.hideAir(r));
         if (!days.length) { UIUtils.toast('해당 기간에 저장된 기록이 없습니다. 먼저 저장하세요.', 'error'); return; }
         const m = _master();
         const pages = days.map(r => `<section class="pg">${_sheet(r, m, false)}</section>`).join('\n');
@@ -44937,8 +44940,8 @@ var EnvCalendarModule = (function () {
 
     function _maps() {
         const air = {}, ww = {};
-        (Storage.getAll(ST_AIR) || []).forEach(r => { if (r && !r.kind && r.date) air[r.date] = r; });
-        (Storage.getAll(ST_WW) || []).forEach(r => { if (r && !r.kind && r.date) ww[r.date] = r; });
+        (Storage.getAll(ST_AIR) || []).forEach(r => { if (r && !r.kind && r.date && !EnvHolidays.hideAir(r)) air[r.date] = r; });
+        (Storage.getAll(ST_WW) || []).forEach(r => { if (r && !r.kind && r.date && !EnvHolidays.hideWw(r)) ww[r.date] = r; });
         return { air: air, ww: ww };
     }
     function _opStatus(op) {
@@ -44971,6 +44974,7 @@ var EnvCalendarModule = (function () {
 .ecal .hd.sun{color:#c00000;} .ecal .hd.sat{color:#1d4ed8;}
 .ecal .cell{min-height:104px;padding:4px 5px;border-right:1px solid #999;border-bottom:1px solid #999;display:flex;flex-direction:column;gap:3px;background:var(--ecal-bg,#fff);color:#000;font-size:11px;}
 .ecal .cell.blank{background:#f0f0f0;}
+.ecal .cell.restday{background:#f3f4f6;}
 .ecal .cell.today{outline:2px solid #2563eb;outline-offset:-2px;}
 .ecal .dn{font-weight:700;font-size:13px;display:flex;justify-content:space-between;align-items:center;}
 .ecal .dn.sun{color:#c00000;} .ecal .dn.sat{color:#1d4ed8;}
@@ -44982,6 +44986,7 @@ var EnvCalendarModule = (function () {
 .ecal .bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d;}
 .ecal .off{background:#e5e7eb;border-color:#9ca3af;color:#374151;}
 .ecal .miss{background:#fff;border:1px dashed #d97706;color:#b45309;}
+.ecal .rest{background:#f3f4f6;border:1px dashed #9ca3af;color:#6b7280;}
 .ecal .wok{background:#dbeafe;border-color:#93c5fd;color:#1e3a8a;}
 .ecal .dim{opacity:.55;}
 `;
@@ -44999,7 +45004,9 @@ var EnvCalendarModule = (function () {
         for (let d = 1; d <= dim; d++) {
             const date = y + '-' + _p2(mo) + '-' + _p2(d);
             const dow = (startDow + d - 1) % 7;
-            const wk = dow === 0 ? 'sun' : (dow === 6 ? 'sat' : '');
+            const off = EnvHolidays.offInfo(date);
+            const restText = off.type === 'holiday' ? off.label : '휴무';
+            const wk = (dow === 0 || off.type === 'holiday') ? 'sun' : (dow === 6 ? 'sat' : '');
             const future = date > today;
             const a = maps.air[date], w = maps.ww[date];
             const chip = (kind, cls, label, text) => interactive
@@ -45007,13 +45014,13 @@ var EnvCalendarModule = (function () {
                 : `<span class="chip ${cls}"><b>${label}</b>${_esc(text)}</span>`;
             let airChip = '', wwChip = '';
             if (a) { const st = _airState(a); airChip = chip('air', st.cls, '대기', st.text); }
-            else if (!future) airChip = chip('air', 'miss' + (dow === 0 || dow === 6 ? ' dim' : ''), '대기', '미작성');
-            else if (interactive) airChip = chip('air', 'miss dim', '대기', '—');
+            else if (!future) airChip = off.off ? '' : chip('air', 'miss', '대기', '미작성');
+            else if (interactive && !off.off) airChip = chip('air', 'miss dim', '대기', '—');
             if (w) wwChip = chip('ww', 'wok', '폐수', '작성' + (w.wasteGen != null ? ' · 발생 ' + _fmt(w.wasteGen) + 'L' : ''));
-            else if (!future) wwChip = chip('ww', 'miss' + (dow === 0 || dow === 6 ? ' dim' : ''), '폐수', '미작성');
-            else if (interactive) wwChip = chip('ww', 'miss dim', '폐수', '—');
+            else if (!future) wwChip = off.off ? '' : chip('ww', 'miss', '폐수', '미작성');
+            else if (interactive && !off.off) wwChip = chip('ww', 'miss dim', '폐수', '—');
             const wx = a && (a.weather || a.temp) ? `<span class="wx">${_esc(a.weather || '')} ${_esc(a.temp || '')}</span>` : '';
-            cells += `<div class="cell${date === today ? ' today' : ''}"><div class="dn ${wk}"><span>${d}</span>${wx}</div>${airChip}${wwChip}</div>`;
+            cells += `<div class="cell${date === today ? ' today' : ''}${off.off ? ' restday' : ''}"><div class="dn ${wk}"><span>${d}</span>${wx}</div>${airChip}${wwChip}</div>`;
         }
         const tail = (7 - ((startDow + dim) % 7)) % 7;
         for (let i = 0; i < tail; i++) cells += '<div class="cell blank"></div>';
@@ -45029,10 +45036,11 @@ var EnvCalendarModule = (function () {
         let due = 0, airDone = 0, wwDone = 0, bad = 0, offDays = 0, partOff = 0, gen = 0;
         for (let d = 1; d <= dim; d++) {
             const date = m + '-' + _p2(d);
-            if (date <= today) due++;
+            const restDay = EnvHolidays.isOff(date);
+            if (date <= today && !restDay) due++;   // 휴무일은 작성 대상에서 제외
             const a = maps.air[date], w = maps.ww[date];
-            if (a) { airDone++; const st = _airState(a); if (st.bad) bad++; if (st.all) offDays++; else if (st.off) partOff++; }
-            if (w) { wwDone++; gen += Number(w.wasteGen) || 0; }
+            if (a) { if (!restDay) airDone++; const st = _airState(a); if (st.bad) bad++; if (st.all) offDays++; else if (st.off) partOff++; }
+            if (w) { if (!restDay) wwDone++; gen += Number(w.wasteGen) || 0; }
         }
         return { due: due, airDone: airDone, wwDone: wwDone, bad: bad, offDays: offDays, partOff: partOff, gen: gen };
     }
@@ -45108,4 +45116,43 @@ ${_calendarHtml(_month, false)}
     }
 
     return { render, _renderInTab, _setMonth, _go, _open, _print };
+})();
+
+/**
+ * 환경일지 휴무일 판정 (EnvHolidays)
+ * 토·일요일과 공휴일(대체·임시공휴일 포함)은 가동하지 않으므로 일지를 기본적으로 입력하지 않는다.
+ * 근로자의 날(5/1)은 생산계획 메뉴와 같이 휴무로 본다. 2025~2027년만 등록되어 있고 그 밖의 해는 토·일만 휴무로 본다.
+ */
+var EnvHolidays = (function () {
+    const H = {
+        '2025-01-01': '신정', '2025-01-27': '임시공휴일', '2025-01-28': '설날 연휴', '2025-01-29': '설날', '2025-01-30': '설날 연휴',
+        '2025-03-01': '삼일절', '2025-03-03': '대체공휴일', '2025-05-01': '근로자의 날', '2025-05-05': '어린이날·부처님오신날', '2025-05-06': '대체공휴일',
+        '2025-06-03': '대통령선거', '2025-06-06': '현충일', '2025-08-15': '광복절', '2025-10-03': '개천절',
+        '2025-10-05': '추석 연휴', '2025-10-06': '추석', '2025-10-07': '추석 연휴', '2025-10-08': '대체공휴일', '2025-10-09': '한글날', '2025-12-25': '성탄절',
+        '2026-01-01': '신정', '2026-02-16': '설날 연휴', '2026-02-17': '설날', '2026-02-18': '설날 연휴',
+        '2026-03-01': '삼일절', '2026-03-02': '대체공휴일', '2026-05-01': '근로자의 날', '2026-05-05': '어린이날',
+        '2026-05-24': '부처님오신날', '2026-05-25': '대체공휴일', '2026-06-03': '지방선거', '2026-06-06': '현충일',
+        '2026-08-15': '광복절', '2026-08-17': '대체공휴일', '2026-09-24': '추석 연휴', '2026-09-25': '추석', '2026-09-26': '추석 연휴',
+        '2026-10-03': '개천절', '2026-10-05': '대체공휴일', '2026-10-09': '한글날', '2026-12-25': '성탄절',
+        '2027-01-01': '신정', '2027-02-05': '설날 연휴', '2027-02-06': '설날', '2027-02-07': '설날 연휴', '2027-02-08': '대체공휴일',
+        '2027-03-01': '삼일절', '2027-05-01': '근로자의 날', '2027-05-05': '어린이날', '2027-05-13': '부처님오신날',
+        '2027-06-06': '현충일', '2027-08-15': '광복절', '2027-08-16': '대체공휴일', '2027-09-14': '추석 연휴', '2027-09-15': '추석', '2027-09-16': '추석 연휴',
+        '2027-10-03': '개천절', '2027-10-04': '대체공휴일', '2027-10-09': '한글날', '2027-10-11': '대체공휴일', '2027-12-25': '성탄절', '2027-12-27': '대체공휴일'
+    };
+    function offInfo(ds) {
+        if (H[ds]) return { off: true, type: 'holiday', label: H[ds] };
+        const p = String(ds).split('-').map(Number);
+        const dow = new Date(p[0], p[1] - 1, p[2]).getDay();
+        if (dow === 0) return { off: true, type: 'weekend', label: '일요일' };
+        if (dow === 6) return { off: true, type: 'weekend', label: '토요일' };
+        return { off: false, type: '', label: '' };
+    }
+    // 대기 일지: 휴무일 기록은 표시·인쇄하지 않는다
+    function hideAir(r) { return !!(r && r.date) && offInfo(r.date).off; }
+    // 폐수 일지: 휴무일 기록은 숨기되, 위탁 처리 기록(실제 처리 사실)이 있는 날은 예외로 보여 준다
+    function hideWw(r) {
+        if (!r || !r.date || !offInfo(r.date).off) return false;
+        return !(r.consignAmount != null || r.consignSerial || r.consignCompany || r.consignType);
+    }
+    return { offInfo: offInfo, isOff: function (ds) { return offInfo(ds).off; }, hideAir: hideAir, hideWw: hideWw };
 })();
