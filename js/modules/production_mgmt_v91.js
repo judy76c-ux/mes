@@ -43899,20 +43899,26 @@ var WastewaterModule = (function () {
     function _openBulk() {
         const range = _monthRange(_month || _today().slice(0, 7));
         const names = _rawNames();
+        const endDef = range.to > _today() ? _today() : range.to;   // 아직 오지 않은 날짜는 기본으로 넣지 않는다
         const f = 'class="form-input" style="padding:4px 6px;font-size:0.84rem;width:100%;"';
         const lbl = t => `<label class="form-label" style="font-size:0.78rem;margin-bottom:2px;">${t}</label>`;
         const body = `
         <div style="display:flex;flex-direction:column;gap:12px;max-height:72vh;overflow:auto;">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
                 <div style="flex:1;min-width:140px;">${lbl('시작일')}<input type="date" ${f} id="wwbFrom" value="${range.from}" onchange="WastewaterModule._bulkPreview()"></div>
-                <div style="flex:1;min-width:140px;">${lbl('종료일')}<input type="date" ${f} id="wwbTo" value="${range.to}" onchange="WastewaterModule._bulkPreview()"></div>
+                <div style="flex:1;min-width:140px;">${lbl('종료일')}<input type="date" ${f} id="wwbTo" value="${endDef}" onchange="WastewaterModule._bulkPreview()"></div>
                 <span style="font-size:0.8rem;color:var(--text-secondary);padding-bottom:8px;">토·일·공휴일은 가동하지 않아 항상 제외됩니다.</span>
             </div>
             <div>${lbl('기존 일지가 있는 날짜')}
-                <select ${f} id="wwbMode">
-                    <option value="over" selected>입력한 항목은 덮어쓰기 (기존 값 변경)</option>
+                <select ${f} id="wwbMode" onchange="WastewaterModule._bulkPreview()">
+                    <option value="replace" selected>기간 전체 교체 (입력하지 않은 항목은 비움)</option>
+                    <option value="over">입력한 항목만 덮어쓰기 (나머지는 유지)</option>
                     <option value="fill">빈 칸만 채우기 (이미 입력한 값은 유지)</option>
                 </select>
+                <label style="display:flex;align-items:flex-start;gap:6px;font-size:0.8rem;margin-top:6px;">
+                    <input type="checkbox" id="wwbCleanup" checked onchange="WastewaterModule._bulkPreview()" style="margin-top:2px;">
+                    <span>"기간 전체 교체"일 때 기간 안의 휴무일 기록과 종료일 이후(같은 달)의 기존 일지도 함께 삭제 <span style="color:var(--text-secondary);">(위탁 처리 기록이 있는 날은 유지)</span></span>
+                </label>
             </div>
             <div style="font-size:0.8rem;font-weight:600;border-bottom:1px solid var(--border-color);padding-bottom:4px;">채울 값 (비워 둔 항목은 건드리지 않습니다)</div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">
@@ -43944,7 +43950,40 @@ var WastewaterModule = (function () {
         const have = {};
         (Storage.getAll(ST_DAILY) || []).forEach(r => { if (r && !r.kind && r.date) have[r.date] = 1; });
         const old = dates.filter(d => have[d]).length;
-        el.textContent = `대상 ${dates.length}일 (새로 만들기 ${dates.length - old}일 · 기존 일지 ${old}일)`;
+        const future = dates.filter(d => d > _today()).length;
+        const isReplace = ((document.getElementById('wwbMode') || {}).value || 'replace') === 'replace';
+        const cleanN = isReplace && (document.getElementById('wwbCleanup') || {}).checked ? _bulkCleanupTargets(from, to).length : 0;
+        el.textContent = `대상 ${dates.length}일 (새로 만들기 ${dates.length - old}일 · 기존 일지 ${old}일)` + (future ? ` · ⚠ 오늘 이후 ${future}일 포함` : '') + (cleanN ? ` · 함께 삭제 ${cleanN}건(종료일 이후·휴무일)` : '');
+    }
+
+    // 일괄 입력이 다루는 항목(위탁 처리 항목은 대상이 아니므로 그대로 둔다)
+    const BULK_KEYS = ['startTime', 'endTime', 'rawAmounts', 'waterUse', 'wasteGen', 'storedAmount', 'signCeo', 'signEngineer', 'note'];
+    function _bulkNorm(k, v) {
+        if (k === 'rawAmounts') return JSON.stringify(_rawVals({ rawAmounts: v }));
+        return v == null || v === '' ? '' : String(v);
+    }
+    // 교체 모드: 입력한 값만 남기고 나머지 항목은 비운다
+    function _bulkReplacePatch(vals) {
+        return {
+            startTime: vals.startTime || '', endTime: vals.endTime || '',
+            rawAmounts: vals.rawAmounts || [null, null, null, null],
+            waterUse: vals.waterUse != null ? vals.waterUse : null,
+            wasteGen: vals.wasteGen != null ? vals.wasteGen : null,
+            storedAmount: vals.storedAmount != null ? vals.storedAmount : null,
+            signCeo: vals.signCeo || '', signEngineer: vals.signEngineer || '', note: vals.note || ''
+        };
+    }
+
+    // 교체 모드에서 함께 지울 기존 일지: 기간 안의 휴무일 기록 + 종료일 이후(같은 달) 기록. 위탁 처리 기록이 있는 날은 제외
+    function _bulkCleanupTargets(from, to) {
+        const monthEnd = _monthRange(to.slice(0, 7)).to;
+        return (Storage.getAll(ST_DAILY) || []).filter(r => {
+            if (!r || r.kind || !r.date) return false;
+            if (r.consignAmount != null || r.consignSerial || r.consignCompany || r.consignType) return false;
+            const offInRange = r.date >= from && r.date <= to && EnvHolidays.isOff(r.date);
+            const tail = r.date > to && r.date <= monthEnd;
+            return offInRange || tail;
+        });
     }
 
     async function _applyBulk() {
@@ -43956,32 +43995,48 @@ var WastewaterModule = (function () {
         if (!dates.length) { UIUtils.toast('대상 날짜가 없습니다.', 'error'); return; }
         if (dates.length > 366) { UIUtils.toast('한 번에 최대 366일까지 입력할 수 있습니다.', 'error'); return; }
         const vals = _bulkVals();
-        if (!Object.keys(vals).length) { UIUtils.toast('채울 값을 하나 이상 입력하세요.', 'error'); return; }
-        const fillOnly = g('wwbMode') !== 'over';
+        const mode = g('wwbMode') || 'replace';          // replace(기간 전체 교체) | over(입력한 항목만 덮어쓰기) | fill(빈 칸만 채우기)
+        if (!Object.keys(vals).length && mode !== 'replace') { UIUtils.toast('채울 값을 하나 이상 입력하세요.', 'error'); return; }
+        const fillOnly = mode === 'fill';
+        const replace = mode === 'replace';
+        const exist = dates.filter(d => (Storage.getAll(ST_DAILY) || []).some(r => r && !r.kind && r.date === d)).length;
+        const cleanup = replace && !!(document.getElementById('wwbCleanup') || {}).checked;
+        const targets = cleanup ? _bulkCleanupTargets(from, to) : [];
 
-        UIUtils.confirm(`${from} ~ ${to} 중 ${dates.length}일에 입력한 값을 적용합니다. 계속할까요?`, async () => {
+        const msg = replace
+            ? `${from} ~ ${to} (${dates.length}일 · 기존 일지 ${exist}일)을 입력한 내용으로 교체합니다.\n입력하지 않은 항목은 기존 값이 지워집니다. (위탁 처리 항목은 그대로)`
+                + (targets.length ? `\n종료일 이후·휴무일의 기존 일지 ${targets.length}건도 삭제됩니다.` : '') + '\n계속할까요?'
+            : `${from} ~ ${to} 중 ${dates.length}일에 입력한 값을 ${fillOnly ? '빈 칸에만 채웁니다' : '덮어씁니다'}. 계속할까요?`;
+
+        UIUtils.confirm(msg, async () => {
             _saving = true;
-            let created = 0, updated = 0, skipped = 0;
+            let created = 0, updated = 0, skipped = 0, removed = 0;
             try {
                 for (const date of dates) {
                     const rec = (Storage.getAll(ST_DAILY) || []).find(r => r && !r.kind && r.date === date);
-                    const patch = {};
-                    Object.keys(vals).forEach(k => {
-                        if (k === 'rawAmounts') {
-                            const cur = rec ? _rawVals(rec) : [null, null, null, null];
-                            const next = cur.slice();
-                            vals.rawAmounts.forEach((x, i) => { if (x != null && (!rec || !fillOnly || _isBlank(cur[i]))) next[i] = x; });
-                            if (JSON.stringify(next) !== JSON.stringify(cur) || !rec) patch.rawAmounts = next;
-                        } else if (!rec || !fillOnly || _isBlank(rec[k])) {
-                            patch[k] = vals[k];
-                        }
-                    });
-                    if (!Object.keys(patch).length) { skipped++; continue; }
+                    let patch = {};
+                    if (replace) {
+                        patch = _bulkReplacePatch(vals);
+                        if (rec && BULK_KEYS.every(k => _bulkNorm(k, k === 'rawAmounts' ? _rawVals(rec) : rec[k]) === _bulkNorm(k, patch[k]))) { skipped++; continue; }
+                    } else {
+                        Object.keys(vals).forEach(k => {
+                            if (k === 'rawAmounts') {
+                                const cur = rec ? _rawVals(rec) : [null, null, null, null];
+                                const next = cur.slice();
+                                vals.rawAmounts.forEach((x, i) => { if (x != null && (!rec || !fillOnly || _isBlank(cur[i]))) next[i] = x; });
+                                if (JSON.stringify(next) !== JSON.stringify(cur) || !rec) patch.rawAmounts = next;
+                            } else if (!rec || !fillOnly || _isBlank(rec[k])) {
+                                patch[k] = vals[k];
+                            }
+                        });
+                        if (!Object.keys(patch).length) { skipped++; continue; }
+                    }
                     if (rec) { await Storage.update(ST_DAILY, rec.id, patch); updated++; }
                     else { await Storage.add(ST_DAILY, Object.assign({ date: date }, patch)); created++; }
                 }
+                for (const r of targets) { await Storage.remove(ST_DAILY, r.id); removed++; }
                 UIUtils.closeModal();
-                UIUtils.toast(`일괄 입력 완료: 새로 ${created}일 · 수정 ${updated}일 · 변경 없음 ${skipped}일`, 'success');
+                UIUtils.toast(`일괄 입력 완료: 새로 ${created}일 · 수정 ${updated}일 · 변경 없음 ${skipped}일` + (removed ? ` · 삭제 ${removed}건` : ''), 'success');
             } catch (err) {
                 console.error('[WastewaterModule] 일괄 입력 실패', err);
                 UIUtils.toast(`일괄 입력 중 오류로 중단됨 (새로 ${created}일 · 수정 ${updated}일 완료): ` + ((err && err.message) || err), 'error');
