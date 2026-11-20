@@ -43692,8 +43692,14 @@ var WastewaterModule = (function () {
     }
 
     // 별지 제20호서식 열 폭(pt) — PDF 괘선 좌표 기준. 합계 723.3
-    const FORM_COLS = [56.0, 45.1, 65.5, 56.2, 29.1, 29.1, 29.1, 29.1, 50.6, 48.0, 50.3, 58.6, 64.6, 49.1, 62.9];
-    const FORM_ROWS_PER_PAGE = 13;   // 양식 1장당 기입 행 수
+    const COMPANY_NAME = 'KC케미칼(주)';   // 인쇄 제목 옆에 표시되는 업체명
+    // 운영일지 고정값: 새 일지 입력/일괄 입력의 기본값, 인쇄 시 결재란이 비어 있을 때의 이름
+    const DEFAULTS = { startTime: '08:30', endTime: '17:30', ceo: '김홍균', engineer: '박상우' };
+    // '수지(kg)' → { name:'수지', unit:'kg' }
+    function _splitRawName(n) {
+        const m = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(n || '');
+        return m ? { name: m[1].trim(), unit: m[2].trim() } : { name: String(n || '').trim(), unit: '' };
+    }
 
     function _cfgRec() {
         return (Storage.getAll(ST_DAILY) || []).find(r => r && r.kind === 'rawcols');
@@ -43728,7 +43734,7 @@ var WastewaterModule = (function () {
         const range = _monthRange(_month);
         const rows = _dailyRows().filter(r => r.date >= range.from && r.date <= range.to);
         const editing = _editId ? (Storage.getAll(ST_DAILY) || []).find(r => r.id === _editId) : null;
-        const e = editing || { date: _pickDate || _today() };
+        const e = editing || { date: _pickDate || _today(), startTime: DEFAULTS.startTime, endTime: DEFAULTS.endTime, signCeo: DEFAULTS.ceo, signEngineer: DEFAULTS.engineer };
         const names = _rawNames();
         const inp = 'class="form-input" style="padding:4px 6px;font-size:0.82rem;width:100%;min-width:0;"';
         const th = 'style="text-align:center;white-space:nowrap;border:1px solid var(--border-color);"';
@@ -43771,7 +43777,7 @@ var WastewaterModule = (function () {
                         <th colspan="4" ${th}>원료사용량</th>
                         <th rowspan="2" ${th}>용수<br>사용량(L)</th>
                         <th rowspan="2" ${th}>폐수<br>발생량(L)</th>
-                        <th colspan="3" ${th}>폐수위탁처리</th>
+                        <th colspan="4" ${th}>폐수위탁처리</th>
                         <th rowspan="2" ${th}>보관<br>폐수량(L)</th>
                         <th rowspan="2" ${th}>기타 중요사항</th>
                         <th rowspan="2" ${th}>관리</th>
@@ -43780,6 +43786,7 @@ var WastewaterModule = (function () {
                         <th ${th}>대표자</th>
                         <th ${th}>환경기술인</th>
                         ${names.map((n, i) => `<th style="${tdb}padding:2px;"><input type="text" class="form-input" style="padding:3px 4px;font-size:0.76rem;width:84px;text-align:center;" placeholder="원료명(단위)" value="${_esc(n)}" onchange="WastewaterModule._saveRawName(${i},this.value)"></th>`).join('')}
+                        <th ${th}>구분</th>
                         <th ${th}>위탁량(L)</th>
                         <th ${th}>위탁·수탁 확인서<br>일련번호</th>
                         <th ${th}>처리 업소명</th>
@@ -43800,6 +43807,7 @@ var WastewaterModule = (function () {
                         ${[0, 1, 2, 3].map(i => `<td style="min-width:84px;"><input type="number" ${inp} id="wwdRaw${i}" min="0" step="any" value="${nv(ev[i])}"></td>`).join('')}
                         <td style="min-width:90px;"><input type="number" ${inp} id="wwdWater" min="0" step="any" value="${nv(e.waterUse)}"></td>
                         <td style="min-width:90px;"><input type="number" ${inp} id="wwdGen" min="0" step="any" value="${nv(e.wasteGen)}"></td>
+                        <td style="min-width:80px;"><input type="text" ${inp} id="wwdConsType" value="${nv(e.consignType)}" placeholder="폐수"></td>
                         <td style="min-width:90px;"><input type="number" ${inp} id="wwdConsAmt" min="0" step="any" value="${nv(e.consignAmount)}"></td>
                         <td style="min-width:120px;"><input type="text" ${inp} id="wwdConsNo" value="${nv(e.consignSerial)}"></td>
                         <td style="min-width:110px;"><input type="text" ${inp} id="wwdConsCo" value="${nv(e.consignCompany)}"></td>
@@ -43821,6 +43829,7 @@ var WastewaterModule = (function () {
                         ${rv.map(v => `<td ${tr_}>${_fmt(v)}</td>`).join('')}
                         <td ${tr_}>${_fmt(r.waterUse)}</td>
                         <td ${tr_}>${_fmt(r.wasteGen)}</td>
+                        <td ${td}>${_esc(r.consignType || '')}</td>
                         <td ${tr_}>${_fmt(r.consignAmount)}</td>
                         <td ${td}>${_esc(r.consignSerial || '')}</td>
                         <td ${td}>${_esc(r.consignCompany || '')}</td>
@@ -43831,7 +43840,7 @@ var WastewaterModule = (function () {
                             <button class="btn btn-sm btn-danger" onclick="WastewaterModule._deleteDaily('${r.id}')">삭제</button>
                         </td>
                     </tr>`;
-                    }).join('') : `<tr><td colspan="16" style="text-align:center;color:var(--text-secondary);padding:18px;">${_month} 입력된 일지가 없습니다. 위 입력줄에 오늘 내용을 입력하세요.</td></tr>`}
+                    }).join('') : `<tr><td colspan="17" style="text-align:center;color:var(--text-secondary);padding:18px;">${_month} 입력된 일지가 없습니다. 위 입력줄에 오늘 내용을 입력하세요.</td></tr>`}
                 </tbody>
                 ${rows.length ? `
                 <tfoot>
@@ -43841,7 +43850,7 @@ var WastewaterModule = (function () {
                         <td style="text-align:right;">${_fmt(sum('waterUse'))}</td>
                         <td style="text-align:right;">${_fmt(sum('wasteGen'))}</td>
                         <td style="text-align:right;">${_fmt(sum('consignAmount'))}</td>
-                        <td colspan="5"></td>
+                        <td colspan="6"></td>
                     </tr>
                 </tfoot>` : ''}
             </table>
@@ -43911,14 +43920,14 @@ var WastewaterModule = (function () {
             </div>
             <div style="font-size:0.8rem;font-weight:600;border-bottom:1px solid var(--border-color);padding-bottom:4px;">채울 값 (비워 둔 항목은 건드리지 않습니다)</div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">
-                <div>${lbl('가동 시작')}<input type="time" ${f} id="wwbStart"></div>
-                <div>${lbl('가동 종료')}<input type="time" ${f} id="wwbEnd"></div>
+                <div>${lbl('가동 시작')}<input type="time" ${f} id="wwbStart" value="${DEFAULTS.startTime}"></div>
+                <div>${lbl('가동 종료')}<input type="time" ${f} id="wwbEnd" value="${DEFAULTS.endTime}"></div>
                 ${[0, 1, 2, 3].map(i => `<div>${lbl('원료사용량 ' + (names[i] ? _esc(names[i]) : (i + 1)))}<input type="number" min="0" step="any" ${f} id="wwbRaw${i}"></div>`).join('')}
                 <div>${lbl('용수 사용량(L)')}<input type="number" min="0" step="any" ${f} id="wwbWater"></div>
                 <div>${lbl('폐수 발생량(L)')}<input type="number" min="0" step="any" ${f} id="wwbGen"></div>
                 <div>${lbl('보관 폐수량(L)')}<input type="number" min="0" step="any" ${f} id="wwbStored"></div>
-                <div>${lbl('결재 대표자')}<input type="text" ${f} id="wwbCeo"></div>
-                <div>${lbl('결재 환경기술인')}<input type="text" ${f} id="wwbEng"></div>
+                <div>${lbl('결재 대표자')}<input type="text" ${f} id="wwbCeo" value="${DEFAULTS.ceo}"></div>
+                <div>${lbl('결재 환경기술인')}<input type="text" ${f} id="wwbEng" value="${DEFAULTS.engineer}"></div>
                 <div style="grid-column:1/-1;">${lbl('기타 중요사항')}<input type="text" ${f} id="wwbNote"></div>
             </div>
             <div id="wwbPreview" style="font-size:0.82rem;color:var(--text-secondary);"></div>
@@ -44018,7 +44027,7 @@ var WastewaterModule = (function () {
             startTime: g('wwdStart'), endTime: g('wwdEnd'),
             rawAmounts: [0, 1, 2, 3].map(i => _num(g('wwdRaw' + i))),
             waterUse: _num(g('wwdWater')), wasteGen: _num(g('wwdGen')),
-            consignAmount: _num(g('wwdConsAmt')), consignSerial: g('wwdConsNo'), consignCompany: g('wwdConsCo'),
+            consignType: g('wwdConsType'), consignAmount: _num(g('wwdConsAmt')), consignSerial: g('wwdConsNo'), consignCompany: g('wwdConsCo'),
             storedAmount: _num(g('wwdStored')), note: g('wwdNote')
         };
         const all = Storage.getAll(ST_DAILY) || [];
@@ -44068,7 +44077,7 @@ var WastewaterModule = (function () {
                 <div style="flex:1;"><label class="form-label">조회 시작일</label><input type="date" ${f} id="wwpFrom" value="${range.from}"></div>
                 <div style="flex:1;"><label class="form-label">조회 종료일</label><input type="date" ${f} id="wwpTo" value="${range.to}"></div>
             </div>
-            <div style="font-size:0.78rem;color:var(--text-secondary);">양식은 가로 방향이며 한 장에 13일씩 인쇄됩니다. 인쇄 창에서 용지를 선택하세요.</div>
+            <div style="font-size:0.78rem;color:var(--text-secondary);">공식 양식(별지 제20호서식)과 같은 형태로 인쇄됩니다. 원료사용량과 폐수위탁처리는 본표에서 "별지 참조"로 두고 아래 붙임 표에 날짜별 내역이 나옵니다.</div>
         </div>`;
         UIUtils.showModal('운영일지 인쇄', body, `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
@@ -44082,78 +44091,81 @@ var WastewaterModule = (function () {
         const rows = _dailyRows().filter(r => r.date >= from && r.date <= to);
         if (!rows.length) { UIUtils.toast('해당 기간에 입력된 일지가 없습니다.', 'error'); return; }
 
+        // 공식 인쇄 양식: 원료사용량·폐수위탁처리는 본표에서 "별지 참조"로 두고 붙임 표에 세부 내역을 적는다.
         const names = _rawNames();
-        const total = FORM_COLS.reduce((a, b) => a + b, 0);
-        const colgroup = '<colgroup>' + FORM_COLS.map(w => `<col style="width:${(w / total * 100).toFixed(3)}%">`).join('') + '</colgroup>';
-        const head = `
-        <thead>
-          <tr>
-            <th rowspan="2">연월일</th><th colspan="2">결재</th><th rowspan="2">가동시간<br>(&nbsp;&nbsp;~&nbsp;&nbsp;)</th>
-            <th colspan="4">원료사용량</th><th rowspan="2">용수<br>사용량(L)</th><th rowspan="2">폐수<br>발생량(L)</th>
-            <th colspan="3">폐수위탁처리</th><th rowspan="2">보관<br>폐수량(L)</th><th rowspan="2">기타 중요사항</th>
-          </tr>
-          <tr>
-            <th>대표자</th><th>환경기술인</th>
-            ${names.map(n => `<th class="rawh">${_esc(n)}</th>`).join('')}
-            <th>위탁량(L)</th><th>위탁ㆍ수탁<br>확인서 일련번호</th><th>처리 업소명</th>
-          </tr>
-        </thead>`;
+        const COLS = [90, 78, 101, 129, 106, 89, 98, 106, 100, 99];   // 본표 열 폭 비율
+        const colgroup = '<colgroup>' + COLS.map(w => `<col style="width:${(w / COLS.reduce((a, b) => a + b, 0) * 100).toFixed(3)}%">`).join('') + '</colgroup>';
 
-        const rowHtml = r => {
-            const rv = _rawVals(r);
+        const mainRows = rows.map(r => {
+            const time = (r.startTime || r.endTime) ? _esc(r.startTime || '') + '~' + _esc(r.endTime || '') : '';
             return `<tr>
-                <td class="c">${_fmtDate(r.date)}</td>
-                <td class="c">${_esc(r.signCeo || '')}</td><td class="c">${_esc(r.signEngineer || '')}</td>
-                <td class="c">${_esc(r.startTime || '')}${r.startTime || r.endTime ? ' ~ ' : ''}${_esc(r.endTime || '')}</td>
-                ${rv.map(v => `<td class="r">${_fmt(v)}</td>`).join('')}
-                <td class="r">${_fmt(r.waterUse)}</td><td class="r">${_fmt(r.wasteGen)}</td>
-                <td class="r">${_fmt(r.consignAmount)}</td><td class="c">${_esc(r.consignSerial || '')}</td><td class="c">${_esc(r.consignCompany || '')}</td>
-                <td class="r">${_fmt(r.storedAmount)}</td><td class="l">${_esc(r.note || '')}</td>
-            </tr>`;
-        };
-        const blankRow = '<tr>' + FORM_COLS.map(() => '<td>&nbsp;</td>').join('') + '</tr>';
+                <td class="c">${_esc(r.date)}</td><td class="c">${_esc(r.signCeo || DEFAULTS.ceo)}</td><td class="c">${_esc(r.signEngineer || DEFAULTS.engineer)}</td>
+                <td class="c">${time}</td><td></td>
+                <td class="c">${_fmt(r.waterUse)}</td><td class="c">${_fmt(r.wasteGen)}</td><td></td>
+                <td class="c">${_fmt(r.storedAmount)}</td><td class="l">${_esc(r.note || '')}</td></tr>`;
+        }).join('');
 
-        const pages = [];
-        for (let i = 0; i < rows.length; i += FORM_ROWS_PER_PAGE) {
-            const chunk = rows.slice(i, i + FORM_ROWS_PER_PAGE);
-            let body = chunk.map(rowHtml).join('');
-            for (let k = chunk.length; k < FORM_ROWS_PER_PAGE; k++) body += blankRow;
-            pages.push(`
-<section class="page">
-  <div class="form-no">■ 물환경보전법 시행규칙 [별지 제20호서식] &lt;개정 2018. 1. 17.&gt;</div>
-  <div class="titlebox">
-    <h1>폐수배출시설 운영일지</h1>
-    <div class="law">(「물환경보전법 시행령」 제33조제2호 및 제3호에 따라 폐수를 처리하는 사업자가 적습니다)</div>
-  </div>
-  <table class="log">${colgroup}${head}<tbody>${body}</tbody></table>
-  <div class="foot">210mm×297mm[백상지(80g/㎡) 또는 중질지(80g/㎡)]</div>
-</section>`);
-        }
+        // 붙임 1) 원료사용량: 날짜별로 사용량이 입력된 원료만
+        const rawRows = [];
+        rows.forEach(r => {
+            _rawVals(r).forEach((v, i) => {
+                if (v == null || v === '') return;
+                const sp = _splitRawName(names[i]);
+                rawRows.push(`<tr><td class="c">${_esc(r.date)}</td><td class="c">${_esc(sp.name || ('원료 ' + (i + 1)))}</td><td class="c">${_fmt(v)}</td><td class="c">${_esc(sp.unit)}</td></tr>`);
+            });
+        });
+        // 붙임 2) 폐수위탁처리: 위탁 내용이 입력된 날짜만
+        const consRows = rows.filter(r => r.consignAmount != null || r.consignSerial || r.consignCompany || r.consignType).map(r =>
+            `<tr><td class="c">${_esc(r.date)}</td><td class="c">${_esc(r.consignType || '폐수')}</td><td class="c">${_fmt(r.consignAmount)}</td><td class="c">${_esc(r.consignSerial || '')}</td><td class="c">${_esc(r.consignCompany || '')}</td></tr>`);
 
         const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <title>폐수배출시설 운영일지 ${from} ~ ${to}</title>
 <style>
   @page { size: landscape; margin: 10mm; }
   * { box-sizing: border-box; }
-  body { font-family: 'Malgun Gothic','맑은 고딕',sans-serif; color:#000; margin:0; }
-  .page { width:100%; page-break-after:always; break-after:page; }
-  .page:last-child { page-break-after:auto; break-after:auto; }
-  .form-no { border:1px solid #000; border-bottom:0; padding:5px 8px; font-size:11pt; font-weight:700; }
-  .titlebox { border:1px solid #000; border-bottom:0; text-align:center; padding:12px 0 10px; }
-  h1 { margin:0 0 10px; font-size:22pt; letter-spacing:4px; }
-  .law { font-size:10pt; }
-  table.log { width:100%; border-collapse:collapse; table-layout:fixed; }
-  table.log th, table.log td { border:1px solid #000; padding:1px 3px; font-size:9.5pt; word-break:break-all; }
-  table.log th { font-weight:700; text-align:center; height:9mm; }
-  table.log th.rawh { font-size:8pt; font-weight:400; vertical-align:middle; }
-  table.log tbody tr { height:8.4mm; }
-  table.log td:first-child { white-space:nowrap; word-break:normal; font-size:8.5pt; padding:1px 2px; text-align:center; }
-  table.log tr { page-break-inside:avoid; }
+  body { font-family: 'Malgun Gothic','맑은 고딕',sans-serif; color:#000; margin:0; font-size:11pt; }
+  .formno { font-size:11pt; margin:0 0 14px; }
+  h1 { text-align:center; font-size:17pt; margin:0 0 8px; font-weight:700; }
+  .law { text-align:center; font-size:10.5pt; margin-bottom:12px; }
+  table { width:100%; border-collapse:collapse; table-layout:fixed; }
+  th, td { border:1px solid #000; padding:2px 4px; font-size:11pt; word-break:keep-all; }
+  th { font-weight:400; text-align:center; height:8mm; }
+  td { height:7.5mm; }
+  thead { display:table-header-group; }
+  tr { page-break-inside:avoid; }
   .c { text-align:center; } .r { text-align:right; } .l { text-align:left; }
-  .foot { border:1px solid #000; border-top:0; padding:3px 8px; font-size:8pt; text-align:right; }
-  @media screen { body { padding:16px; background:#eee; } .page { background:#fff; max-width:1100px; margin:0 auto 16px; padding:12px; } }
+  .att { margin:22px 0 10px; }
+  .cap { margin:14px 0 4px; }
+  .sub td, .sub th { height:8mm; }
+  @media screen { body { padding:16px; background:#fff; } }
 </style></head><body data-mes-print-design="manual">
-${pages.join('\n')}
+<div class="formno">[별지 제20호 서식]</div>
+<h1>폐수배출시설 운영일지 ( ${_esc(COMPANY_NAME)} )</h1>
+<div class="law">( 「수질 및 수생태계 보전에 관한 법률 시행령」 제33조제2호 및 제3호에 따라 폐수를 처리하는 사업자가 적습니다. )</div>
+<table class="main">${colgroup}
+  <thead>
+    <tr>
+      <th rowspan="2">연월일</th><th colspan="2">결재</th><th rowspan="2">가동시간<br>( ~ )</th>
+      <th>원료사용량</th><th rowspan="2">용수사용량<br>(L)</th><th rowspan="2">폐수발생량<br>(L)</th>
+      <th>폐수위탁처리</th><th rowspan="2">보관폐수량<br>(L)</th><th rowspan="2">기타 중요사항</th>
+    </tr>
+    <tr><th>대표자</th><th>환경기술인</th><th>(별 지 참 조)</th><th>(별 지 참 조)</th></tr>
+  </thead>
+  <tbody>${mainRows}</tbody>
+</table>
+<div class="att">붙임)</div>
+<div class="cap">[원료사용량]</div>
+<table class="sub">
+  <colgroup><col style="width:17.4%"><col style="width:42.6%"><col style="width:30%"><col style="width:10%"></colgroup>
+  <thead><tr><th>연월일</th><th>원료명</th><th>사용량</th><th>단위</th></tr></thead>
+  <tbody>${rawRows.join('')}</tbody>
+</table>
+<div class="cap" style="margin-top:22px;">[폐수위탁처리]</div>
+<table class="sub">
+  <colgroup><col style="width:17.4%"><col style="width:22.6%"><col style="width:20%"><col style="width:30%"><col style="width:10%"></colgroup>
+  <thead><tr><th>연월일</th><th>구분</th><th>위탁량(L/kg)</th><th>위탁·수탁 확인서 일련번호</th><th>처리업소명</th></tr></thead>
+  <tbody>${consRows.join('')}</tbody>
+</table>
 <scr` + `ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr` + `ipt>
 </body></html>`;
 
