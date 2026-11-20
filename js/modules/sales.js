@@ -1111,27 +1111,28 @@ var SalesDeliveryPlanModule = (function() {
     // 완제품 재고 — 제품 창고 화면(ProductWarehouseModule)과 같은 기준(컬러 정규화 포함)으로 집계한다.
     // 예전에는 컬러를 소문자·공백만 맞춰 비교해 창고에 "BK"/"CLEAR"/"BK + CLEAR" 로 쌓인 재고가
     // 영업관리 "BK+CLEAR" 행에 안 잡히거나, 컬러가 빈 재고가 모든 컬러 행에 중복 합산됐다.
-    function _finishedSummary(item, wh) {
-        if (!wh) return _stockSummary(DB.STORES.PRODUCT_INVENTORY, item);
+    function _matchedWarehouseEntries(item, wh) {
         const strip = c => String(c || '').toUpperCase().replace(/[\s.\-_]/g, '');
         const rowColor = item.color ? strip(wh.canonColor(item.carModel, item.color, item.partName)) : '';
-        let balance = 0;
-        let hasData = false;
         // 영업계획 행의 품명·컬러는 마스터 이름일 수도, 창고에 쌓인 원래 표기일 수도 있다.
         // 마스터 기준 값과 원래 값 중 어느 쪽이든 맞으면 같은 품목으로 본다(한쪽만 비교하면 0으로 떨어진다).
         const wantParts = new Set([_norm(item.partName), _norm(item.product && item.product.partName)].filter(Boolean));
-        wh.items.forEach(e => {
-            if (!wantParts.has(_norm(e.masterPart)) && !wantParts.has(_norm(e.part))) return;
+        return wh.items.filter(e => {
+            if (!wantParts.has(_norm(e.masterPart)) && !wantParts.has(_norm(e.part))) return false;
             const carOk = !item.carModel
                 || (e.masterCar && _sameCarModel(e.masterCar, item.carModel))
                 || (e.car && _sameCarModel(e.car, item.carModel))
                 || (!e.masterCar && !e.car);
-            if (!carOk) return;
-            if (rowColor && strip(e.masterColor) !== rowColor && strip(e.color) !== rowColor) return;
-            balance += e.qty;
-            hasData = true;
+            if (!carOk) return false;
+            if (rowColor && strip(e.masterColor) !== rowColor && strip(e.color) !== rowColor) return false;
+            return true;
         });
-        return { balance, hasData };
+    }
+
+    function _finishedSummary(item, wh) {
+        if (!wh) return _stockSummary(DB.STORES.PRODUCT_INVENTORY, item);
+        const entries = _matchedWarehouseEntries(item, wh);
+        return { balance: entries.reduce((sum, e) => sum + e.qty, 0), hasData: entries.length > 0 };
     }
 
     /** 현재 완제품 재고 — 납품계획 표의 완제품 재고와 같은 기준(_finishedSummary: 창고 집계·별칭·컬러 정규화) */
@@ -1139,6 +1140,100 @@ var SalesDeliveryPlanModule = (function() {
         const wh = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
             ? ProductWarehouseModule.getStockItems() : null;
         return _finishedSummary(row, wh).balance;
+    }
+
+    // ── 납품 실적 ↔ 완제품 창고 출고 자동 연동 ──────────────────────────────
+    // 납품 실적을 저장하면 PRODUCT_INVENTORY 에 출고(source '…납품처 출고')를 만든다.
+    //  · 출고 기록에는 salesDeliveryId + autoDeliveryOut:true 를 남기고, todayShipmentId 는 금일 출하에 연결된
+    //    영업계획 출고 건의 id(sdp_…)로 단다 → 금일 출하 화면에서 그 건을 수정·삭제하면 자동 출고가
+    //    기존 _removeInventoryOut 경로로 함께 지워지고 LOT 지정 출고로 대체된다(이중 출고 방지).
+    //  · 금일 출하에서 LOT 출고를 이미 만든 납품 건(자동 출고가 아닌 연결 출고가 있는 건)은 건드리지 않는다.
+    //  · 자동 출고 도입 전에 저장된 납품 실적(출고 기록 없음)은 소급 차감하지 않는다. 그 수량은
+    //    delivery.untrackedQty 로 남겨, 이후 수정 시 증가분만 출고한다.
+    async function _inspectDeliveryOut(existingDelivery) {
+        const info = { deliveryId: existingDelivery ? existingDelivery.id : '', autoOuts: [], managedElsewhere: false, untracked: 0, shipIds: new Set() };
+        if (!info.deliveryId) return info;
+        const list = (await Storage.getConfigValue(TODAY_SHIPMENT_CONFIG_KEY).catch(() => ([]))) || [];
+        (Array.isArray(list) ? list : []).forEach(r => {
+            if (String(r.salesDeliveryId || '') === String(info.deliveryId)) info.shipIds.add(String(r.id));
+        });
+        if (existingDelivery.todayShipmentId) info.shipIds.add(String(existingDelivery.todayShipmentId));
+        const outs = (Storage.getAll(DB.STORES.PRODUCT_INVENTORY) || []).filter(r => r.type === '출고');
+        info.autoOuts = outs.filter(r => r.autoDeliveryOut && String(r.salesDeliveryId || '') === String(info.deliveryId));
+        info.managedElsewhere = outs.some(r => !r.autoDeliveryOut && (
+            String(r.salesDeliveryId || '') === String(info.deliveryId) ||
+            (r.todayShipmentId && info.shipIds.has(String(r.todayShipmentId)))));
+        const prevQty = _num(existingDelivery.qty ?? existingDelivery.quantity);
+        info.untracked = info.autoOuts.length ? _num(existingDelivery.untrackedQty) : prevQty;
+        return info;
+    }
+
+    /** 행(차종·품명·컬러)에 해당하는 창고 LOT를 입고일(도장일) 오래된 순으로 qty 만큼 배정 */
+    function _allocateWarehouseLots(row, qty) {
+        const wh = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
+            ? ProductWarehouseModule.getStockItems() : null;
+        if (!wh) return [];
+        const keys = new Set(_matchedWarehouseEntries(row, wh).map(e => `${e.car}||${e.part}||${e.color}`));
+        const lotMap = {};
+        (Storage.getAll(DB.STORES.PRODUCT_INVENTORY) || []).forEach(r => {
+            const car = r.carModel || '';
+            const part = r.partName || '미분류';
+            if (!keys.has(`${car}||${part}||${wh.canonColor(car, r.color, part)}`)) return;
+            const paintingDate = r.paintingDate || r.date || '';
+            const k = `${car}||${part}||${paintingDate}||${r.color || ''}||${r.lotNo || ''}`;
+            const lot = lotMap[k] || (lotMap[k] = { car, part, paintingDate, color: r.color || '', lotNo: r.lotNo || '', balance: 0 });
+            lot.balance += (r.type === '출고' ? -1 : 1) * _num(r.quantity);
+        });
+        const lots = Object.values(lotMap).sort((a, b) =>
+            String(a.paintingDate).localeCompare(String(b.paintingDate)) || String(a.lotNo).localeCompare(String(b.lotNo)));
+        const out = [];
+        let need = qty;
+        for (const lot of lots) {
+            if (need <= 0) break;
+            const take = Math.min(Math.max(lot.balance, 0), need);
+            if (take <= 0) continue;
+            out.push({ lot, quantity: take });
+            need -= take;
+        }
+        // LOT별 양수 잔량 합이 모자라는 예외(음수 LOT 상쇄)에는 마지막 LOT에 나머지를 얹어 총 재고가 줄게 한다.
+        if (need > 0 && lots.length) {
+            if (!out.length) out.push({ lot: lots[lots.length - 1], quantity: 0 });
+            out[out.length - 1].quantity += need;
+        }
+        return out;
+    }
+
+    /** 납품 실적 수량에 맞춰 자동 출고 기록을 정정한다(증감·0 → 삭제). */
+    async function _syncWarehouseOutForDelivery(row, delivery, delivQty, info) {
+        const deliveryId = (delivery && delivery.id) || info.deliveryId;
+        if (!deliveryId) return;
+        if (info.managedElsewhere) return;
+        const desired = delivQty > 0 ? Math.max(0, delivQty - info.untracked) : 0;
+        const current = info.autoOuts.reduce((sum, r) => sum + _num(r.quantity), 0);
+        if (current === desired && (desired > 0 || !info.autoOuts.length)) return;
+        for (const r of info.autoOuts) await Storage.remove(DB.STORES.PRODUCT_INVENTORY, r.id);
+        if (desired <= 0) return;
+
+        const list = (await Storage.getConfigValue(TODAY_SHIPMENT_CONFIG_KEY).catch(() => ([]))) || [];
+        const linked = (Array.isArray(list) ? list : []).find(r => String(r.salesDeliveryId || '') === String(deliveryId));
+        const shipmentId = (linked && linked.id) || `sdp_${deliveryId}`;
+        const customer = (delivery && delivery.customer) || row.customer || '';
+        for (const a of _allocateWarehouseLots(row, desired)) {
+            await Storage.add(DB.STORES.PRODUCT_INVENTORY, {
+                date: (delivery && delivery.date) || '',
+                type: '출고',
+                carModel: a.lot.car,
+                partName: a.lot.part,
+                color: a.lot.color,
+                paintingDate: a.lot.paintingDate,
+                lotNo: a.lot.lotNo,
+                quantity: a.quantity,
+                source: `${customer || '납품처 미지정'} 납품처 출고`,
+                salesDeliveryId: deliveryId,
+                todayShipmentId: shipmentId,
+                autoDeliveryOut: true
+            });
+        }
     }
 
     function _stockSummary(storeName, item) {
@@ -3198,6 +3293,7 @@ var SalesDeliveryPlanModule = (function() {
         // 3) 납품 실적 저장 → SALES_DELIVERY 스토어 upsert
         const allDeliveries = Storage.getAll(DB.STORES.SALES_DELIVERY) || [];
         const existingDelivery = allDeliveries.find(d => d.date === date && _matches(row, d));
+        const outInfo = await _inspectDeliveryOut(existingDelivery);
 
         // 제품 마스터에서 단가 조회 → 금액 자동 계산
         const product = (Storage.getAll(DB.STORES.PRODUCTS) || []).find(p => _matches(row, p));
@@ -3217,6 +3313,8 @@ var SalesDeliveryPlanModule = (function() {
             amount,
             note:     '납품계획 자동 등록'
         };
+        // 자동 출고 도입 전 저장분(출고 기록 없음)은 소급 차감하지 않으므로 그 수량을 남겨 둔다.
+        if (outInfo.untracked > 0 && !outInfo.managedElsewhere) delivData.untrackedQty = outInfo.untracked;
 
         let savedDelivery = null;
         if (delivQty > 0) {
@@ -3238,6 +3336,9 @@ var SalesDeliveryPlanModule = (function() {
         } else if (!delivQty && existingDelivery && typeof SalesDeliveryPlanModule.removeTodayShipmentForDelivery === 'function') {
             await SalesDeliveryPlanModule.removeTodayShipmentForDelivery(existingDelivery.id);
         }
+
+        // 납품 실적 수량에 맞춰 완제품 창고 출고를 만들고/정정/삭제한다(재고 즉시 반영).
+        await _syncWarehouseOutForDelivery(row, savedDelivery, delivQty, outInfo);
 
         // 납품 실적(출고)이 있을 때만 부족분을 익일로 이월한다. 계획만 입력한 경우(실적 0)에는
         // 계획 전체가 '미출고'로 계산돼 다음날 계획이 생기므로 이월을 만들지 않는다.
