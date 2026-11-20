@@ -1117,16 +1117,28 @@ var SalesDeliveryPlanModule = (function() {
         const rowColor = item.color ? strip(wh.canonColor(item.carModel, item.color, item.partName)) : '';
         let balance = 0;
         let hasData = false;
+        // 영업계획 행의 품명·컬러는 마스터 이름일 수도, 창고에 쌓인 원래 표기일 수도 있다.
+        // 마스터 기준 값과 원래 값 중 어느 쪽이든 맞으면 같은 품목으로 본다(한쪽만 비교하면 0으로 떨어진다).
+        const wantParts = new Set([_norm(item.partName), _norm(item.product && item.product.partName)].filter(Boolean));
         wh.items.forEach(e => {
-            // 창고 화면이 보여주는 제품 마스터 기준 이름(별칭·표기 차이 보정 후)으로 비교한다.
-            if (_norm(e.masterPart || e.part) !== _norm(item.partName)) return;
-            const eCar = e.masterCar || e.car;
-            if (item.carModel && eCar && !_sameCarModel(eCar, item.carModel)) return;
-            if (rowColor && strip(e.masterColor || e.color) !== rowColor) return;
+            if (!wantParts.has(_norm(e.masterPart)) && !wantParts.has(_norm(e.part))) return;
+            const carOk = !item.carModel
+                || (e.masterCar && _sameCarModel(e.masterCar, item.carModel))
+                || (e.car && _sameCarModel(e.car, item.carModel))
+                || (!e.masterCar && !e.car);
+            if (!carOk) return;
+            if (rowColor && strip(e.masterColor) !== rowColor && strip(e.color) !== rowColor) return;
             balance += e.qty;
             hasData = true;
         });
         return { balance, hasData };
+    }
+
+    /** 현재 완제품 재고 — 납품계획 표의 완제품 재고와 같은 기준(_finishedSummary: 창고 집계·별칭·컬러 정규화) */
+    function _currentFinishedStock(row) {
+        const wh = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
+            ? ProductWarehouseModule.getStockItems() : null;
+        return _finishedSummary(row, wh).balance;
     }
 
     function _stockSummary(storeName, item) {
@@ -3072,6 +3084,9 @@ var SalesDeliveryPlanModule = (function() {
         // 납품수량 기본값: 기존 실적 > 계획수량
         const defaultDelivQty = existingDelivery ? _num(existingDelivery.qty ?? existingDelivery.quantity) : planQty;
         const existingMemo = _recordsForCell(row, date).map(r => String(r.memo || '').trim()).find(Boolean) || '';
+        const modalStock = _currentFinishedStock(row);
+        const prevDelivForModal = existingDelivery ? _num(existingDelivery.qty ?? existingDelivery.quantity) : 0;
+        _cellStockCtx = { stock: modalStock, prevDeliv: prevDelivForModal };
 
         UIUtils.showModal({
             title: '납품 계획 / 실적 입력',
@@ -3083,6 +3098,8 @@ var SalesDeliveryPlanModule = (function() {
                     <div style="color:var(--text-muted);">납품처</div><div>${_esc(row.customer || '-')}</div>
                     <div style="color:var(--text-muted);">차종</div><div>${_esc(row.carModel || '-')}</div>
                     <div style="color:var(--text-muted);">품명</div><div style="font-weight:700;">${_esc(row.partName || '-')}${row.color ? ' / ' + _esc(row.color) : ''}</div>
+                    <div style="color:var(--text-muted);">현재 완제품 재고</div>
+                    <div style="font-weight:800;font-size:1.05rem;color:${modalStock > 0 ? 'var(--accent-blue)' : 'var(--accent-red)'};">${UIUtils.formatNumber(modalStock)} EA</div>
                 </div>
                 <div style="display:flex;flex-direction:column;gap:12px;">
                     <div class="form-group" style="margin:0;">
@@ -3101,10 +3118,11 @@ var SalesDeliveryPlanModule = (function() {
                             <span class="material-symbols-outlined" style="font-size:16px;color:var(--accent-green);">local_shipping</span>
                             납품 실적 수량
                         </label>
-                        <input type="number" min="0" class="form-input" id="sdpCellDelivQty"
+                        <input type="number" min="0" class="form-input" id="sdpCellDelivQty" oninput="SalesDeliveryPlanModule.updateCellStockWarn()"
                             value="${defaultDelivQty || ''}" placeholder="0"
                             style="text-align:right;font-weight:700;font-size:1rem;${defaultDelivQty !== planQty ? 'border-color:var(--accent-orange);' : ''}">
                         <div style="font-size:0.75rem;color:var(--text-muted);margin-top:4px;">기본값은 계획 수량이며, 실제 납품 수량으로 조정 가능합니다. 0이면 실적 삭제.</div>
+                        <div id="sdpCellStockWarn" style="display:none;margin-top:6px;padding:6px 10px;border-radius:6px;font-size:0.8rem;font-weight:700;color:var(--accent-red);background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.3);"></div>
                     </div>
                     <hr style="border:none;border-top:1px dashed var(--border-color);margin:0;">
                     <div class="form-group" style="margin:0;">
@@ -3124,6 +3142,24 @@ var SalesDeliveryPlanModule = (function() {
             `
         });
         setTimeout(() => document.getElementById('sdpCellPlanQty')?.select(), 0);
+        updateCellStockWarn();
+    }
+
+    let _cellStockCtx = { stock: 0, prevDeliv: 0 };
+
+    /** 납품 실적 수량이 현재 완제품 재고(기존 실적 제외 추가 출고분 기준)를 넘으면 경고 */
+    function updateCellStockWarn() {
+        const el = document.getElementById('sdpCellStockWarn');
+        if (!el) return;
+        const qty = _num(document.getElementById('sdpCellDelivQty')?.value);
+        const extra = qty - _cellStockCtx.prevDeliv;
+        if (qty > 0 && extra > _cellStockCtx.stock) {
+            el.style.display = '';
+            el.textContent = `⚠ 현재 완제품 재고 ${UIUtils.formatNumber(_cellStockCtx.stock)} EA보다 ${UIUtils.formatNumber(extra - _cellStockCtx.stock)} EA 많습니다.`;
+        } else {
+            el.style.display = 'none';
+            el.textContent = '';
+        }
     }
 
     async function saveCellPlan(rowKey, date) {
@@ -3141,12 +3177,8 @@ var SalesDeliveryPlanModule = (function() {
             const netNewQty = delivQty - prevDelivQty; // 기존 실적 대비 추가 출고량
 
             if (netNewQty > 0) {
-                // 제품 창고 현재고 계산 (입고 - 출고)
-                const invRows = (Storage.getAll(DB.STORES.PRODUCT_INVENTORY) || []).filter(r => _matches(row, r));
-                const currentStock = invRows.reduce((sum, r) => {
-                    const qty = _num(r.quantity ?? r.qty ?? r.lotSize ?? r.passQty);
-                    return sum + (String(r.type || '').includes('출고') ? -qty : qty);
-                }, 0);
+                // 현재고: 납품계획 표·모달과 같은 기준(창고 집계·별칭·컬러 정규화)
+                const currentStock = _currentFinishedStock(row);
 
                 if (currentStock <= 0) {
                     UIUtils.toast(`제품 창고 재고가 없습니다. (현재고: 0)  납품 실적을 등록할 수 없습니다.`, 'error');
@@ -3207,11 +3239,13 @@ var SalesDeliveryPlanModule = (function() {
             await SalesDeliveryPlanModule.removeTodayShipmentForDelivery(existingDelivery.id);
         }
 
+        // 납품 실적(출고)이 있을 때만 부족분을 익일로 이월한다. 계획만 입력한 경우(실적 0)에는
+        // 계획 전체가 '미출고'로 계산돼 다음날 계획이 생기므로 이월을 만들지 않는다.
         await applyDeliveryShortfall({
             ...delivData,
             id: savedDelivery?.id || existingDelivery?.id || '',
             qty: delivQty
-        });
+        }, { noCreate: !(delivQty > 0) });
 
         UIUtils.closeModal();
         UIUtils.toast(delivQty > 0 ? `납품 실적 ${UIUtils.formatNumber(delivQty)}개 저장되었습니다.` : '계획이 저장되었습니다.', 'success');
@@ -4100,8 +4134,10 @@ var SalesDeliveryPlanModule = (function() {
     // 계획보다 실제 납품이 적으면 부족분을 다음 날 계획으로 자동 이월한다.
     // 자동 이월 레코드는 출발일·품목 키를 남겨 두어, 같은 출고를 수정할 때
     // 기존 이월분에 다시 더하지 않고 현재 부족분으로 재계산한다.
-    async function applyDeliveryShortfall(delivery) {
+    async function applyDeliveryShortfall(delivery, opts) {
         if (!delivery || !delivery.date) return { shortfall: 0, nextDate: '' };
+        // opts.noCreate: 납품 실적이 없는 단순 계획 저장 — 이월분을 새로 만들지 않고 기존 자동 이월만 정리한다.
+        const noCreate = !!(opts && opts.noCreate);
 
         const base = {
             productId: delivery.productId || '',
@@ -4124,7 +4160,7 @@ var SalesDeliveryPlanModule = (function() {
         const allPlans = Storage.getAll(STORE) || [];
         const autoPlans = allPlans.filter(plan => plan && plan.autoCarryover && plan.carryoverSourceKey === sourceKey);
 
-        if (shortfall > 0) {
+        if (shortfall > 0 && !noCreate) {
             const data = {
                 date: nextDate,
                 productId: base.productId,
@@ -4243,6 +4279,7 @@ var SalesDeliveryPlanModule = (function() {
         saveGridPlans,
         openCellModal,
         saveCellPlan,
+        updateCellStockWarn,
         handleDayCellClick,
         scrollToDate,
         startDateHeaderScroll,
