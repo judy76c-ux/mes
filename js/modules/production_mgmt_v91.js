@@ -43692,7 +43692,7 @@ var WastewaterModule = (function () {
     }
 
     // 별지 제20호서식 열 폭(pt) — PDF 괘선 좌표 기준. 합계 723.3
-    const FORM_COLS = [45.1, 45.1, 65.5, 56.2, 29.1, 29.1, 29.1, 29.1, 50.6, 48.0, 50.3, 58.6, 64.6, 49.1, 73.8];
+    const FORM_COLS = [56.0, 45.1, 65.5, 56.2, 29.1, 29.1, 29.1, 29.1, 50.6, 48.0, 50.3, 58.6, 64.6, 49.1, 62.9];
     const FORM_ROWS_PER_PAGE = 13;   // 양식 1장당 기입 행 수
 
     function _cfgRec() {
@@ -43753,6 +43753,9 @@ var WastewaterModule = (function () {
                     <label style="font-size:0.82rem;white-space:nowrap;">조회월</label>
                     <input type="month" class="form-input" id="wwdMonth" value="${_month}" style="width:150px;"
                         onchange="WastewaterModule._onMonth(this.value)">
+                    <button class="btn btn-sm btn-outline" onclick="WastewaterModule._openBulk()">
+                        <span class="material-symbols-outlined" style="font-size:16px;">playlist_add</span> 일괄 입력
+                    </button>
                     <button class="btn btn-sm btn-outline" onclick="WastewaterModule._openPrint()">
                         <span class="material-symbols-outlined" style="font-size:16px;">print</span> 일지 인쇄
                     </button>
@@ -43847,6 +43850,143 @@ var WastewaterModule = (function () {
                 결재(대표자·환경기술인) 칸은 비워 두면 인쇄 후 서명할 수 있습니다. 원료사용량 4칸의 제목(원료명·단위)은 표 머리글에서 직접 입력합니다.
             </p>
         </div>`;
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // 일괄 입력: 기간 안의 날짜에 같은 값을 한 번에 채운다 (값은 사용자가 직접 정한다)
+    //  - 입력란을 비워 둔 항목은 건드리지 않는다
+    //  - 기존 일지가 있는 날짜: [빈 칸만 채우기] 또는 [입력한 항목 덮어쓰기]
+    // ══════════════════════════════════════════════════════════════
+    function _bulkDates(from, to, weekend) {
+        const out = [];
+        const a = from.split('-').map(Number), b = to.split('-').map(Number);
+        let d = new Date(a[0], a[1] - 1, a[2]);
+        const end = new Date(b[0], b[1] - 1, b[2]);
+        while (d <= end && out.length < 400) {
+            const dow = d.getDay();
+            if (weekend || (dow !== 0 && dow !== 6)) {
+                out.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+            }
+            d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+        }
+        return out;
+    }
+    function _bulkVals() {
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const v = {};
+        if (g('wwbStart')) v.startTime = g('wwbStart');
+        if (g('wwbEnd')) v.endTime = g('wwbEnd');
+        const raw = [0, 1, 2, 3].map(i => _num(g('wwbRaw' + i)));
+        if (raw.some(x => x != null)) v.rawAmounts = raw;
+        [['waterUse', 'wwbWater'], ['wasteGen', 'wwbGen'], ['storedAmount', 'wwbStored']].forEach(p => {
+            const n = _num(g(p[1]));
+            if (n != null) v[p[0]] = n;
+        });
+        if (g('wwbCeo')) v.signCeo = g('wwbCeo');
+        if (g('wwbEng')) v.signEngineer = g('wwbEng');
+        if (g('wwbNote')) v.note = g('wwbNote');
+        return v;
+    }
+    function _isBlank(x) { return x == null || x === ''; }
+
+    function _openBulk() {
+        const range = _monthRange(_month || _today().slice(0, 7));
+        const names = _rawNames();
+        const f = 'class="form-input" style="padding:4px 6px;font-size:0.84rem;width:100%;"';
+        const lbl = t => `<label class="form-label" style="font-size:0.78rem;margin-bottom:2px;">${t}</label>`;
+        const body = `
+        <div style="display:flex;flex-direction:column;gap:12px;max-height:72vh;overflow:auto;">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+                <div style="flex:1;min-width:140px;">${lbl('시작일')}<input type="date" ${f} id="wwbFrom" value="${range.from}" onchange="WastewaterModule._bulkPreview()"></div>
+                <div style="flex:1;min-width:140px;">${lbl('종료일')}<input type="date" ${f} id="wwbTo" value="${range.to}" onchange="WastewaterModule._bulkPreview()"></div>
+                <label style="display:flex;align-items:center;gap:6px;font-size:0.84rem;white-space:nowrap;padding-bottom:6px;">
+                    <input type="checkbox" id="wwbWeekend" checked onchange="WastewaterModule._bulkPreview()"> 토·일 포함
+                </label>
+            </div>
+            <div>${lbl('기존 일지가 있는 날짜')}
+                <select ${f} id="wwbMode">
+                    <option value="fill">빈 칸만 채우기 (이미 입력한 값은 유지)</option>
+                    <option value="over">입력한 항목은 덮어쓰기</option>
+                </select>
+            </div>
+            <div style="font-size:0.8rem;font-weight:600;border-bottom:1px solid var(--border-color);padding-bottom:4px;">채울 값 (비워 둔 항목은 건드리지 않습니다)</div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;">
+                <div>${lbl('가동 시작')}<input type="time" ${f} id="wwbStart"></div>
+                <div>${lbl('가동 종료')}<input type="time" ${f} id="wwbEnd"></div>
+                ${[0, 1, 2, 3].map(i => `<div>${lbl('원료사용량 ' + (names[i] ? _esc(names[i]) : (i + 1)))}<input type="number" min="0" step="any" ${f} id="wwbRaw${i}"></div>`).join('')}
+                <div>${lbl('용수 사용량(L)')}<input type="number" min="0" step="any" ${f} id="wwbWater"></div>
+                <div>${lbl('폐수 발생량(L)')}<input type="number" min="0" step="any" ${f} id="wwbGen"></div>
+                <div>${lbl('보관 폐수량(L)')}<input type="number" min="0" step="any" ${f} id="wwbStored"></div>
+                <div>${lbl('결재 대표자')}<input type="text" ${f} id="wwbCeo"></div>
+                <div>${lbl('결재 환경기술인')}<input type="text" ${f} id="wwbEng"></div>
+                <div style="grid-column:1/-1;">${lbl('기타 중요사항')}<input type="text" ${f} id="wwbNote"></div>
+            </div>
+            <div id="wwbPreview" style="font-size:0.82rem;color:var(--text-secondary);"></div>
+            <div style="font-size:0.76rem;color:var(--text-secondary);">위탁 처리(위탁량·확인서 번호·업소명)는 처리한 날만 해당하므로 일괄 입력 대상이 아닙니다. 일지에 직접 입력하세요.</div>
+        </div>`;
+        UIUtils.showModal('일괄 입력', body, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="WastewaterModule._applyBulk()">적용</button>`, 'lg');
+        _bulkPreview();
+    }
+
+    function _bulkPreview() {
+        const el = document.getElementById('wwbPreview');
+        if (!el) return;
+        const from = (document.getElementById('wwbFrom') || {}).value, to = (document.getElementById('wwbTo') || {}).value;
+        if (!from || !to || from > to) { el.textContent = '기간을 확인하세요.'; return; }
+        const dates = _bulkDates(from, to, !!(document.getElementById('wwbWeekend') || {}).checked);
+        const have = {};
+        (Storage.getAll(ST_DAILY) || []).forEach(r => { if (r && !r.kind && r.date) have[r.date] = 1; });
+        const old = dates.filter(d => have[d]).length;
+        el.textContent = `대상 ${dates.length}일 (새로 만들기 ${dates.length - old}일 · 기존 일지 ${old}일)`;
+    }
+
+    async function _applyBulk() {
+        if (_saving) return;
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const from = g('wwbFrom'), to = g('wwbTo');
+        if (!from || !to || from > to) { UIUtils.toast('기간을 확인하세요.', 'error'); return; }
+        const dates = _bulkDates(from, to, !!(document.getElementById('wwbWeekend') || {}).checked);
+        if (!dates.length) { UIUtils.toast('대상 날짜가 없습니다.', 'error'); return; }
+        if (dates.length > 366) { UIUtils.toast('한 번에 최대 366일까지 입력할 수 있습니다.', 'error'); return; }
+        const vals = _bulkVals();
+        if (!Object.keys(vals).length) { UIUtils.toast('채울 값을 하나 이상 입력하세요.', 'error'); return; }
+        const fillOnly = g('wwbMode') !== 'over';
+
+        UIUtils.confirm(`${from} ~ ${to} 중 ${dates.length}일에 입력한 값을 적용합니다. 계속할까요?`, async () => {
+            _saving = true;
+            let created = 0, updated = 0, skipped = 0;
+            try {
+                for (const date of dates) {
+                    const rec = (Storage.getAll(ST_DAILY) || []).find(r => r && !r.kind && r.date === date);
+                    const patch = {};
+                    Object.keys(vals).forEach(k => {
+                        if (k === 'rawAmounts') {
+                            const cur = rec ? _rawVals(rec) : [null, null, null, null];
+                            const next = cur.slice();
+                            vals.rawAmounts.forEach((x, i) => { if (x != null && (!rec || !fillOnly || _isBlank(cur[i]))) next[i] = x; });
+                            if (JSON.stringify(next) !== JSON.stringify(cur) || !rec) patch.rawAmounts = next;
+                        } else if (!rec || !fillOnly || _isBlank(rec[k])) {
+                            patch[k] = vals[k];
+                        }
+                    });
+                    if (!Object.keys(patch).length) { skipped++; continue; }
+                    if (rec) { await Storage.update(ST_DAILY, rec.id, patch); updated++; }
+                    else { await Storage.add(ST_DAILY, Object.assign({ date: date }, patch)); created++; }
+                }
+                UIUtils.closeModal();
+                UIUtils.toast(`일괄 입력 완료: 새로 ${created}일 · 수정 ${updated}일 · 변경 없음 ${skipped}일`, 'success');
+            } catch (err) {
+                console.error('[WastewaterModule] 일괄 입력 실패', err);
+                UIUtils.toast(`일괄 입력 중 오류로 중단됨 (새로 ${created}일 · 수정 ${updated}일 완료): ` + ((err && err.message) || err), 'error');
+            } finally {
+                _saving = false;
+                _month = from.slice(0, 7);
+                _editId = '';
+                if (_shellEl) _renderShell(_shellEl);
+            }
+        });
     }
 
     function _onMonth(v) {
@@ -44007,11 +44147,12 @@ var WastewaterModule = (function () {
   table.log th { font-weight:700; text-align:center; height:9mm; }
   table.log th.rawh { font-size:8pt; font-weight:400; vertical-align:middle; }
   table.log tbody tr { height:8.4mm; }
+  table.log td:first-child { white-space:nowrap; word-break:normal; font-size:8.5pt; padding:1px 2px; text-align:center; }
   table.log tr { page-break-inside:avoid; }
   .c { text-align:center; } .r { text-align:right; } .l { text-align:left; }
   .foot { border:1px solid #000; border-top:0; padding:3px 8px; font-size:8pt; text-align:right; }
   @media screen { body { padding:16px; background:#eee; } .page { background:#fff; max-width:1100px; margin:0 auto 16px; padding:12px; } }
-</style></head><body>
+</style></head><body data-mes-print-design="manual">
 ${pages.join('\n')}
 <scr` + `ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr` + `ipt>
 </body></html>`;
@@ -44203,7 +44344,7 @@ ${pages.join('\n')}
         _saveCell,
         _deleteCell,
         _addYear,
-        _setView, _gotoDate, _onMonth, _saveRawName, _saveDaily, _editDaily, _cancelEdit, _deleteDaily, _openPrint, _doPrint,
+        _setView, _gotoDate, _openBulk, _bulkPreview, _applyBulk, _onMonth, _saveRawName, _saveDaily, _editDaily, _cancelEdit, _deleteDaily, _openPrint, _doPrint,
         // 하위 호환
         openPlanModal: () => {},
         savePlan:      async () => {},
@@ -44364,6 +44505,7 @@ var DischargeFacilityModule = (function () {
 
     function _sheet(d, m, E) {
         const pt = _parts(d.date);
+        d = Object.assign({}, d, { power: d.power || {}, chem: d.chem || {} });   // 항목이 빠진 기록도 안전하게
         const val = (id, v, ph, type) => E
             ? `<input id="${id}" type="${type || 'text'}" value="${_esc(v)}"${ph ? ` placeholder="${_esc(ph)}"` : ''}>`
             : _esc(v);
@@ -44735,7 +44877,7 @@ body { margin:0; }
 ${_css()}
 .dfs { max-width:none; padding:0; }
 @media screen { body { background:#eee; padding:16px; } .pg { max-width:800px; margin:0 auto 16px; background:#fff; padding:12px; } }
-</style></head><body>
+</style></head><body data-mes-print-design="manual">
 ${pages}
 <scr` + `ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr` + `ipt>
 </body></html>`;
@@ -44939,7 +45081,7 @@ h1 { text-align:center; font-size:20pt; margin:0 0 4px; letter-spacing:3px; }
 .sum { font-size:10pt; margin-bottom:6px; display:flex; gap:18px; flex-wrap:wrap; }
 ${_css()}
 .ecal .cell { min-height:24mm; }
-</style></head><body>
+</style></head><body data-mes-print-design="manual">
 <h1>환경일지 월 현황 (${_month})</h1>
 <div class="sub">대기 : 배출시설 및 방지시설 운영기록부 / 폐수 : 폐수배출시설 운영일지</div>
 <div class="sum"><span>대기 작성 ${s.airDone}/${s.due}일</span><span>폐수 작성 ${s.wwDone}/${s.due}일</span><span>비정상 ${s.bad}일</span><span>비가동 전체 ${s.offDays}일 · 일부 ${s.partOff}일</span><span>폐수 발생량 합계 ${_fmt(s.gen)} L</span></div>
