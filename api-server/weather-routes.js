@@ -7,8 +7,8 @@
  *
  * 서버 .env 설정 (api-server/.env)
  *   KMA_SERVICE_KEY=공공데이터포털에서 발급받은 일반 인증키 (Encoding/Decoding 어느 쪽이든 가능)
- *   KMA_NX=60  KMA_NY=127        # 공장 위치 격자 좌표 (기본: 서울)
- *   KMA_ASOS_STN=108             # 가까운 ASOS 관측지점 번호 (기본: 서울)
+ *   KMA_NX=57  KMA_NY=119        # 공장 위치 격자 좌표 (기본: 경기도 화성시 남양읍)
+ *   KMA_ASOS_STN=119            # 가까운 ASOS 관측지점 번호 (기본: 수원)
  *
  * 필요한 공공데이터포털 활용신청:
  *   - 기상청_단기예보 ((구)_동네예보) 조회서비스  (초단기실황/초단기예보)
@@ -23,9 +23,9 @@ const cache = new Map();   // key → { at, value }
 function cfg() {
   return {
     key: (process.env.KMA_SERVICE_KEY || '').trim(),
-    nx: process.env.KMA_NX || '60',
-    ny: process.env.KMA_NY || '127',
-    stn: process.env.KMA_ASOS_STN || '108'
+    nx: process.env.KMA_NX || '57',
+    ny: process.env.KMA_NY || '119',
+    stn: process.env.KMA_ASOS_STN || '119'
   };
 }
 
