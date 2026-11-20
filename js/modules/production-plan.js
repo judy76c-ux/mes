@@ -3385,12 +3385,38 @@ const ProductionPlanModule = (function() {
             await Storage.update(STORE, id, {
                 status: '취소',
                 cancelled: true,
+                cancelledPreviousStatus: plan.status || '대기',
                 cancelledAt: now,
                 cancelledBy: actor,
                 cancelReason: reason || '생산계획 취소'
             });
         }
         return { confirmed: true, outbound: outRows.length, inbound: inboundRows.length, work: workRows.length };
+    }
+
+    async function restoreCancelledPlan(planId) {
+        if (typeof AuthModule === 'undefined' || typeof AuthModule.isAdminUser !== 'function' || !AuthModule.isAdminUser()) {
+            UIUtils.toast('관리자만 계획 취소를 해제할 수 있습니다.', 'warning');
+            return false;
+        }
+        const id = String(planId || '').trim();
+        const plan = id ? Storage.getById(STORE, id) : null;
+        if (!plan || (!plan.cancelled && plan.status !== '취소')) {
+            UIUtils.toast('취소된 생산계획을 찾을 수 없습니다.', 'warning');
+            return false;
+        }
+        if (!window.confirm('이 생산계획의 취소 상태를 해제하고 다시 활성화할까요?\n\n이미 취소된 창고 출고·현장 입고·작업 실적은 중복 반영 방지를 위해 그대로 유지됩니다.')) return false;
+        const user = AuthModule.getCurrentUser ? AuthModule.getCurrentUser() : null;
+        const restoredAt = UIUtils.now ? UIUtils.now() : new Date().toISOString();
+        await Storage.update(STORE, id, {
+            status: plan.cancelledPreviousStatus || '대기',
+            cancelled: false,
+            restoredAt: restoredAt,
+            restoredBy: user ? (user.displayName || user.username || '') : ''
+        });
+        UIUtils.toast('계획 취소를 해제했습니다. 생산계획에서 다시 확인·등록할 수 있습니다.', 'success');
+        if (typeof Router !== 'undefined' && Router.navigate) Router.navigate('production-plan');
+        return true;
     }
 
     async function saveSlot(originalSlot, line) {
@@ -4591,6 +4617,7 @@ const ProductionPlanModule = (function() {
         saveSlot,
         saveTestPlan,
         cancelMaterialFlowsForPlan,
+        restoreCancelledPlan,
         removeSlot,
         onPlanDragStart,
         onPlanDragEnd,

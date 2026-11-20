@@ -5205,6 +5205,24 @@ const ProductWarehouseModule = (function() {
         };
     }
 
+    // 제품 창고 화면과 동일한 기준(차종+품명+정규화 컬러)으로 집계한 재고 목록.
+    // 영업관리 등 다른 화면이 "완제품 재고"를 창고 화면과 똑같이 보여주기 위해 사용한다.
+    // 반환: { items: [{car, part, color, qty}], canonColor(car, color, part) }
+    function getStockItems() {
+        const canon = _pwColorCanonMap();
+        const map = {};
+        (Storage.getAll(STORE) || []).forEach(d => {
+            const car = d.carModel || '';
+            const part = d.partName || '미분류';
+            const color = canon(car, d.color, part);
+            const key = `${car}||${part}||${color}`;
+            if (!map[key]) map[key] = { car, part, color, qty: 0 };
+            const qty = Number(d.quantity) || 0;
+            map[key].qty += d.type === '출고' ? -qty : qty;
+        });
+        return { items: Object.values(map), canonColor: canon };
+    }
+
     function loadData() {
         if (!_pwStockOrderRemoteLoaded) {
             _loadPwStockOrderRemote().then(function(changed) { if (changed) loadData(); });
@@ -8592,6 +8610,7 @@ const ProductWarehouseModule = (function() {
     return {
         render,
         loadData,
+        getStockItems,
         _switchTab,
         _switchTabOutside,
         _loadIncoming,
@@ -9274,7 +9293,8 @@ const ShippingBypassModule = (function () {
                             <td style="${th}text-align:right;">${expected && expected.map[lot] != null ? UIUtils.formatNumber(expected.map[lot]) : '<span style="color:var(--text-muted);">-</span>'}</td>
                             <td style="${th}text-align:right;">
                                 <input type="number" class="form-input" min="0" step="1" data-rcpt="${ri}" data-lot="${_esc(lot)}"
-                                    value="${single ? sysQty : ''}" placeholder="0" oninput="ShippingBypassModule.updateReceiptSum()"
+                                    value="${single ? sysQty : ''}" placeholder="${expected && expected.map[lot] != null ? expected.map[lot] : '0'}"
+                                    data-expected="${expected && expected.map[lot] != null ? expected.map[lot] : ''}" oninput="ShippingBypassModule.updateReceiptSum()"
                                     style="width:130px;text-align:right;display:inline-block;">
                             </td>
                         </tr>`).join('')}
@@ -9300,12 +9320,20 @@ const ShippingBypassModule = (function () {
         updateReceiptSum();
     }
 
+    // 실수량 칸이 비어 있으면 입고대기 수량(예상값)과 맞다는 뜻으로 간주한다. 예상값이 없으면 null.
+    function _receiptInputQty(input) {
+        const raw = String(input.value).trim();
+        if (raw !== '') return Number(raw);
+        const exp = String(input.getAttribute('data-expected') || '').trim();
+        return exp === '' ? null : Number(exp);
+    }
+
     function updateReceiptSum() {
         _receiptModalIds.forEach((id, ri) => {
             const rec = Storage.getById(SI_STORE, id);
             const inputs = document.querySelectorAll(`input[data-rcpt="${ri}"]`);
             let sum = 0;
-            inputs.forEach(i => { sum += Number(i.value) || 0; });
+            inputs.forEach(i => { sum += _receiptInputQty(i) || 0; });
             const sumEl = document.getElementById('rcptSum_' + ri);
             const diffEl = document.getElementById('rcptDiff_' + ri);
             if (sumEl) sumEl.textContent = UIUtils.formatNumber(sum) === '-' ? '0' : UIUtils.formatNumber(sum);
@@ -9326,9 +9354,10 @@ const ShippingBypassModule = (function () {
             const inputs = [...document.querySelectorAll(`input[data-rcpt="${ri}"]`)];
             const lotQtys = [];
             for (const input of inputs) {
-                const raw = String(input.value).trim();
-                const qty = Number(raw);
-                if (raw === '' || !Number.isFinite(qty) || qty < 0) {
+                // 비워 두면 입고대기 수량 = 실수량으로 처리
+                const qtyOrNull = _receiptInputQty(input);
+                const qty = qtyOrNull == null ? NaN : qtyOrNull;
+                if (qtyOrNull == null || !Number.isFinite(qty) || qty < 0) {
                     UIUtils.toast('모든 LOT의 실수량을 0 이상의 숫자로 입력하세요.', 'warning');
                     input.focus();
                     return;

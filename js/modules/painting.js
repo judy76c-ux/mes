@@ -3949,6 +3949,7 @@ const PaintingWorkModule = (function() {
     }
 
     function _buildWorkListRowHtml(d) {
+        const _plan = d.planId ? Storage.getById(PLAN_STORE, d.planId) : null;
         // 사출 LOT은 더 이상 별도 칸에 늘어놓지 않고 "사출현장입고수(LOT수)" 칸에 개수만
         // 보여준다 — 대신 상세 LOT·수량 목록은 그 칸에 마우스를 올리면 볼 수 있게 툴팁으로 남긴다.
         const lotTooltip = (d.lots && d.lots.length > 0)
@@ -4024,7 +4025,10 @@ const PaintingWorkModule = (function() {
         const deleteBtn = _isAdmin
             ? '<button type="button" class="btn btn-sm btn-danger" onclick="PaintingWorkModule.removeWork(\'' + d.id + '\')" style="margin-left:4px;">삭제</button>'
             : '';
-        const actionButtons = '<button type="button" class="btn btn-sm btn-outline" onclick="PaintingWorkModule.openWorkViewPage(\'' + d.id + '\')">보기</button>' + deleteBtn;
+        const restorePlanBtn = (_plan && (_plan.cancelled || _plan.status === '취소') && typeof AuthModule !== 'undefined' && AuthModule.isAdminUser && AuthModule.isAdminUser())
+            ? '<button type="button" class="btn btn-sm btn-outline" style="margin-left:4px;color:#047857;border-color:#6ee7b7;" title="관리자: 계획 취소 해제" onclick="ProductionPlanModule.restoreCancelledPlan(\'' + _plan.id + '\')">취소 해제</button>'
+            : '';
+        const actionButtons = '<button type="button" class="btn btn-sm btn-outline" onclick="PaintingWorkModule.openWorkViewPage(\'' + d.id + '\')">보기</button>' + deleteBtn + restorePlanBtn;
 
         const regDateRaw = d.registeredAt ? d.registeredAt.slice(0, 10) : '';
         const regParts = regDateRaw.split('-');
@@ -4046,7 +4050,6 @@ const PaintingWorkModule = (function() {
         const _inQ = Number(_qtys.inputQty) || 0;
         const _prodQ = Number(_qtys.productionQty) || 0;
         // 계획수량 대비 초과/부족 — 도장투입수 앞에 작게 ▲(초과)/▼(부족)로 표시
-        const _plan = d.planId ? Storage.getById(PLAN_STORE, d.planId) : null;
         const _planQtyNum = (_plan && Number(_plan.planQty) > 0) ? Number(_plan.planQty) : 0;
         const inputMarkHtml = d.overPlanQty
             ? '<span style="color:#d97706;font-weight:700;font-size:0.72rem;" title="계획수량 초과 등록됨">▲</span> '

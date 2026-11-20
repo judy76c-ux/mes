@@ -1108,6 +1108,25 @@ var SalesDeliveryPlanModule = (function() {
         return '공정 확인';
     }
 
+    // 완제품 재고 — 제품 창고 화면(ProductWarehouseModule)과 같은 기준(컬러 정규화 포함)으로 집계한다.
+    // 예전에는 컬러를 소문자·공백만 맞춰 비교해 창고에 "BK"/"CLEAR"/"BK + CLEAR" 로 쌓인 재고가
+    // 영업관리 "BK+CLEAR" 행에 안 잡히거나, 컬러가 빈 재고가 모든 컬러 행에 중복 합산됐다.
+    function _finishedSummary(item, wh) {
+        if (!wh) return _stockSummary(DB.STORES.PRODUCT_INVENTORY, item);
+        const strip = c => String(c || '').toUpperCase().replace(/[\s.\-_]/g, '');
+        const rowColor = item.color ? strip(wh.canonColor(item.carModel, item.color, item.partName)) : '';
+        let balance = 0;
+        let hasData = false;
+        wh.items.forEach(e => {
+            if (_norm(e.part) !== _norm(item.partName)) return;
+            if (item.carModel && e.car && !_sameCarModel(e.car, item.carModel)) return;
+            if (rowColor && strip(e.color) !== rowColor) return;
+            balance += e.qty;
+            hasData = true;
+        });
+        return { balance, hasData };
+    }
+
     function _stockSummary(storeName, item) {
         const rows = (Storage.getAll(storeName) || []).filter(r => _matches(r, item));
         const balance = rows.reduce((sum, r) => {
@@ -1747,6 +1766,8 @@ var SalesDeliveryPlanModule = (function() {
             }
         });
 
+        const warehouseStock = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
+            ? ProductWarehouseModule.getStockItems() : null;
         Object.values(map).forEach(row => {
             deliveries.filter(d => _matches(d, row)).forEach(d => {
                 const qty = _num(d.qty ?? d.quantity);
@@ -1757,7 +1778,7 @@ var SalesDeliveryPlanModule = (function() {
 
             row.remaining = Math.max(0, row.totalPlan - row.delivered);
             const injection = _stockSummary(DB.STORES.INJECTION_INVENTORY, row);
-            const finished = _stockSummary(DB.STORES.PRODUCT_INVENTORY, row);
+            const finished = _finishedSummary(row, warehouseStock);
             row.injectionStock = injection.balance;
             row.injectionHasData = injection.hasData;
             row.finishedStock = finished.balance;

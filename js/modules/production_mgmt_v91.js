@@ -32908,6 +32908,7 @@ var ProdEquipmentModule = (function() {
         { key: 'airfilter',        label: '압축에어필터',  icon: 'filter_alt' },
         { key: 'supplyfilter',     label: '급기필터',      icon: 'air' },
         { key: 'dryerclean',       label: '건조로 청소',   icon: 'local_fire_department' },
+        { key: 'env-calendar',     label: '환경일지 달력', icon: 'calendar_month' },
         { key: 'wastewater',       label: '폐수처리',      icon: 'water_drop' },
         { key: 'discharge',        label: '배출방지시설',  icon: 'factory' },
         { key: 'activated-carbon', label: '활성탄 교체',   icon: 'recycling' }
@@ -33328,6 +33329,8 @@ var ProdEquipmentModule = (function() {
             WastewaterModule._renderInTab(el);
         } else if (_mode === 'discharge') {
             DischargeFacilityModule._renderInTab(el);
+        } else if (_mode === 'env-calendar') {
+            EnvCalendarModule._renderInTab(el);
         } else if (_mode === 'activated-carbon') {
             _renderActivatedCarbon();
         } else {
@@ -33785,7 +33788,7 @@ var ProdEquipmentModule = (function() {
     function _renderLineTabs() {
         const el = document.getElementById('equipLineTabs');
         if (!el) return;
-        if (_mode === 'dashboard' || _mode === 'temperature' || _mode === 'illumination' || _mode === 'conveyor' || _mode === 'maintenance' || _mode === 'fproof' || _mode === 'airfilter' || _mode === 'supplyfilter' || _mode === 'dryerclean' || _mode === 'wastewater' || _mode === 'discharge' || _mode === 'activated-carbon') {
+        if (_mode === 'dashboard' || _mode === 'temperature' || _mode === 'illumination' || _mode === 'conveyor' || _mode === 'maintenance' || _mode === 'fproof' || _mode === 'airfilter' || _mode === 'supplyfilter' || _mode === 'dryerclean' || _mode === 'wastewater' || _mode === 'discharge' || _mode === 'env-calendar' || _mode === 'activated-carbon') {
             el.style.display = 'none';
             el.innerHTML = '';
             return;
@@ -43626,6 +43629,7 @@ var WastewaterModule = (function () {
     let _view  = 'daily';          // 'daily' | 'plan'
     let _month = '';               // 'YYYY-MM'
     let _editId = '';
+    let _pickDate = '';             // 달력에서 넘어온 신규 입력 날짜
     let _saving = false;
     let _shellEl = null;
 
@@ -43672,6 +43676,16 @@ var WastewaterModule = (function () {
         else _renderDaily(body);
     }
 
+    // 환경일지 달력에서 날짜를 지정해 들어온다: 기록이 있으면 수정, 없으면 그 날짜로 신규 입력
+    function _gotoDate(date) {
+        const rec = (Storage.getAll(ST_DAILY) || []).find(r => r && !r.kind && r.date === date);
+        _view = 'daily';
+        _month = date.slice(0, 7);
+        _editId = rec ? rec.id : '';
+        _pickDate = rec ? '' : date;
+        ProdEquipmentModule.switchMode('wastewater');
+    }
+
     function _setView(v) {
         _view = v;
         if (_shellEl) _renderShell(_shellEl);
@@ -43714,7 +43728,7 @@ var WastewaterModule = (function () {
         const range = _monthRange(_month);
         const rows = _dailyRows().filter(r => r.date >= range.from && r.date <= range.to);
         const editing = _editId ? (Storage.getAll(ST_DAILY) || []).find(r => r.id === _editId) : null;
-        const e = editing || { date: _today() };
+        const e = editing || { date: _pickDate || _today() };
         const names = _rawNames();
         const inp = 'class="form-input" style="padding:4px 6px;font-size:0.82rem;width:100%;min-width:0;"';
         const th = 'style="text-align:center;white-space:nowrap;border:1px solid var(--border-color);"';
@@ -43839,6 +43853,7 @@ var WastewaterModule = (function () {
         if (!v) return;
         _month = v;
         _editId = '';
+        _pickDate = '';
         if (_shellEl) _renderShell(_shellEl);
     }
     function _editDaily(id) {
@@ -43880,6 +43895,7 @@ var WastewaterModule = (function () {
             else await Storage.add(ST_DAILY, data);
             UIUtils.toast('운영일지가 저장되었습니다.', 'success');
             _editId = '';
+            _pickDate = '';
             _month = date.slice(0, 7);
             if (_shellEl) _renderShell(_shellEl);
         } catch (err) {
@@ -44187,7 +44203,7 @@ ${pages.join('\n')}
         _saveCell,
         _deleteCell,
         _addYear,
-        _setView, _onMonth, _saveRawName, _saveDaily, _editDaily, _cancelEdit, _deleteDaily, _openPrint, _doPrint,
+        _setView, _gotoDate, _onMonth, _saveRawName, _saveDaily, _editDaily, _cancelEdit, _deleteDaily, _openPrint, _doPrint,
         // 하위 호환
         openPlanModal: () => {},
         savePlan:      async () => {},
@@ -44328,7 +44344,7 @@ var DischargeFacilityModule = (function () {
 .dfs .date>span{display:flex;align-items:center;padding:0 12px;}
 .dfs .date .y{padding-left:24px;} .dfs .date .wd{background:#d9d9d9;padding:0 14px;font-weight:700;}
 .dfs .date .sp{flex:1;padding:0;}
-.dfs .date .wx{gap:6px;} .dfs .date .wx input{width:80px;}
+.dfs .date .wx{gap:6px;} .dfs .date .wx input{width:96px;}
 .dfs .h{font-size:12px;margin:10px 0 4px;} .dfs .sub{font-size:12px;margin:8px 0 3px;padding-left:6px;}
 .dfs .note{font-size:11px;font-weight:700;text-align:right;margin:3px 0 0;}
 .dfs .t1 td{height:34px;} .dfs .t1 tr.b td{background:#f2f2f2;} .dfs .t1 td.rm{font-weight:700;font-size:13px;}
@@ -44521,6 +44537,7 @@ var DischargeFacilityModule = (function () {
         return d;
     }
 
+    function _gotoDate(date) { _date = date; ProdEquipmentModule.switchMode('discharge'); }
     function _setDate(v) { _date = v || _today(); _loadDraft(); _paint(); _autoWeather(); }
     function _go(delta) { _date = _shift(_date, delta); _loadDraft(); _paint(); _autoWeather(); }
 
@@ -44732,7 +44749,209 @@ ${pages}
 
     return {
         render, _renderInTab,
-        _setDate, _go, _fetchWeather, _onStatus, _toggleAll, _addRepair, _delRepair, _save, _delete,
+        _setDate, _gotoDate, _go, _fetchWeather, _onStatus, _toggleAll, _addRepair, _delRepair, _save, _delete,
         _openMaster, _saveMaster, _openPrint, _doPrint
     };
+})();
+
+/**
+ * 환경일지 달력 (EnvCalendarModule)
+ * 대기(배출시설 및 방지시설 운영기록부) + 폐수(폐수배출시설 운영일지)를 월 달력 한 화면에서 관리
+ * 날짜 칸의 항목을 누르면 해당 일지의 그 날짜로 이동한다.
+ */
+var EnvCalendarModule = (function () {
+    const ST_AIR = DB.STORES.EQUIP_DISCHARGE_LOG;
+    const ST_WW  = DB.STORES.WASTEWATER_DAILY;
+    const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+    let _el = null;
+    let _month = '';
+
+    function _esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function _p2(n) { return String(n).padStart(2, '0'); }
+    function _today() {
+        const d = new Date();
+        return d.getFullYear() + '-' + _p2(d.getMonth() + 1) + '-' + _p2(d.getDate());
+    }
+    function _fmt(v) { return v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR'); }
+    function _shiftMonth(ym, delta) {
+        const p = ym.split('-').map(Number);
+        const d = new Date(p[0], p[1] - 1 + delta, 1);
+        return d.getFullYear() + '-' + _p2(d.getMonth() + 1);
+    }
+
+    function _maps() {
+        const air = {}, ww = {};
+        (Storage.getAll(ST_AIR) || []).forEach(r => { if (r && !r.kind && r.date) air[r.date] = r; });
+        (Storage.getAll(ST_WW) || []).forEach(r => { if (r && !r.kind && r.date) ww[r.date] = r; });
+        return { air: air, ww: ww };
+    }
+    function _opStatus(op) {
+        const r = (op && op.remark) || '';
+        if (r === '비가동' || r === '계획 비가동') return '비가동';
+        return r === '비정상' ? '비정상' : '정상';
+    }
+    function _airState(rec) {
+        const ops = rec.ops || [];
+        const off = ops.filter(o => _opStatus(o) === '비가동').length;
+        const bad = ops.filter(o => _opStatus(o) === '비정상').length;
+        const parts = [];
+        if (bad) parts.push('비정상 ' + bad);
+        if (off) parts.push(ops.length && off === ops.length ? '전체 비가동' : '비가동 ' + off);
+        return { cls: bad ? 'bad' : (off ? 'off' : 'ok'), text: parts.length ? parts.join(' · ') : '정상', bad: bad, off: off, all: !!(ops.length && off === ops.length) };
+    }
+
+    function render(container) { _renderInTab(container); }
+    function _renderInTab(el) {
+        _el = el;
+        if (!_month) _month = _today().slice(0, 7);
+        _paint();
+    }
+
+    function _css() {
+        return `
+.ecal{width:100%;}
+.ecal .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid #999;border-left:1px solid #999;}
+.ecal .hd{background:#d9d9d9;color:#000;font-weight:700;text-align:center;padding:6px 0;border-right:1px solid #999;border-bottom:1px solid #999;font-size:12px;}
+.ecal .hd.sun{color:#c00000;} .ecal .hd.sat{color:#1d4ed8;}
+.ecal .cell{min-height:104px;padding:4px 5px;border-right:1px solid #999;border-bottom:1px solid #999;display:flex;flex-direction:column;gap:3px;background:var(--ecal-bg,#fff);color:#000;font-size:11px;}
+.ecal .cell.blank{background:#f0f0f0;}
+.ecal .cell.today{outline:2px solid #2563eb;outline-offset:-2px;}
+.ecal .dn{font-weight:700;font-size:13px;display:flex;justify-content:space-between;align-items:center;}
+.ecal .dn.sun{color:#c00000;} .ecal .dn.sat{color:#1d4ed8;}
+.ecal .wx{font-weight:400;font-size:10px;color:#555;}
+.ecal .chip{display:block;width:100%;text-align:left;border:1px solid transparent;border-radius:4px;padding:2px 5px;font-size:11px;line-height:1.3;font-family:inherit;white-space:normal;}
+.ecal button.chip{cursor:pointer;}
+.ecal .chip b{font-weight:700;margin-right:3px;}
+.ecal .ok{background:#dcfce7;border-color:#86efac;color:#14532d;}
+.ecal .bad{background:#fee2e2;border-color:#fca5a5;color:#7f1d1d;}
+.ecal .off{background:#e5e7eb;border-color:#9ca3af;color:#374151;}
+.ecal .miss{background:#fff;border:1px dashed #d97706;color:#b45309;}
+.ecal .wok{background:#dbeafe;border-color:#93c5fd;color:#1e3a8a;}
+.ecal .dim{opacity:.55;}
+`;
+    }
+
+    function _calendarHtml(m, interactive) {
+        const p = m.split('-').map(Number);
+        const y = p[0], mo = p[1];
+        const dim = new Date(y, mo, 0).getDate();
+        const startDow = new Date(y, mo - 1, 1).getDay();
+        const maps = _maps();
+        const today = _today();
+        let cells = '';
+        for (let i = 0; i < startDow; i++) cells += '<div class="cell blank"></div>';
+        for (let d = 1; d <= dim; d++) {
+            const date = y + '-' + _p2(mo) + '-' + _p2(d);
+            const dow = (startDow + d - 1) % 7;
+            const wk = dow === 0 ? 'sun' : (dow === 6 ? 'sat' : '');
+            const future = date > today;
+            const a = maps.air[date], w = maps.ww[date];
+            const chip = (kind, cls, label, text) => interactive
+                ? `<button type="button" class="chip ${cls}" onclick="EnvCalendarModule._open('${kind}','${date}')"><b>${label}</b>${_esc(text)}</button>`
+                : `<span class="chip ${cls}"><b>${label}</b>${_esc(text)}</span>`;
+            let airChip = '', wwChip = '';
+            if (a) { const st = _airState(a); airChip = chip('air', st.cls, '대기', st.text); }
+            else if (!future) airChip = chip('air', 'miss' + (dow === 0 || dow === 6 ? ' dim' : ''), '대기', '미작성');
+            else if (interactive) airChip = chip('air', 'miss dim', '대기', '—');
+            if (w) wwChip = chip('ww', 'wok', '폐수', '작성' + (w.wasteGen != null ? ' · 발생 ' + _fmt(w.wasteGen) + 'L' : ''));
+            else if (!future) wwChip = chip('ww', 'miss' + (dow === 0 || dow === 6 ? ' dim' : ''), '폐수', '미작성');
+            else if (interactive) wwChip = chip('ww', 'miss dim', '폐수', '—');
+            const wx = a && (a.weather || a.temp) ? `<span class="wx">${_esc(a.weather || '')} ${_esc(a.temp || '')}</span>` : '';
+            cells += `<div class="cell${date === today ? ' today' : ''}"><div class="dn ${wk}"><span>${d}</span>${wx}</div>${airChip}${wwChip}</div>`;
+        }
+        const tail = (7 - ((startDow + dim) % 7)) % 7;
+        for (let i = 0; i < tail; i++) cells += '<div class="cell blank"></div>';
+        const heads = WEEK.map((w, i) => `<div class="hd ${i === 0 ? 'sun' : (i === 6 ? 'sat' : '')}">${w}</div>`).join('');
+        return `<div class="ecal"><div class="grid">${heads}${cells}</div></div>`;
+    }
+
+    function _summary(m) {
+        const p = m.split('-').map(Number);
+        const dim = new Date(p[0], p[1], 0).getDate();
+        const maps = _maps();
+        const today = _today();
+        let due = 0, airDone = 0, wwDone = 0, bad = 0, offDays = 0, partOff = 0, gen = 0;
+        for (let d = 1; d <= dim; d++) {
+            const date = m + '-' + _p2(d);
+            if (date <= today) due++;
+            const a = maps.air[date], w = maps.ww[date];
+            if (a) { airDone++; const st = _airState(a); if (st.bad) bad++; if (st.all) offDays++; else if (st.off) partOff++; }
+            if (w) { wwDone++; gen += Number(w.wasteGen) || 0; }
+        }
+        return { due: due, airDone: airDone, wwDone: wwDone, bad: bad, offDays: offDays, partOff: partOff, gen: gen };
+    }
+
+    function _paint() {
+        if (!_el) return;
+        const s = _summary(_month);
+        const stat = (label, val, color) => `<div style="flex:1;min-width:130px;padding:10px 14px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);">
+            <div style="font-size:0.75rem;color:var(--text-secondary);">${label}</div><div style="font-size:1.15rem;font-weight:700;${color ? 'color:' + color + ';' : ''}">${val}</div></div>`;
+        _el.innerHTML = `
+        <style>${_css()}</style>
+        <div class="fade-in-up">
+            <div class="page-header" style="margin-bottom:12px;">
+                <div class="page-header-left">
+                    <h3 style="margin:0;font-size:1.1rem;">환경일지 달력</h3>
+                    <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">대기(배출시설 및 방지시설 운영기록부)와 폐수(폐수배출시설 운영일지)를 한 달 단위로 확인합니다. 항목을 누르면 해당 일지의 그 날짜로 이동합니다.</p>
+                </div>
+                <div class="page-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button class="btn btn-sm btn-outline" onclick="EnvCalendarModule._go(-1)">◀ 이전달</button>
+                    <input type="month" class="form-input" value="${_month}" style="width:150px;" onchange="EnvCalendarModule._setMonth(this.value)">
+                    <button class="btn btn-sm btn-outline" onclick="EnvCalendarModule._go(1)">다음달 ▶</button>
+                    <button class="btn btn-sm btn-outline" onclick="EnvCalendarModule._setMonth('')">이번달</button>
+                    <button class="btn btn-sm btn-outline" onclick="EnvCalendarModule._print()">
+                        <span class="material-symbols-outlined" style="font-size:16px;">print</span> 현황 인쇄
+                    </button>
+                </div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                ${stat('대기 일지 작성', s.airDone + ' / ' + s.due + '일', s.airDone < s.due ? '#d97706' : '')}
+                ${stat('폐수 일지 작성', s.wwDone + ' / ' + s.due + '일', s.wwDone < s.due ? '#d97706' : '')}
+                ${stat('비정상 발생일', s.bad + '일', s.bad ? '#dc2626' : '')}
+                ${stat('비가동일 (전체 / 일부)', s.offDays + ' / ' + s.partOff + '일', '')}
+                ${stat('폐수 발생량 합계', _fmt(s.gen) + ' L', '')}
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:0.78rem;margin-bottom:8px;color:var(--text-secondary);">
+                <span>범례:</span><span style="color:#16a34a;">■ 정상</span><span style="color:#dc2626;">■ 비정상</span><span style="color:#6b7280;">■ 비가동</span><span style="color:#2563eb;">■ 폐수 작성</span><span style="color:#d97706;">□ 미작성</span>
+            </div>
+            <div style="overflow-x:auto;">${_calendarHtml(_month, true)}</div>
+        </div>`;
+    }
+
+    function _setMonth(v) { _month = v || _today().slice(0, 7); _paint(); }
+    function _go(delta) { _month = _shiftMonth(_month, delta); _paint(); }
+
+    function _open(kind, date) {
+        if (kind === 'air') DischargeFacilityModule._gotoDate(date);
+        else WastewaterModule._gotoDate(date);
+    }
+
+    function _print() {
+        const s = _summary(_month);
+        const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>환경일지 현황 ${_month}</title>
+<style>
+@page { size: landscape; margin: 10mm; }
+body { margin:0; font-family:'Malgun Gothic','맑은 고딕',sans-serif; color:#000; }
+h1 { text-align:center; font-size:20pt; margin:0 0 4px; letter-spacing:3px; }
+.sub { text-align:center; font-size:10pt; margin-bottom:8px; }
+.sum { font-size:10pt; margin-bottom:6px; display:flex; gap:18px; flex-wrap:wrap; }
+${_css()}
+.ecal .cell { min-height:24mm; }
+</style></head><body>
+<h1>환경일지 월 현황 (${_month})</h1>
+<div class="sub">대기 : 배출시설 및 방지시설 운영기록부 / 폐수 : 폐수배출시설 운영일지</div>
+<div class="sum"><span>대기 작성 ${s.airDone}/${s.due}일</span><span>폐수 작성 ${s.wwDone}/${s.due}일</span><span>비정상 ${s.bad}일</span><span>비가동 전체 ${s.offDays}일 · 일부 ${s.partOff}일</span><span>폐수 발생량 합계 ${_fmt(s.gen)} L</span></div>
+${_calendarHtml(_month, false)}
+<scr` + `ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr` + `ipt>
+</body></html>`;
+        const w = window.open('', '_blank');
+        if (!w) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도하세요.', 'error'); return; }
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+    }
+
+    return { render, _renderInTab, _setMonth, _go, _open, _print };
 })();
