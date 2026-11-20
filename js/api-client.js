@@ -138,6 +138,11 @@ const ApiClient = (function() {
     return result;
   }
 
+  // 기상청 날씨/기온 (서버 프록시)
+  async function getWeather(date) {
+    return request('GET', `/api/weather?date=${encodeURIComponent(date)}`, undefined, 15000);
+  }
+
   // 설정 조회
   async function getConfig(key) {
     return request('GET', `/api/config/${key}`);
@@ -357,7 +362,7 @@ const ApiClient = (function() {
   function getBase() { return getApiBase(); }
 
   return {
-    init, getAll, getDashboardSummary, save, saveAll, remove, getConfig, setConfig,
+    init, getAll, getDashboardSummary, getWeather, save, saveAll, remove, getConfig, setConfig,
     getBackupConfig, saveBackupConfig, listBackups, createBackup,
     cleanupBackups, deleteBackup, backupDownloadUrl, restoreBackup,
     getNasConfig, saveNasConfig,

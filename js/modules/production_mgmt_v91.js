@@ -44340,6 +44340,7 @@ var DischargeFacilityModule = (function () {
 .dfs input{font:inherit;color:#000;width:100%;min-width:0;border:1px solid #bbb;background:#fffbe6;padding:3px 4px;text-align:center;border-radius:2px;}
 .dfs input[type=time]{width:92px;}
 .dfs .t3 input{text-align:left;}
+.dfs .wxbtn{border:1px solid #888;background:#eef3ff;color:#000;border-radius:3px;padding:3px 7px;font-size:10px;cursor:pointer;white-space:nowrap;}
 .dfs select{font:inherit;font-weight:700;width:100%;min-width:0;border:1px solid #bbb;background:#fffbe6;padding:3px 4px;border-radius:2px;text-align:center;text-align-last:center;}
 .dfs .x{border:0;background:transparent;color:#c00;cursor:pointer;font-weight:700;width:auto;}
 `;
@@ -44416,7 +44417,7 @@ var DischargeFacilityModule = (function () {
     <span class="y">${pt.y} 년</span><span class="sp"></span><span>${pt.m} 월</span><span class="sp"></span><span>${pt.d} 일</span>
     <span class="wd">${pt.wd}</span><span class="sp"></span>
     <span class="wx">날씨 : ${val('dfWeather', d.weather)}</span>
-    <span class="wx">온도 : ${val('dfTemp', d.temp)}</span>
+    <span class="wx">온도 : ${val('dfTemp', d.temp)}${E ? '<button type="button" class="wxbtn" title="기상청 날씨·기온 불러오기" onclick="DischargeFacilityModule._fetchWeather(false)">☁ 불러오기</button>' : ''}</span>
   </div>
   <div class="h">1.&nbsp; 배출구별&nbsp; 주요배출시설&nbsp; 및&nbsp; 방지시설&nbsp; 가동(조업)시간</div>
   <table class="t1">
@@ -44451,6 +44452,7 @@ var DischargeFacilityModule = (function () {
         if (!_date) _date = _today();
         _loadDraft();
         _paint();
+        _autoWeather();
     }
 
     function _paint() {
@@ -44519,8 +44521,41 @@ var DischargeFacilityModule = (function () {
         return d;
     }
 
-    function _setDate(v) { _date = v || _today(); _loadDraft(); _paint(); }
-    function _go(delta) { _date = _shift(_date, delta); _loadDraft(); _paint(); }
+    function _setDate(v) { _date = v || _today(); _loadDraft(); _paint(); _autoWeather(); }
+    function _go(delta) { _date = _shift(_date, delta); _loadDraft(); _paint(); _autoWeather(); }
+
+    // ── 기상청 날씨/기온 ─────────────────────────────────────
+    let _wxBusy = false;
+    function _autoWeather() {
+        // 날씨·온도가 모두 비어 있는 오늘/지난 날짜만 조용히 채운다 (직접 입력한 값은 덮어쓰지 않음)
+        if (_date <= _today() && _draft && !_draft.weather && !_draft.temp) _fetchWeather(true);
+    }
+    async function _fetchWeather(silent) {
+        if (_wxBusy) return;
+        const date = _date;
+        if (date > _today()) { if (!silent) UIUtils.toast('미래 날짜의 날씨는 불러올 수 없습니다.', 'warning'); return; }
+        _wxBusy = true;
+        try {
+            const r = await ApiClient.getWeather(date);
+            if (date !== _date || !document.getElementById('dfSheetWrap')) return;   // 그사이 날짜/화면이 바뀜
+            const cur = _collect();
+            if (silent) {
+                if (!cur.weather && r.weather) cur.weather = r.weather;
+                if (!cur.temp && r.temp) cur.temp = r.temp;
+            } else {
+                if (r.weather) cur.weather = r.weather;
+                if (r.temp) cur.temp = r.temp;
+            }
+            _draft = cur;
+            _paint();
+            if (!silent) UIUtils.toast('기상청 정보를 불러왔습니다. (' + (r.source || '') + ')', 'success');
+        } catch (err) {
+            if (silent) console.warn('[DischargeFacilityModule] 날씨 자동 조회 실패:', err && err.message);
+            else UIUtils.toast('기상청 정보를 불러오지 못했습니다: ' + ((err && err.message) || err), 'error');
+        } finally {
+            _wxBusy = false;
+        }
+    }
 
     // 설비(행)별 구분 변경: 비가동 → 가동시간 0, 해제 → 기본 시간 복원
     function _onStatus(i, val) {
@@ -44697,7 +44732,7 @@ ${pages}
 
     return {
         render, _renderInTab,
-        _setDate, _go, _onStatus, _toggleAll, _addRepair, _delRepair, _save, _delete,
+        _setDate, _go, _fetchWeather, _onStatus, _toggleAll, _addRepair, _delRepair, _save, _delete,
         _openMaster, _saveMaster, _openPrint, _doPrint
     };
 })();

@@ -1160,6 +1160,9 @@ app.delete('/api/photos', async (req, res) => {
 // 알림톡 라우트
 require('./notify-routes')(app, function() { return pool; });
 
+// 기상청 날씨 라우트 (운영기록부 날씨/온도 자동 입력)
+require('./weather-routes')(app);
+
 // ?쒕쾭 ?쒖옉
 initDB().then(() => {
   startBackupScheduler();
