@@ -1118,9 +1118,11 @@ var SalesDeliveryPlanModule = (function() {
         let balance = 0;
         let hasData = false;
         wh.items.forEach(e => {
-            if (_norm(e.part) !== _norm(item.partName)) return;
-            if (item.carModel && e.car && !_sameCarModel(e.car, item.carModel)) return;
-            if (rowColor && strip(e.color) !== rowColor) return;
+            // 창고 화면이 보여주는 제품 마스터 기준 이름(별칭·표기 차이 보정 후)으로 비교한다.
+            if (_norm(e.masterPart || e.part) !== _norm(item.partName)) return;
+            const eCar = e.masterCar || e.car;
+            if (item.carModel && eCar && !_sameCarModel(eCar, item.carModel)) return;
+            if (rowColor && strip(e.masterColor || e.color) !== rowColor) return;
             balance += e.qty;
             hasData = true;
         });

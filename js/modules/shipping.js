@@ -5205,18 +5205,138 @@ const ProductWarehouseModule = (function() {
         };
     }
 
+    // 재고 기록(차종/품명/컬러) → 제품 마스터 품목 찾기. 창고 화면과 영업관리가 같은 기준을 쓰도록 공용화.
+    function _pwProductResolver() {
+        const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
+    // 공백/줄바꿈 표기 차이로 제품마스터 매칭이 실패해 품목구분(양산/A-S/개발) 판정이
+    // 틀어지는 사례가 있어 정규화 비교 + 컬러 불일치 시 차종·품명만으로 재시도한다.
+    const _normKey = s => String(s || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const _normCarKey = s => _normKey(s).toUpperCase().replace(/[\s_-]/g, '');
+    const _partTokens = s => new Set(
+        _normKey(s).toUpperCase()
+            .replace(/\[[^\]]*\]/g, m => ' ' + m.slice(1, -1) + ' ')
+            .replace(/[-_/.,()]/g, ' ')
+            .split(/\s+/)
+            .map(t => t === 'BK' ? 'BLACK' : (t === 'GY' ? 'GRAY' : t))
+            .filter(t => t && !['일흥', '알리'].includes(t))
+    );
+    const _partCandidates = (car, part) => {
+        const raw = _normKey(part);
+        const forms = [
+            _normKey(car),
+            _normKey(car).replace(/\s+/g, '-'),
+            _normKey(car).replace(/[\s_-]/g, '')
+        ].filter(Boolean);
+        const candidates = [raw];
+        forms.forEach(form => {
+            const upperRaw = raw.toUpperCase();
+            const upperForm = form.toUpperCase();
+            if (upperRaw.startsWith(upperForm + ' ')
+                || upperRaw.startsWith(upperForm + '-')
+                || upperRaw.startsWith(upperForm + '_')) {
+                candidates.push(raw.slice(form.length).replace(/^[\s_-]+/, ''));
+            }
+        });
+        return [...new Set(candidates.filter(Boolean))];
+    };
+    const injectionMaterials = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
+    const _findProduct = i => {
+        const car = _normKey(i.car), part = _normKey(i.part), color = _normKey(i.color);
+        const partCandidates = _partCandidates(car, part);
+        const exact = products.find(p =>
+            _normCarKey(p.carModel) === _normCarKey(car) &&
+            partCandidates.includes(_normKey(p.partName)) && _normKey(p.color) === color
+        );
+        if (exact) return exact;
+        // 컬러 표기가 다르거나 비어 있어도 차종+품명이 일치하면 그 품목의 구분을 그대로 사용
+        const sameName = products.find(p =>
+            _normCarKey(p.carModel) === _normCarKey(car) && partCandidates.includes(_normKey(p.partName))
+        );
+        if (sameName) return sameName;
+
+        // 사출자재 기초정보의 생산품명/생산품명2는 같은 사출품의 제품 마스터 대체명이다.
+        // 재고에는 이 대체명이 저장될 수 있으므로 연결된 제품이 있으면 정상 기초정보로 인정한다.
+        const aliasMaterial = injectionMaterials.find(m =>
+            _normCarKey(m.carModel) === _normCarKey(car) &&
+            partCandidates.some(candidate =>
+                [_normKey(m.mfgProductName), _normKey(m.mfgProductName2)].filter(Boolean).includes(candidate)
+            )
+        );
+        if (aliasMaterial) {
+            const aliases = new Set([
+                _normKey(aliasMaterial.mfgProductName),
+                _normKey(aliasMaterial.mfgProductName2)
+            ].filter(Boolean));
+            const aliasProduct = products.find(p =>
+                _normCarKey(p.carModel) === _normCarKey(car) && aliases.has(_normKey(p.partName))
+            );
+            if (aliasProduct) return aliasProduct;
+        }
+
+        // 창고 품명과 제품 품명이 단어 순서·거래처 표기만 다른 경우의 최종 보정
+        // (예: "KNOB [LED] BLACK" ↔ "KNOB BLACK [LED]-일흥").
+        const stockTokenSets = partCandidates.map(_partTokens).filter(tokens => tokens.size);
+        if (!stockTokenSets.length) return null;
+        return products.find(p => {
+            if (_normCarKey(p.carModel) !== _normCarKey(car)) return false;
+            if (color && _normKey(p.color) && _normKey(p.color) !== color) return false;
+            const masterTokens = _partTokens(p.partName);
+            return stockTokenSets.some(stockTokens =>
+                [...stockTokens].every(token => masterTokens.has(token))
+            );
+        }) || aliasMaterial || null;
+    };
+        return { normKey: _normKey, findProduct: _findProduct, products };
+    }
+
     // 제품 창고 화면과 동일한 기준(차종+품명+정규화 컬러)으로 집계한 재고 목록.
     // 영업관리 등 다른 화면이 "완제품 재고"를 창고 화면과 똑같이 보여주기 위해 사용한다.
     // 반환: { items: [{car, part, color, qty}], canonColor(car, color, part) }
     function getStockItems() {
         const canon = _pwColorCanonMap();
+        const resolver = _pwProductResolver();
+        const nk = resolver.normKey;
+        // 같은 차종+품명의 마스터 품목이 하나뿐이면 컬러 표기(예: CLEAR ↔ 투명)가 달라도 그 품목으로 본다.
+        const colorsByPart = {};
+        resolver.products.forEach(p => {
+            const k = nk(p.carModel).toUpperCase() + '||' + nk(p.partName).toUpperCase();
+            (colorsByPart[k] = colorsByPart[k] || []).push(p);
+        });
+        const memo = {};
         const map = {};
         (Storage.getAll(STORE) || []).forEach(d => {
             const car = d.carModel || '';
             const part = d.partName || '미분류';
             const color = canon(car, d.color, part);
             const key = `${car}||${part}||${color}`;
-            if (!map[key]) map[key] = { car, part, color, qty: 0 };
+            if (!map[key]) {
+                // 창고 화면이 표시용으로 쓰는 제품 마스터 품목(정식 품명)을 같은 방식으로 찾는다.
+                let master = memo[key];
+                if (master === undefined) {
+                    const found = resolver.findProduct({ car, part, color });
+                    master = (found && resolver.products.indexOf(found) >= 0) ? found : null;
+                    if (!master) {
+                        // 컬러 표기만 다른 경우(예: CLEAR ↔ 투명): 대소문자·공백 무시 차종+품명이 하나뿐이면 그 품목으로 본다.
+                        const ck2 = nk(car).toUpperCase().replace(/[\s_-]/g, '');
+                        const pn2 = nk(part).toUpperCase();
+                        const cand = resolver.products.filter(p =>
+                            nk(p.carModel).toUpperCase().replace(/[\s_-]/g, '') === ck2 && nk(p.partName).toUpperCase() === pn2);
+                        if (cand.length === 1) master = cand[0];
+                    }
+                    memo[key] = master;
+                }
+                let mColor = color;
+                if (master) {
+                    const same = colorsByPart[nk(master.carModel).toUpperCase() + '||' + nk(master.partName).toUpperCase()] || [];
+                    if (same.length === 1) mColor = master.color || color;
+                }
+                map[key] = {
+                    car, part, color, qty: 0,
+                    masterCar: master ? master.carModel || car : car,
+                    masterPart: master ? master.partName || part : part,
+                    masterColor: mColor
+                };
+            }
             const qty = Number(d.quantity) || 0;
             map[key].qty += d.type === '출고' ? -qty : qty;
         });
@@ -5314,84 +5434,7 @@ const ProductWarehouseModule = (function() {
             if (t === '개발품') return 2;
             return 3;
         };
-        // 공백/줄바꿈 표기 차이로 제품마스터 매칭이 실패해 품목구분(양산/A-S/개발) 판정이
-        // 틀어지는 사례가 있어 정규화 비교 + 컬러 불일치 시 차종·품명만으로 재시도한다.
-        const _normKey = s => String(s || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
-        const _normCarKey = s => _normKey(s).toUpperCase().replace(/[\s_-]/g, '');
-        const _partTokens = s => new Set(
-            _normKey(s).toUpperCase()
-                .replace(/\[[^\]]*\]/g, m => ' ' + m.slice(1, -1) + ' ')
-                .replace(/[-_/.,()]/g, ' ')
-                .split(/\s+/)
-                .map(t => t === 'BK' ? 'BLACK' : (t === 'GY' ? 'GRAY' : t))
-                .filter(t => t && !['일흥', '알리'].includes(t))
-        );
-        const _partCandidates = (car, part) => {
-            const raw = _normKey(part);
-            const forms = [
-                _normKey(car),
-                _normKey(car).replace(/\s+/g, '-'),
-                _normKey(car).replace(/[\s_-]/g, '')
-            ].filter(Boolean);
-            const candidates = [raw];
-            forms.forEach(form => {
-                const upperRaw = raw.toUpperCase();
-                const upperForm = form.toUpperCase();
-                if (upperRaw.startsWith(upperForm + ' ')
-                    || upperRaw.startsWith(upperForm + '-')
-                    || upperRaw.startsWith(upperForm + '_')) {
-                    candidates.push(raw.slice(form.length).replace(/^[\s_-]+/, ''));
-                }
-            });
-            return [...new Set(candidates.filter(Boolean))];
-        };
-        const injectionMaterials = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
-        const _findProduct = i => {
-            const car = _normKey(i.car), part = _normKey(i.part), color = _normKey(i.color);
-            const partCandidates = _partCandidates(car, part);
-            const exact = products.find(p =>
-                _normCarKey(p.carModel) === _normCarKey(car) &&
-                partCandidates.includes(_normKey(p.partName)) && _normKey(p.color) === color
-            );
-            if (exact) return exact;
-            // 컬러 표기가 다르거나 비어 있어도 차종+품명이 일치하면 그 품목의 구분을 그대로 사용
-            const sameName = products.find(p =>
-                _normCarKey(p.carModel) === _normCarKey(car) && partCandidates.includes(_normKey(p.partName))
-            );
-            if (sameName) return sameName;
-
-            // 사출자재 기초정보의 생산품명/생산품명2는 같은 사출품의 제품 마스터 대체명이다.
-            // 재고에는 이 대체명이 저장될 수 있으므로 연결된 제품이 있으면 정상 기초정보로 인정한다.
-            const aliasMaterial = injectionMaterials.find(m =>
-                _normCarKey(m.carModel) === _normCarKey(car) &&
-                partCandidates.some(candidate =>
-                    [_normKey(m.mfgProductName), _normKey(m.mfgProductName2)].filter(Boolean).includes(candidate)
-                )
-            );
-            if (aliasMaterial) {
-                const aliases = new Set([
-                    _normKey(aliasMaterial.mfgProductName),
-                    _normKey(aliasMaterial.mfgProductName2)
-                ].filter(Boolean));
-                const aliasProduct = products.find(p =>
-                    _normCarKey(p.carModel) === _normCarKey(car) && aliases.has(_normKey(p.partName))
-                );
-                if (aliasProduct) return aliasProduct;
-            }
-
-            // 창고 품명과 제품 품명이 단어 순서·거래처 표기만 다른 경우의 최종 보정
-            // (예: "KNOB [LED] BLACK" ↔ "KNOB BLACK [LED]-일흥").
-            const stockTokenSets = partCandidates.map(_partTokens).filter(tokens => tokens.size);
-            if (!stockTokenSets.length) return null;
-            return products.find(p => {
-                if (_normCarKey(p.carModel) !== _normCarKey(car)) return false;
-                if (color && _normKey(p.color) && _normKey(p.color) !== color) return false;
-                const masterTokens = _partTokens(p.partName);
-                return stockTokenSets.some(stockTokens =>
-                    [...stockTokens].every(token => masterTokens.has(token))
-                );
-            }) || aliasMaterial || null;
-        };
+        const { normKey: _normKey, findProduct: _findProduct } = _pwProductResolver();
         // 제품마스터에 품명이 없을 때(재고실사 붙여넣기 등으로 마스터와 다른 품명이 들어온 경우)
         // 같은 차종의 마스터 품목구분이 한 가지뿐이면 그 구분을 따른다. (예: A3 은 전부 A/S품)
         const _carOnlyType = {};
