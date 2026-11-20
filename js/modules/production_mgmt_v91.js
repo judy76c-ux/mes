@@ -44254,6 +44254,17 @@ var DischargeFacilityModule = (function () {
         return { y: p[0], m: p[1], d: p[2], wd: WEEK[new Date(p[0], p[1] - 1, p[2]).getDay()] + ' 요일' };
     }
     function _clone(o) { return JSON.parse(JSON.stringify(o)); }
+    const STATUS = ['정상', '비정상', '비가동'];
+    // 구분 판정 (이전 버전의 '계획 비가동' 기록도 비가동으로 취급)
+    function _status(op) {
+        const r = (op && op.remark) || '';
+        if (r === '비가동' || r === '계획 비가동') return '비가동';
+        return r === '비정상' ? '비정상' : '정상';
+    }
+    function _defTime(i, key) {
+        const o = _master().outlets[i] || {};
+        return o[key] || '';
+    }
 
     function _all() { return Storage.getAll(ST) || []; }
     function _masterRec() { return _all().find(r => r && r.kind === 'master'); }
@@ -44280,7 +44291,8 @@ var DischargeFacilityModule = (function () {
         const prev = _prevRec(date);
         const ops = m.outlets.map((o, i) => {
             const p = prev && prev.ops && prev.ops[i];
-            return { start: (p && p.start) || o.start || '', end: (p && p.end) || o.end || '', remark: '정상' };
+            const off = p && _status(p) === '비가동';   // 전날이 비가동(0)이면 기본 시간으로
+            return { start: (!off && p && p.start) || o.start || '', end: (!off && p && p.end) || o.end || '', remark: '정상' };
         });
         const pc = (prev && prev.chem) || {};
         return {
@@ -44328,6 +44340,7 @@ var DischargeFacilityModule = (function () {
 .dfs input{font:inherit;color:#000;width:100%;min-width:0;border:1px solid #bbb;background:#fffbe6;padding:3px 4px;text-align:center;border-radius:2px;}
 .dfs input[type=time]{width:92px;}
 .dfs .t3 input{text-align:left;}
+.dfs select{font:inherit;font-weight:700;width:100%;min-width:0;border:1px solid #bbb;background:#fffbe6;padding:3px 4px;border-radius:2px;text-align:center;text-align-last:center;}
 .dfs .x{border:0;background:transparent;color:#c00;cursor:pointer;font-weight:700;width:auto;}
 `;
     }
@@ -44341,13 +44354,20 @@ var DischargeFacilityModule = (function () {
         // 1. 가동시간
         const t1 = m.outlets.map((o, i) => {
             const op = (d.ops && d.ops[i]) || {};
-            const time = E
+            const st = _status(op);
+            const time = st === '비가동'
+                ? `<div style="display:flex;justify-content:space-around;font-weight:700;"><span>0</span><span>~</span><span>0</span></div>`
+                : E
                 ? `<div style="display:flex;align-items:center;justify-content:center;gap:6px;">${val('dfStart' + i, op.start, '', 'time')}<span>~</span>${val('dfEnd' + i, op.end, '', 'time')}</div>`
                 : `<div style="display:flex;justify-content:space-around;"><span>${_esc(op.start)}</span><span>~</span><span>${_esc(op.end)}</span></div>`;
+            const color = st === '비정상' ? '#c00000' : (st === '비가동' ? '#555' : '#000');
+            const remark = E
+                ? `<select id="dfRemark${i}" onchange="DischargeFacilityModule._onStatus(${i},this.value)" style="color:${color};">${STATUS.map(x => `<option value="${x}"${x === st ? ' selected' : ''}>${x}</option>`).join('')}</select>`
+                : `<span style="color:${color};">${st}</span>`;
             return `<tr${i >= 4 ? ' class="b"' : ''}>
                 <td>${i + 1}</td><td>${_ml(o.name)}</td><td>${time}</td>
                 <td>${_esc(o.cap)}</td><td>${_esc(o.qty)}</td>
-                <td class="rm">${E ? val('dfRemark' + i, op.remark) : _esc(op.remark)}</td></tr>`;
+                <td class="rm">${remark}</td></tr>`;
         }).join('');
 
         // 2-가. 방지시설 운전사항
@@ -44436,6 +44456,7 @@ var DischargeFacilityModule = (function () {
     function _paint() {
         if (!_el) return;
         const exists = !!_recFor(_date);
+        const allOff = !!(_draft.ops && _draft.ops.length && _draft.ops.every(op => _status(op) === '비가동'));
         _el.innerHTML = `
         <style>${_css()}</style>
         <div class="fade-in-up">
@@ -44458,6 +44479,13 @@ var DischargeFacilityModule = (function () {
                     </button>
                 </div>
             </div>
+            <div style="max-width:780px;margin:0 auto 10px;padding:10px 14px;border:1px solid var(--border-color);border-radius:8px;background:${allOff ? 'rgba(245,158,11,0.15)' : 'var(--bg-secondary)'};display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+                    <input type="checkbox" ${allOff ? 'checked' : ''} onchange="DischargeFacilityModule._toggleAll(this.checked)" style="width:18px;height:18px;">
+                    전체 설비 비가동 (계획 비가동일)
+                </label>
+                <span style="font-size:0.78rem;color:var(--text-secondary);">일부 설비만 멈춘 경우에는 아래 표 비고의 구분(정상 / 비정상 / 비가동)을 설비별로 선택하세요. 비가동을 고르면 가동시간이 0으로 기록됩니다.</span>
+            </div>
             <div id="dfSheetWrap">${_sheet(_draft, _master(), true)}</div>
             <div style="max-width:780px;margin:10px auto 0;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;">
                 <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._addRepair()">+ 보수사항 행 추가</button>
@@ -44474,7 +44502,12 @@ var DischargeFacilityModule = (function () {
         const g = id => ((document.getElementById(id) || {}).value || '').trim();
         const d = {
             date: _date, confirm: g('dfConfirm'), weather: g('dfWeather'), temp: g('dfTemp'),
-            ops: m.outlets.map((o, i) => ({ start: g('dfStart' + i), end: g('dfEnd' + i), remark: g('dfRemark' + i) })),
+            ops: m.outlets.map((o, i) => {
+                const old = (_draft && _draft.ops && _draft.ops[i]) || {};
+                const off = _status(old) === '비가동';     // 비가동 행은 시간 입력칸이 없다
+                const remark = g('dfRemark' + i) || _status(old);
+                return { start: off ? '0' : g('dfStart' + i), end: off ? '0' : g('dfEnd' + i), remark: remark };
+            }),
             power: { A: g('dfPowerA'), B: g('dfPowerB') },
             chem: { A: { name: g('dfChemNameA'), amount: g('dfChemAmtA') }, B: { name: g('dfChemNameB'), amount: g('dfChemAmtB') } },
             repairs: []
@@ -44488,6 +44521,33 @@ var DischargeFacilityModule = (function () {
 
     function _setDate(v) { _date = v || _today(); _loadDraft(); _paint(); }
     function _go(delta) { _date = _shift(_date, delta); _loadDraft(); _paint(); }
+
+    // 설비(행)별 구분 변경: 비가동 → 가동시간 0, 해제 → 기본 시간 복원
+    function _onStatus(i, val) {
+        const keep = _collect();               // 변경 전 상태 기준으로 입력값 보존
+        const op = keep.ops[i];
+        const wasOff = _status(_draft.ops[i]) === '비가동';
+        op.remark = val;
+        if (val === '비가동') { op.start = '0'; op.end = '0'; }
+        else if (wasOff) { op.start = _defTime(i, 'start'); op.end = _defTime(i, 'end'); }
+        _draft = keep;
+        _paint();
+    }
+
+    // 전체 설비 일괄 비가동(계획 비가동일) 바로가기
+    function _toggleAll(on) {
+        const keep = _collect();
+        keep.ops.forEach((op, i) => {
+            const wasOff = _status(_draft.ops[i]) === '비가동';
+            if (on) { op.remark = '비가동'; op.start = '0'; op.end = '0'; }
+            else {
+                op.remark = '정상';
+                if (wasOff) { op.start = _defTime(i, 'start'); op.end = _defTime(i, 'end'); }
+            }
+        });
+        _draft = keep;
+        _paint();
+    }
 
     function _addRepair() {
         _draft = _collect();
@@ -44637,7 +44697,7 @@ ${pages}
 
     return {
         render, _renderInTab,
-        _setDate, _go, _addRepair, _delRepair, _save, _delete,
+        _setDate, _go, _onStatus, _toggleAll, _addRepair, _delRepair, _save, _delete,
         _openMaster, _saveMaster, _openPrint, _doPrint
     };
 })();
