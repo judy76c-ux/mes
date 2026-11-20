@@ -1981,7 +1981,8 @@ const ProductionPlanModule = (function() {
     // - 완료: 도장 작업실적이 없으면 아직 재고가 차감되지 않은 것이므로 예약으로 포함
     // - 창고 생산출고(도장 실적 미연동) 분은 예약에서 차감
     // 반환: { pending(대기+미실적완료), inProgress(진행) }
-    function _calcInjPlanReserved(injPartName, excludePlanId, carModel, injColor, includeCurrentForm = true) {
+    // options.maxDate(YYYY-MM-DD): 이 날짜까지(당일·지연)의 대기/진행 계획만 예약으로 집계한다. 날짜가 비어 있는 계획은 포함.
+    function _calcInjPlanReserved(injPartName, excludePlanId, carModel, injColor, includeCurrentForm = true, options) {
         const injMats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
         // injPartName → 이 자재가 쓰이는 제품명(partName) 및 허용 컬러 역방향 조회
         const planPartNames = new Set();
@@ -2174,7 +2175,9 @@ const ProductionPlanModule = (function() {
             }
         }
 
-        const consumed = _consumeReserveByWarehouseOut(_injPN, carModel, injColor, pendingPlans, inProgressPlans);
+        const _maxDate = options && options.maxDate ? String(options.maxDate).slice(0, 10) : '';
+        const _dueOnly = (arr) => _maxDate ? arr.filter(p => !p.date || String(p.date).slice(0, 10) <= _maxDate) : arr;
+        const consumed = _consumeReserveByWarehouseOut(_injPN, carModel, injColor, _dueOnly(pendingPlans), _dueOnly(inProgressPlans));
         const pending = consumed.pending;
         const inProgress = consumed.inProgress;
 
@@ -4506,12 +4509,26 @@ const ProductionPlanModule = (function() {
         pendingPlans.sort((a, b) => a.date.localeCompare(b.date));
         inProgressPlans.sort((a, b) => a.date.localeCompare(b.date));
 
+        // options.maxDate: 이 날짜까지(당일·지연)만 필요량으로 보고, 이후 계획은 futurePlans 로 따로 돌려준다
+        const _maxDate = options.maxDate ? String(options.maxDate).slice(0, 10) : '';
+        let futurePlans = [];
+        if (_maxDate) {
+            const isFuture = (p) => p.date && String(p.date).slice(0, 10) > _maxDate;
+            futurePlans = pendingPlans.filter(isFuture).concat(inProgressPlans.filter(isFuture));
+            [pendingPlans, inProgressPlans].forEach(arr => {
+                for (let i = arr.length - 1; i >= 0; i--) if (isFuture(arr[i])) arr.splice(i, 1);
+            });
+        }
+        const futureTotal = futurePlans.reduce((s, p) => s + p.planQty, 0);
+
         if (skipWarehouseConsume) {
             return {
                 pendingPlans,
                 inProgressPlans,
                 pendingTotal: pendingPlans.reduce((s, p) => s + p.planQty, 0),
-                inProgressTotal: inProgressPlans.reduce((s, p) => s + p.planQty, 0)
+                inProgressTotal: inProgressPlans.reduce((s, p) => s + p.planQty, 0),
+                futurePlans,
+                futureTotal
             };
         }
 
@@ -4520,7 +4537,9 @@ const ProductionPlanModule = (function() {
             pendingPlans: consumed.pendingPlans,
             inProgressPlans: consumed.inProgressPlans,
             pendingTotal: consumed.pending,
-            inProgressTotal: consumed.inProgress
+            inProgressTotal: consumed.inProgress,
+            futurePlans,
+            futureTotal
         };
     }
 

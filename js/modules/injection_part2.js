@@ -3116,8 +3116,9 @@ var InjectionWarehouseModule = (function() {
             .sort((a, b) => _comparePartNames(a.partName, b.partName))
             .map(item => {
                 // 생산 계획 예약 수량 조회
+                // 현장 입고 필요는 당일·지연 계획만 센다(오늘 이후 예정 계획은 제외)
                 const r = (typeof ProductionPlanModule !== 'undefined' && ProductionPlanModule._calcInjPlanReserved)
-                    ? ProductionPlanModule._calcInjPlanReserved(item.partName, null, item.carModel, item.color)
+                    ? ProductionPlanModule._calcInjPlanReserved(item.partName, null, item.carModel, item.color, true, { maxDate: UIUtils.today() })
                     : { pending: 0, inProgress: 0 };
 
                 // ── 제작품목 미설정 경고 뱃지 ──────────────────────────
@@ -13391,10 +13392,11 @@ var InjectionWarehouseModule = (function() {
         }
 
         const detail = (typeof ProductionPlanModule !== 'undefined' && ProductionPlanModule._getInjReserveDetail)
-            ? ProductionPlanModule._getInjReserveDetail(partName, carModel, color)
+            ? ProductionPlanModule._getInjReserveDetail(partName, carModel, color, { maxDate: UIUtils.today() })
             : { pendingPlans: [], inProgressPlans: [], pendingTotal: 0, inProgressTotal: 0 };
 
         const { pendingPlans, inProgressPlans, pendingTotal, inProgressTotal } = detail;
+        const futurePlans = detail.futurePlans || [];   // 오늘 이후 예정 계획 — 필요량에는 포함하지 않는다
         const acked = _getSiteInboundAckedQty(carModel, partName, color);
         const rawSiteNeed = (Number(pendingTotal) || 0) + (Number(inProgressTotal) || 0);
         const displaySiteNeed = Math.max(0, rawSiteNeed - Math.min(acked, rawSiteNeed));
@@ -13467,7 +13469,7 @@ var InjectionWarehouseModule = (function() {
             <!-- 요약 카드 -->
             <div style="background:var(--bg-secondary);border-radius:7px;padding:10px 12px;margin-bottom:10px;">
                 <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;">
-                    <span style="font-size:0.83rem;color:var(--text-secondary);">대기 계획</span>
+                    <span style="font-size:0.83rem;color:var(--text-secondary);">대기 계획 (당일·지연)</span>
                     <span style="font-weight:700;color:var(--accent-blue);font-size:0.92rem;">${UIUtils.formatNumber(pendingTotal)} 개</span>
                 </div>
                 <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;">
@@ -13512,8 +13514,21 @@ var InjectionWarehouseModule = (function() {
                 </div>
             </div>` : ''}
 
+            <!-- 오늘 이후 예정 계획 (필요량 제외) -->
+            ${futurePlans.length > 0 ? `
+            <div style="margin-top:8px;">
+                <div style="font-size:0.76rem;font-weight:600;color:#64748b;
+                            margin-bottom:4px;display:flex;align-items:center;gap:4px;">
+                    <span class="material-symbols-outlined" style="font-size:14px;">upcoming</span>
+                    오늘 이후 예정 (${futurePlans.length}건) · 필요량에 포함 안 됨
+                </div>
+                <div style="max-height:90px;overflow-y:auto;">
+                    ${_clickableRows(futurePlans, 'rgba(100,116,139,0.12)', '#64748b')}
+                </div>
+            </div>` : ''}
+
             <div style="margin-top:8px;text-align:center;font-size:0.68rem;color:var(--text-muted);">
-                합계가 현장 입고 필요량입니다. 계획 행 클릭 → 도장 실적입력
+                합계가 현장 입고 필요량입니다(당일·지연 계획만). 계획 행 클릭 → 도장 실적입력
             </div>`;
 
         // 위치 지정 (화면 경계 보정)
