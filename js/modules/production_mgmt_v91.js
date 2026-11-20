@@ -32909,6 +32909,7 @@ var ProdEquipmentModule = (function() {
         { key: 'supplyfilter',     label: '급기필터',      icon: 'air' },
         { key: 'dryerclean',       label: '건조로 청소',   icon: 'local_fire_department' },
         { key: 'wastewater',       label: '폐수처리',      icon: 'water_drop' },
+        { key: 'discharge',        label: '배출방지시설',  icon: 'factory' },
         { key: 'activated-carbon', label: '활성탄 교체',   icon: 'recycling' }
     ];
 
@@ -33325,6 +33326,8 @@ var ProdEquipmentModule = (function() {
             _renderDryerClean();
         } else if (_mode === 'wastewater') {
             WastewaterModule._renderInTab(el);
+        } else if (_mode === 'discharge') {
+            DischargeFacilityModule._renderInTab(el);
         } else if (_mode === 'activated-carbon') {
             _renderActivatedCarbon();
         } else {
@@ -33782,7 +33785,7 @@ var ProdEquipmentModule = (function() {
     function _renderLineTabs() {
         const el = document.getElementById('equipLineTabs');
         if (!el) return;
-        if (_mode === 'dashboard' || _mode === 'temperature' || _mode === 'illumination' || _mode === 'conveyor' || _mode === 'maintenance' || _mode === 'fproof' || _mode === 'airfilter' || _mode === 'supplyfilter' || _mode === 'dryerclean' || _mode === 'wastewater' || _mode === 'activated-carbon') {
+        if (_mode === 'dashboard' || _mode === 'temperature' || _mode === 'illumination' || _mode === 'conveyor' || _mode === 'maintenance' || _mode === 'fproof' || _mode === 'airfilter' || _mode === 'supplyfilter' || _mode === 'dryerclean' || _mode === 'wastewater' || _mode === 'discharge' || _mode === 'activated-carbon') {
             el.style.display = 'none';
             el.innerHTML = '';
             return;
@@ -43612,8 +43615,398 @@ var WastewaterModule = (function () {
 
     let _displayYears = [];
 
-    function render(container)       { _renderMain(container); }
-    function _renderInTab(el)        { _renderMain(el); }
+    function render(container)       { _renderShell(container); }
+    function _renderInTab(el)        { _renderShell(el); }
+
+    // ══════════════════════════════════════════════════════════════
+    // 폐수배출시설 운영일지 (물환경보전법 시행규칙 별지 제20호서식)
+    //  - 하루 1행 입력, 월 단위 조회, 기간 조회 후 인쇄
+    // ══════════════════════════════════════════════════════════════
+    const ST_DAILY = DB.STORES.WASTEWATER_DAILY;
+    let _view  = 'daily';          // 'daily' | 'plan'
+    let _month = '';               // 'YYYY-MM'
+    let _editId = '';
+    let _saving = false;
+    let _shellEl = null;
+
+    function _esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function _today() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function _num(v) { return v === '' || v == null || isNaN(Number(v)) ? null : Number(v); }
+    function _fmt(v) { return v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR'); }
+    function _fmtDate(d) {
+        if (!d) return '';
+        const p = d.split('-');
+        return p[0] + '. ' + Number(p[1]) + '. ' + Number(p[2]) + '.';
+    }
+    function _dailyRows() {
+        return (Storage.getAll(ST_DAILY) || []).filter(r => r && r.date).sort((a, b) => a.date.localeCompare(b.date));
+    }
+    function _monthRange(ym) {
+        const p = ym.split('-').map(Number);
+        const last = new Date(p[0], p[1], 0).getDate();
+        return { from: ym + '-01', to: ym + '-' + String(last).padStart(2, '0') };
+    }
+
+    function _renderShell(container) {
+        _shellEl = container;
+        const tabBtn = (key, label, icon) => `
+            <button onclick="WastewaterModule._setView('${key}')"
+                style="display:inline-flex;align-items:center;gap:6px;padding:7px 16px;border:1px solid var(--border-color);border-radius:6px;cursor:pointer;
+                       background:${_view === key ? 'var(--accent-blue)' : 'var(--bg-secondary)'};
+                       color:${_view === key ? '#fff' : 'var(--text-secondary)'};font-weight:${_view === key ? '600' : '400'};">
+                <span class="material-symbols-outlined" style="font-size:16px;">${icon}</span>${label}
+            </button>`;
+        container.innerHTML = `
+        <div style="display:flex;gap:8px;margin-bottom:14px;">
+            ${tabBtn('daily', '운영일지', 'edit_note')}
+            ${tabBtn('plan', '계획/실적', 'event_available')}
+        </div>
+        <div id="wwViewBody"></div>`;
+        const body = container.querySelector('#wwViewBody');
+        if (_view === 'plan') _renderMain(body);
+        else _renderDaily(body);
+    }
+
+    function _setView(v) {
+        _view = v;
+        if (_shellEl) _renderShell(_shellEl);
+    }
+
+    // 별지 제20호서식 열 폭(pt) — PDF 괘선 좌표 기준. 합계 723.3
+    const FORM_COLS = [45.1, 45.1, 65.5, 56.2, 29.1, 29.1, 29.1, 29.1, 50.6, 48.0, 50.3, 58.6, 64.6, 49.1, 73.8];
+    const FORM_ROWS_PER_PAGE = 13;   // 양식 1장당 기입 행 수
+
+    function _cfgRec() {
+        return (Storage.getAll(ST_DAILY) || []).find(r => r && r.kind === 'rawcols');
+    }
+    function _rawNames() {
+        const rec = _cfgRec();
+        const n = (rec && rec.rawNames) || [];
+        return [0, 1, 2, 3].map(i => n[i] || '');
+    }
+    let _rawQueue = Promise.resolve();
+    function _saveRawName(i, val) {
+        _rawQueue = _rawQueue.then(async () => {
+            const names = _rawNames();
+            names[i] = String(val || '').trim();
+            const rec = _cfgRec();
+            try {
+                if (rec) await Storage.update(ST_DAILY, rec.id, { rawNames: names });
+                else await Storage.add(ST_DAILY, { kind: 'rawcols', rawNames: names });
+            } catch (err) {
+                UIUtils.toast('원료명 저장에 실패했습니다.', 'error');
+            }
+        });
+    }
+    function _rawVals(r) {
+        const a = Array.isArray(r.rawAmounts) ? r.rawAmounts.slice(0, 4) : [r.rawAmount];
+        while (a.length < 4) a.push(null);
+        return a;
+    }
+
+    function _renderDaily(body) {
+        if (!_month) _month = _today().slice(0, 7);
+        const range = _monthRange(_month);
+        const rows = _dailyRows().filter(r => r.date >= range.from && r.date <= range.to);
+        const editing = _editId ? (Storage.getAll(ST_DAILY) || []).find(r => r.id === _editId) : null;
+        const e = editing || { date: _today() };
+        const names = _rawNames();
+        const inp = 'class="form-input" style="padding:4px 6px;font-size:0.82rem;width:100%;min-width:0;"';
+        const th = 'style="text-align:center;white-space:nowrap;border:1px solid var(--border-color);"';
+        const tdb = 'border:1px solid var(--border-color);';
+        const td = `style="text-align:center;white-space:nowrap;${tdb}"`;
+        const tr_ = `style="text-align:right;${tdb}"`;
+        const nv = v => _esc(v == null ? '' : v);
+        const sumRaw = i => rows.reduce((a, r) => a + (Number(_rawVals(r)[i]) || 0), 0);
+        const sum = k => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+        const ev = _rawVals(e);
+
+        body.innerHTML = `
+        <div class="fade-in-up">
+            <div class="page-header" style="margin-bottom:12px;">
+                <div class="page-header-left">
+                    <h3 style="margin:0;font-size:1.1rem;">폐수배출시설 운영일지</h3>
+                    <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">
+                        물환경보전법 시행규칙 [별지 제20호서식] · 매일 1줄 입력 (같은 날짜로 저장하면 해당 일자가 수정됩니다)
+                    </p>
+                </div>
+                <div class="page-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <label style="font-size:0.82rem;white-space:nowrap;">조회월</label>
+                    <input type="month" class="form-input" id="wwdMonth" value="${_month}" style="width:150px;"
+                        onchange="WastewaterModule._onMonth(this.value)">
+                    <button class="btn btn-sm btn-outline" onclick="WastewaterModule._openPrint()">
+                        <span class="material-symbols-outlined" style="font-size:16px;">print</span> 일지 인쇄
+                    </button>
+                </div>
+            </div>
+            <div style="overflow-x:auto;">
+            <table class="data-table" style="min-width:1500px;border-collapse:collapse;">
+                <thead>
+                    <tr>
+                        <th rowspan="2" ${th}>연월일</th>
+                        <th colspan="2" ${th}>결재</th>
+                        <th rowspan="2" ${th}>가동시간<br>( ~ )</th>
+                        <th colspan="4" ${th}>원료사용량</th>
+                        <th rowspan="2" ${th}>용수<br>사용량(L)</th>
+                        <th rowspan="2" ${th}>폐수<br>발생량(L)</th>
+                        <th colspan="3" ${th}>폐수위탁처리</th>
+                        <th rowspan="2" ${th}>보관<br>폐수량(L)</th>
+                        <th rowspan="2" ${th}>기타 중요사항</th>
+                        <th rowspan="2" ${th}>관리</th>
+                    </tr>
+                    <tr>
+                        <th ${th}>대표자</th>
+                        <th ${th}>환경기술인</th>
+                        ${names.map((n, i) => `<th style="${tdb}padding:2px;"><input type="text" class="form-input" style="padding:3px 4px;font-size:0.76rem;width:84px;text-align:center;" placeholder="원료명(단위)" value="${_esc(n)}" onchange="WastewaterModule._saveRawName(${i},this.value)"></th>`).join('')}
+                        <th ${th}>위탁량(L)</th>
+                        <th ${th}>위탁·수탁 확인서<br>일련번호</th>
+                        <th ${th}>처리 업소명</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr style="background:var(--bg-secondary);">
+                        <td style="min-width:130px;"><input type="date" ${inp} id="wwdDate" value="${nv(e.date)}"></td>
+                        <td style="min-width:70px;"><input type="text" ${inp} id="wwdSignCeo" value="${nv(e.signCeo)}"></td>
+                        <td style="min-width:80px;"><input type="text" ${inp} id="wwdSignEng" value="${nv(e.signEngineer)}"></td>
+                        <td style="min-width:150px;">
+                            <div style="display:flex;align-items:center;gap:2px;">
+                                <input type="time" ${inp} id="wwdStart" value="${nv(e.startTime)}">
+                                <span>~</span>
+                                <input type="time" ${inp} id="wwdEnd" value="${nv(e.endTime)}">
+                            </div>
+                        </td>
+                        ${[0, 1, 2, 3].map(i => `<td style="min-width:84px;"><input type="number" ${inp} id="wwdRaw${i}" min="0" step="any" value="${nv(ev[i])}"></td>`).join('')}
+                        <td style="min-width:90px;"><input type="number" ${inp} id="wwdWater" min="0" step="any" value="${nv(e.waterUse)}"></td>
+                        <td style="min-width:90px;"><input type="number" ${inp} id="wwdGen" min="0" step="any" value="${nv(e.wasteGen)}"></td>
+                        <td style="min-width:90px;"><input type="number" ${inp} id="wwdConsAmt" min="0" step="any" value="${nv(e.consignAmount)}"></td>
+                        <td style="min-width:120px;"><input type="text" ${inp} id="wwdConsNo" value="${nv(e.consignSerial)}"></td>
+                        <td style="min-width:110px;"><input type="text" ${inp} id="wwdConsCo" value="${nv(e.consignCompany)}"></td>
+                        <td style="min-width:90px;"><input type="number" ${inp} id="wwdStored" min="0" step="any" value="${nv(e.storedAmount)}"></td>
+                        <td style="min-width:160px;"><input type="text" ${inp} id="wwdNote" value="${nv(e.note)}"></td>
+                        <td style="white-space:nowrap;text-align:center;">
+                            <button class="btn btn-sm btn-primary" onclick="WastewaterModule._saveDaily()">${editing ? '수정저장' : '저장'}</button>
+                            ${editing ? `<button class="btn btn-sm btn-secondary" onclick="WastewaterModule._cancelEdit()">취소</button>` : ''}
+                        </td>
+                    </tr>
+                    ${rows.length ? rows.slice().reverse().map(r => {
+                        const rv = _rawVals(r);
+                        return `
+                    <tr${r.id === _editId ? ' style="outline:2px solid var(--accent-blue);"' : ''}>
+                        <td ${td}>${_fmtDate(r.date)}</td>
+                        <td ${td}>${_esc(r.signCeo || '')}</td>
+                        <td ${td}>${_esc(r.signEngineer || '')}</td>
+                        <td ${td}>${_esc(r.startTime || '')}${r.startTime || r.endTime ? ' ~ ' : ''}${_esc(r.endTime || '')}</td>
+                        ${rv.map(v => `<td ${tr_}>${_fmt(v)}</td>`).join('')}
+                        <td ${tr_}>${_fmt(r.waterUse)}</td>
+                        <td ${tr_}>${_fmt(r.wasteGen)}</td>
+                        <td ${tr_}>${_fmt(r.consignAmount)}</td>
+                        <td ${td}>${_esc(r.consignSerial || '')}</td>
+                        <td ${td}>${_esc(r.consignCompany || '')}</td>
+                        <td ${tr_}>${_fmt(r.storedAmount)}</td>
+                        <td style="${tdb}">${_esc(r.note || '')}</td>
+                        <td style="white-space:nowrap;text-align:center;">
+                            <button class="btn btn-sm btn-outline" onclick="WastewaterModule._editDaily('${r.id}')">수정</button>
+                            <button class="btn btn-sm btn-danger" onclick="WastewaterModule._deleteDaily('${r.id}')">삭제</button>
+                        </td>
+                    </tr>`;
+                    }).join('') : `<tr><td colspan="16" style="text-align:center;color:var(--text-secondary);padding:18px;">${_month} 입력된 일지가 없습니다. 위 입력줄에 오늘 내용을 입력하세요.</td></tr>`}
+                </tbody>
+                ${rows.length ? `
+                <tfoot>
+                    <tr style="font-weight:600;background:var(--bg-secondary);">
+                        <td colspan="4" style="text-align:center;">${_month} 합계 (${rows.length}일)</td>
+                        ${[0, 1, 2, 3].map(i => `<td style="text-align:right;">${_fmt(sumRaw(i))}</td>`).join('')}
+                        <td style="text-align:right;">${_fmt(sum('waterUse'))}</td>
+                        <td style="text-align:right;">${_fmt(sum('wasteGen'))}</td>
+                        <td style="text-align:right;">${_fmt(sum('consignAmount'))}</td>
+                        <td colspan="5"></td>
+                    </tr>
+                </tfoot>` : ''}
+            </table>
+            </div>
+            <p style="margin:8px 0 0;font-size:0.78rem;color:var(--text-secondary);">
+                결재(대표자·환경기술인) 칸은 비워 두면 인쇄 후 서명할 수 있습니다. 원료사용량 4칸의 제목(원료명·단위)은 표 머리글에서 직접 입력합니다.
+            </p>
+        </div>`;
+    }
+
+    function _onMonth(v) {
+        if (!v) return;
+        _month = v;
+        _editId = '';
+        if (_shellEl) _renderShell(_shellEl);
+    }
+    function _editDaily(id) {
+        const r = (Storage.getAll(ST_DAILY) || []).find(x => x.id === id);
+        if (!r) return;
+        _editId = id;
+        if (_shellEl) _renderShell(_shellEl);
+    }
+    function _cancelEdit() {
+        _editId = '';
+        if (_shellEl) _renderShell(_shellEl);
+    }
+
+    async function _saveDaily() {
+        if (_saving) return;
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const date = g('wwdDate');
+        if (!date) { UIUtils.toast('연월일을 입력하세요.', 'error'); return; }
+        const data = {
+            date: date,
+            signCeo: g('wwdSignCeo'), signEngineer: g('wwdSignEng'),
+            startTime: g('wwdStart'), endTime: g('wwdEnd'),
+            rawAmounts: [0, 1, 2, 3].map(i => _num(g('wwdRaw' + i))),
+            waterUse: _num(g('wwdWater')), wasteGen: _num(g('wwdGen')),
+            consignAmount: _num(g('wwdConsAmt')), consignSerial: g('wwdConsNo'), consignCompany: g('wwdConsCo'),
+            storedAmount: _num(g('wwdStored')), note: g('wwdNote')
+        };
+        const all = Storage.getAll(ST_DAILY) || [];
+        // 일자 1행 원칙: 같은 날짜가 이미 있으면 그 행을 덮어쓴다
+        const same = all.find(r => r && r.date === date);
+        if (_editId && same && same.id !== _editId) {
+            UIUtils.toast(date + ' 일지가 이미 있습니다. 해당 일자의 [수정]을 사용하세요.', 'error');
+            return;
+        }
+        const targetId = _editId || (same && same.id) || '';
+        _saving = true;
+        try {
+            if (targetId) await Storage.update(ST_DAILY, targetId, data);
+            else await Storage.add(ST_DAILY, data);
+            UIUtils.toast('운영일지가 저장되었습니다.', 'success');
+            _editId = '';
+            _month = date.slice(0, 7);
+            if (_shellEl) _renderShell(_shellEl);
+        } catch (err) {
+            console.error('[WastewaterModule] 운영일지 저장 실패', err);
+            UIUtils.toast('저장에 실패했습니다: ' + ((err && err.message) || err), 'error');
+        } finally {
+            _saving = false;
+        }
+    }
+
+    function _deleteDaily(id) {
+        UIUtils.confirm('이 일자의 운영일지를 삭제하시겠습니까?', async () => {
+            try {
+                await Storage.remove(ST_DAILY, id);
+                if (_editId === id) _editId = '';
+                if (_shellEl) _renderShell(_shellEl);
+            } catch (err) {
+                UIUtils.toast('삭제에 실패했습니다.', 'error');
+            }
+        });
+    }
+
+    // ── 인쇄 조건 모달 → 인쇄 창 (별지 제20호서식, A4 가로, 1장 13행) ──
+    function _openPrint() {
+        const range = _monthRange(_month || _today().slice(0, 7));
+        const f = 'class="form-input"';
+        const body = `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;gap:8px;align-items:center;">
+                <div style="flex:1;"><label class="form-label">조회 시작일</label><input type="date" ${f} id="wwpFrom" value="${range.from}"></div>
+                <div style="flex:1;"><label class="form-label">조회 종료일</label><input type="date" ${f} id="wwpTo" value="${range.to}"></div>
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-secondary);">양식은 가로 방향이며 한 장에 13일씩 인쇄됩니다. 인쇄 창에서 용지를 선택하세요.</div>
+        </div>`;
+        UIUtils.showModal('운영일지 인쇄', body, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="WastewaterModule._doPrint()">인쇄</button>`, 'sm');
+    }
+
+    function _doPrint() {
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const from = g('wwpFrom'), to = g('wwpTo');
+        if (!from || !to || from > to) { UIUtils.toast('조회 기간을 확인하세요.', 'error'); return; }
+        const rows = _dailyRows().filter(r => r.date >= from && r.date <= to);
+        if (!rows.length) { UIUtils.toast('해당 기간에 입력된 일지가 없습니다.', 'error'); return; }
+
+        const names = _rawNames();
+        const total = FORM_COLS.reduce((a, b) => a + b, 0);
+        const colgroup = '<colgroup>' + FORM_COLS.map(w => `<col style="width:${(w / total * 100).toFixed(3)}%">`).join('') + '</colgroup>';
+        const head = `
+        <thead>
+          <tr>
+            <th rowspan="2">연월일</th><th colspan="2">결재</th><th rowspan="2">가동시간<br>(&nbsp;&nbsp;~&nbsp;&nbsp;)</th>
+            <th colspan="4">원료사용량</th><th rowspan="2">용수<br>사용량(L)</th><th rowspan="2">폐수<br>발생량(L)</th>
+            <th colspan="3">폐수위탁처리</th><th rowspan="2">보관<br>폐수량(L)</th><th rowspan="2">기타 중요사항</th>
+          </tr>
+          <tr>
+            <th>대표자</th><th>환경기술인</th>
+            ${names.map(n => `<th class="rawh">${_esc(n)}</th>`).join('')}
+            <th>위탁량(L)</th><th>위탁ㆍ수탁<br>확인서 일련번호</th><th>처리 업소명</th>
+          </tr>
+        </thead>`;
+
+        const rowHtml = r => {
+            const rv = _rawVals(r);
+            return `<tr>
+                <td class="c">${_fmtDate(r.date)}</td>
+                <td class="c">${_esc(r.signCeo || '')}</td><td class="c">${_esc(r.signEngineer || '')}</td>
+                <td class="c">${_esc(r.startTime || '')}${r.startTime || r.endTime ? ' ~ ' : ''}${_esc(r.endTime || '')}</td>
+                ${rv.map(v => `<td class="r">${_fmt(v)}</td>`).join('')}
+                <td class="r">${_fmt(r.waterUse)}</td><td class="r">${_fmt(r.wasteGen)}</td>
+                <td class="r">${_fmt(r.consignAmount)}</td><td class="c">${_esc(r.consignSerial || '')}</td><td class="c">${_esc(r.consignCompany || '')}</td>
+                <td class="r">${_fmt(r.storedAmount)}</td><td class="l">${_esc(r.note || '')}</td>
+            </tr>`;
+        };
+        const blankRow = '<tr>' + FORM_COLS.map(() => '<td>&nbsp;</td>').join('') + '</tr>';
+
+        const pages = [];
+        for (let i = 0; i < rows.length; i += FORM_ROWS_PER_PAGE) {
+            const chunk = rows.slice(i, i + FORM_ROWS_PER_PAGE);
+            let body = chunk.map(rowHtml).join('');
+            for (let k = chunk.length; k < FORM_ROWS_PER_PAGE; k++) body += blankRow;
+            pages.push(`
+<section class="page">
+  <div class="form-no">■ 물환경보전법 시행규칙 [별지 제20호서식] &lt;개정 2018. 1. 17.&gt;</div>
+  <div class="titlebox">
+    <h1>폐수배출시설 운영일지</h1>
+    <div class="law">(「물환경보전법 시행령」 제33조제2호 및 제3호에 따라 폐수를 처리하는 사업자가 적습니다)</div>
+  </div>
+  <table class="log">${colgroup}${head}<tbody>${body}</tbody></table>
+  <div class="foot">210mm×297mm[백상지(80g/㎡) 또는 중질지(80g/㎡)]</div>
+</section>`);
+        }
+
+        const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<title>폐수배출시설 운영일지 ${from} ~ ${to}</title>
+<style>
+  @page { size: landscape; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: 'Malgun Gothic','맑은 고딕',sans-serif; color:#000; margin:0; }
+  .page { width:100%; page-break-after:always; break-after:page; }
+  .page:last-child { page-break-after:auto; break-after:auto; }
+  .form-no { border:1px solid #000; border-bottom:0; padding:5px 8px; font-size:11pt; font-weight:700; }
+  .titlebox { border:1px solid #000; border-bottom:0; text-align:center; padding:12px 0 10px; }
+  h1 { margin:0 0 10px; font-size:22pt; letter-spacing:4px; }
+  .law { font-size:10pt; }
+  table.log { width:100%; border-collapse:collapse; table-layout:fixed; }
+  table.log th, table.log td { border:1px solid #000; padding:1px 3px; font-size:9.5pt; word-break:break-all; }
+  table.log th { font-weight:700; text-align:center; height:9mm; }
+  table.log th.rawh { font-size:8pt; font-weight:400; vertical-align:middle; }
+  table.log tbody tr { height:8.4mm; }
+  table.log tr { page-break-inside:avoid; }
+  .c { text-align:center; } .r { text-align:right; } .l { text-align:left; }
+  .foot { border:1px solid #000; border-top:0; padding:3px 8px; font-size:8pt; text-align:right; }
+  @media screen { body { padding:16px; background:#eee; } .page { background:#fff; max-width:1100px; margin:0 auto 16px; padding:12px; } }
+</style></head><body>
+${pages.join('\n')}
+<scr` + `ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr` + `ipt>
+</body></html>`;
+
+        const w = window.open('', '_blank');
+        if (!w) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도하세요.', 'error'); return; }
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+        UIUtils.closeModal();
+    }
 
     function _renderMain(container) {
         const cy = new Date().getFullYear();
@@ -43794,11 +44187,457 @@ var WastewaterModule = (function () {
         _saveCell,
         _deleteCell,
         _addYear,
+        _setView, _onMonth, _saveRawName, _saveDaily, _editDaily, _cancelEdit, _deleteDaily, _openPrint, _doPrint,
         // 하위 호환
         openPlanModal: () => {},
         savePlan:      async () => {},
         deletePlan:    async () => {},
         saveLog:       async () => {},
         _onYearChange: () => {}
+    };
+})();
+
+/**
+ * 배출시설 및 방지시설 운영기록부 (DischargeFacilityModule)
+ * 설비관리 > 배출방지시설 — 하루 1장, 날짜별 기록/조회/인쇄
+ * 저장소: EQUIP_DISCHARGE_LOG (일자 레코드 + kind:'master' 시설 기준 1건)
+ */
+var DischargeFacilityModule = (function () {
+    const ST = DB.STORES.EQUIP_DISCHARGE_LOG;
+
+    const DEFAULT_MASTER = {
+        outlets: [
+            { name: '도장시설 A-1',               start: '09:00', end: '16:00', cap: '180', qty: '1' },
+            { name: '도장시설 A-2~5',             start: '09:00', end: '17:00', cap: '150', qty: '4' },
+            { name: '건조시설 A-UV',              start: '09:00', end: '18:00', cap: '185', qty: '1' },
+            { name: '건조시설 A-IR',              start: '09:00', end: '16:00', cap: '185', qty: '1' },
+            { name: '건조시설 B-IR',              start: '08:30', end: '17:30', cap: '185', qty: '1' },
+            { name: '도장시설 B\n건조시설(UV)',   start: '08:30', end: '17:30', cap: '785', qty: '1(증)' }
+        ],
+        facilityName: '흡착에 의한\n시설',
+        prevention: [
+            { loc: 'A -1',   cap: '180', qty: '1', group: 'A' },
+            { loc: 'A 2~5',  cap: '150', qty: '4', group: 'A' },
+            { loc: 'A-UV',   cap: '185', qty: '1', group: 'A' },
+            { loc: 'A-건조', cap: '185', qty: '1', group: 'A' },
+            { loc: 'B라인',  cap: '785', qty: '1', group: 'B' },
+            { loc: 'B 건조', cap: '185', qty: '1', group: 'B' }
+        ],
+        groups: {
+            A: { pollutant: '먼지', conc: '–', eff: '80%' },
+            B: { pollutant: '먼지', conc: '-', eff: '80%' }
+        }
+    };
+    const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+
+    let _el = null;
+    let _date = '';
+    let _draft = null;
+    let _saving = false;
+
+    // ── 공통 헬퍼 ───────────────────────────────────────────────
+    function _esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+    function _ml(v) { return _esc(v).replace(/\n/g, '<br>'); }
+    function _today() {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function _shift(date, delta) {
+        const p = date.split('-').map(Number);
+        const d = new Date(p[0], p[1] - 1, p[2] + delta);
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function _parts(date) {
+        const p = date.split('-').map(Number);
+        return { y: p[0], m: p[1], d: p[2], wd: WEEK[new Date(p[0], p[1] - 1, p[2]).getDay()] + ' 요일' };
+    }
+    function _clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+    function _all() { return Storage.getAll(ST) || []; }
+    function _masterRec() { return _all().find(r => r && r.kind === 'master'); }
+    function _master() {
+        const rec = _masterRec();
+        const m = rec && rec.master ? rec.master : {};
+        const base = _clone(DEFAULT_MASTER);
+        return {
+            outlets: Array.isArray(m.outlets) && m.outlets.length ? m.outlets : base.outlets,
+            facilityName: m.facilityName != null ? m.facilityName : base.facilityName,
+            prevention: Array.isArray(m.prevention) && m.prevention.length ? m.prevention : base.prevention,
+            groups: { A: Object.assign(base.groups.A, (m.groups || {}).A), B: Object.assign(base.groups.B, (m.groups || {}).B) }
+        };
+    }
+    function _days() { return _all().filter(r => r && !r.kind && r.date).sort((a, b) => a.date.localeCompare(b.date)); }
+    function _recFor(date) { return _days().find(r => r.date === date); }
+    function _prevRec(date) {
+        const prev = _days().filter(r => r.date < date);
+        return prev.length ? prev[prev.length - 1] : null;
+    }
+
+    function _blankDraft(date) {
+        const m = _master();
+        const prev = _prevRec(date);
+        const ops = m.outlets.map((o, i) => {
+            const p = prev && prev.ops && prev.ops[i];
+            return { start: (p && p.start) || o.start || '', end: (p && p.end) || o.end || '', remark: '정상' };
+        });
+        const pc = (prev && prev.chem) || {};
+        return {
+            date: date, confirm: '', weather: '', temp: '',
+            ops: ops,
+            power: { A: '', B: '' },
+            chem: { A: { name: (pc.A && pc.A.name) || '', amount: '' }, B: { name: (pc.B && pc.B.name) || '', amount: '' } },
+            repairs: []
+        };
+    }
+    function _loadDraft() {
+        const rec = _recFor(_date);
+        _draft = rec ? _clone(rec) : _blankDraft(_date);
+        if (!_draft.power) _draft.power = { A: '', B: '' };
+        if (!_draft.chem) _draft.chem = { A: {}, B: {} };
+        if (!Array.isArray(_draft.repairs)) _draft.repairs = [];
+    }
+
+    // ── 양식 HTML (화면·인쇄 공용) ──────────────────────────────
+    function _css() {
+        return `
+.dfs{background:#fff;color:#000;font-family:'Malgun Gothic','맑은 고딕',sans-serif;font-size:11px;padding:10px;box-sizing:border-box;width:100%;max-width:780px;margin:0 auto;}
+.dfs *{box-sizing:border-box;}
+.dfs table{width:100%;border-collapse:collapse;table-layout:fixed;}
+.dfs th,.dfs td{border:1px solid #000;padding:2px 4px;text-align:center;font-size:11px;vertical-align:middle;word-break:keep-all;}
+.dfs th{background:#d9d9d9;font-weight:700;}
+.dfs .top{display:flex;justify-content:flex-end;margin-bottom:8px;}
+.dfs .confirm{display:flex;border:2px solid #000;width:150px;height:56px;}
+.dfs .confirm .lbl{width:40px;border-right:1px solid #000;display:flex;align-items:center;justify-content:center;font-weight:700;line-height:1.7;text-align:center;font-size:12px;}
+.dfs .confirm .val{flex:1;display:flex;align-items:center;justify-content:center;}
+.dfs .title{border:1px solid #000;text-align:center;font-size:21px;font-weight:800;padding:16px 0;margin-bottom:10px;}
+.dfs .date{border:1px solid #000;display:flex;align-items:stretch;height:44px;font-size:14px;margin-bottom:10px;}
+.dfs .date>span{display:flex;align-items:center;padding:0 12px;}
+.dfs .date .y{padding-left:24px;} .dfs .date .wd{background:#d9d9d9;padding:0 14px;font-weight:700;}
+.dfs .date .sp{flex:1;padding:0;}
+.dfs .date .wx{gap:6px;} .dfs .date .wx input{width:80px;}
+.dfs .h{font-size:12px;margin:10px 0 4px;} .dfs .sub{font-size:12px;margin:8px 0 3px;padding-left:6px;}
+.dfs .note{font-size:11px;font-weight:700;text-align:right;margin:3px 0 0;}
+.dfs .t1 td{height:34px;} .dfs .t1 tr.b td{background:#f2f2f2;} .dfs .t1 td.rm{font-weight:700;font-size:13px;}
+.dfs .t2 td{height:26px;border-top:0;border-bottom:0;} .dfs .t2 tr.last td{border-bottom:1px solid #000;} .dfs .t2 tr.gl td{border-bottom:1px solid #000;}
+.dfs .t2 td.g{border-top:1px solid #000;border-bottom:1px solid #000;}
+.dfs .t2 th{font-weight:400;background:#fff;} .dfs .t2 td.eff{font-weight:700;font-size:13px;}
+.dfs .t3 td{height:38px;text-align:left;vertical-align:top;}
+.dfs .t3 th{background:#fff;font-weight:700;}
+.dfs input{font:inherit;color:#000;width:100%;min-width:0;border:1px solid #bbb;background:#fffbe6;padding:3px 4px;text-align:center;border-radius:2px;}
+.dfs input[type=time]{width:92px;}
+.dfs .t3 input{text-align:left;}
+.dfs .x{border:0;background:transparent;color:#c00;cursor:pointer;font-weight:700;width:auto;}
+`;
+    }
+
+    function _sheet(d, m, E) {
+        const pt = _parts(d.date);
+        const val = (id, v, ph, type) => E
+            ? `<input id="${id}" type="${type || 'text'}" value="${_esc(v)}"${ph ? ` placeholder="${_esc(ph)}"` : ''}>`
+            : _esc(v);
+
+        // 1. 가동시간
+        const t1 = m.outlets.map((o, i) => {
+            const op = (d.ops && d.ops[i]) || {};
+            const time = E
+                ? `<div style="display:flex;align-items:center;justify-content:center;gap:6px;">${val('dfStart' + i, op.start, '', 'time')}<span>~</span>${val('dfEnd' + i, op.end, '', 'time')}</div>`
+                : `<div style="display:flex;justify-content:space-around;"><span>${_esc(op.start)}</span><span>~</span><span>${_esc(op.end)}</span></div>`;
+            return `<tr${i >= 4 ? ' class="b"' : ''}>
+                <td>${i + 1}</td><td>${_ml(o.name)}</td><td>${time}</td>
+                <td>${_esc(o.cap)}</td><td>${_esc(o.qty)}</td>
+                <td class="rm">${E ? val('dfRemark' + i, op.remark) : _esc(op.remark)}</td></tr>`;
+        }).join('');
+
+        // 2-가. 방지시설 운전사항
+        const total = m.prevention.length;
+        let t2 = '';
+        let first = true;
+        ['A', 'B'].forEach(key => {
+            const idx = m.prevention.map((p, i) => p.group === key ? i : -1).filter(i => i >= 0);
+            const g = m.groups[key];
+            idx.forEach((pi, n) => {
+                const p = m.prevention[pi];
+                const isFirst = n === 0, isLast = n === idx.length - 1;
+                const cls = (isLast ? 'last' : '');
+                const powerCell = E ? val('dfPower' + key, d.power[key], '계량기누계') : _esc(d.power[key] || '계량기누계');
+                t2 += `<tr class="${cls}">
+                    ${first ? `<td rowspan="${total}" class="g">${_ml(m.facilityName)}</td>` : ''}
+                    <td>${_esc(p.loc)}</td>
+                    ${isFirst ? `<td rowspan="${idx.length}" class="g">${powerCell}</td>` : ''}
+                    <td>${_esc(p.cap)}</td><td>${_esc(p.qty)}</td>
+                    ${isFirst ? `<td rowspan="${idx.length}" class="g">${_esc(g.pollutant)}</td><td rowspan="${idx.length}" class="g">${_esc(g.conc)}</td><td rowspan="${idx.length}" class="g eff">${_esc(g.eff)}</td>` : ''}
+                    ${isFirst ? `<td rowspan="${idx.length}" class="g">${val('dfChemName' + key, (d.chem[key] || {}).name)}</td><td rowspan="${idx.length}" class="g">${val('dfChemAmt' + key, (d.chem[key] || {}).amount)}</td>` : ''}
+                </tr>`;
+                first = false;
+            });
+        });
+        if (!E) {
+            // 인쇄: 약품 입력칸 입력값 표시 (위 val 이 텍스트로 변환됨)
+        }
+
+        // 2-나. 보수사항
+        const reps = (d.repairs || []).slice();
+        const minRows = E ? Math.max(reps.length, 1) : Math.max(reps.length, 4);
+        while (reps.length < minRows) reps.push({});
+        const t3 = reps.map((r, i) => `<tr>
+            <td>${val('dfRepFac' + i, r.facility)}</td><td>${val('dfRepOut' + i, r.outlet)}</td>
+            <td>${val('dfRepPeriod' + i, r.period)}</td><td>${val('dfRepWorker' + i, r.worker)}</td>
+            <td>${val('dfRepDetail' + i, r.detail)}</td>
+            ${E ? `<td style="width:28px;border:0;padding:0;"><button class="x" title="행 삭제" onclick="DischargeFacilityModule._delRepair(${i})">×</button></td>` : ''}
+        </tr>`).join('');
+
+        return `
+<div class="dfs">
+  <div class="top"><div class="confirm"><div class="lbl">확<br>인</div><div class="val">${val('dfConfirm', d.confirm)}</div></div></div>
+  <div class="title">배출시설 및 방지시설 운영기록부</div>
+  <div class="date">
+    <span class="y">${pt.y} 년</span><span class="sp"></span><span>${pt.m} 월</span><span class="sp"></span><span>${pt.d} 일</span>
+    <span class="wd">${pt.wd}</span><span class="sp"></span>
+    <span class="wx">날씨 : ${val('dfWeather', d.weather)}</span>
+    <span class="wx">온도 : ${val('dfTemp', d.temp)}</span>
+  </div>
+  <div class="h">1.&nbsp; 배출구별&nbsp; 주요배출시설&nbsp; 및&nbsp; 방지시설&nbsp; 가동(조업)시간</div>
+  <table class="t1">
+    <colgroup><col style="width:12%"><col style="width:20%"><col style="width:32%"><col style="width:8%"><col style="width:7%"><col style="width:21%"></colgroup>
+    <thead><tr><th>배출구</th><th>배출시설</th><th>가동시간</th><th>용량</th><th>수량</th><th>비 고</th></tr></thead>
+    <tbody>${t1}</tbody>
+  </table>
+  <div class="note">★비고란은 정상여부를 기재합니다.</div>
+  <div class="h">2. 방지시설 운영 사항</div>
+  <div class="sub">가. 방지시설 운전사항</div>
+  <table class="t2">
+    <colgroup><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:5%"><col style="width:11%"><col style="width:13%"><col style="width:11%"><col style="width:10%"><col style="width:10%"></colgroup>
+    <thead>
+      <tr><th rowspan="2">방지<br>시설명</th><th rowspan="2">설치<br>위치</th><th rowspan="2">전력사용량<br>(kW/h)</th><th rowspan="2">처리용량<br>(㎥/min)</th><th rowspan="2">수<br>량</th><th rowspan="2">처리오염<br>물질</th><th rowspan="2">처리농도<br>(ppm,mg/s ㎥)</th><th rowspan="2">처리효율<br>(%)</th><th colspan="2">사용약품</th></tr>
+      <tr><th>약품명</th><th>사용량</th></tr>
+    </thead>
+    <tbody>${t2}</tbody>
+  </table>
+  <div class="sub">나. 방지시설 보수사항</div>
+  <table class="t3">
+    <colgroup><col style="width:20%"><col style="width:18%"><col style="width:14%"><col style="width:12%"><col style="width:36%"></colgroup>
+    <thead><tr><th>방지시설설명</th><th>배출구별</th><th>보수기간</th><th>보수자</th><th>보수명세</th></tr></thead>
+    <tbody>${t3}</tbody>
+  </table>
+</div>`;
+    }
+
+    // ── 화면 ────────────────────────────────────────────────────
+    function render(container) { _renderInTab(container); }
+    function _renderInTab(el) {
+        _el = el;
+        if (!_date) _date = _today();
+        _loadDraft();
+        _paint();
+    }
+
+    function _paint() {
+        if (!_el) return;
+        const exists = !!_recFor(_date);
+        _el.innerHTML = `
+        <style>${_css()}</style>
+        <div class="fade-in-up">
+            <div class="page-header" style="margin-bottom:12px;">
+                <div class="page-header-left">
+                    <h3 style="margin:0;font-size:1.1rem;">배출시설 및 방지시설 운영기록부</h3>
+                    <p style="margin:4px 0 0;font-size:0.82rem;color:var(--text-secondary);">매일 1장 기록 · 날짜를 바꿔 지난 기록을 조회/수정하고 인쇄할 수 있습니다.</p>
+                </div>
+                <div class="page-actions" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._go(-1)">◀ 전날</button>
+                    <input type="date" class="form-input" value="${_date}" style="width:150px;" onchange="DischargeFacilityModule._setDate(this.value)">
+                    <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._go(1)">다음날 ▶</button>
+                    <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._setDate('')">오늘</button>
+                    <span style="font-size:0.8rem;padding:3px 10px;border-radius:12px;background:${exists ? 'var(--accent-green)' : 'var(--bg-secondary)'};color:${exists ? '#fff' : 'var(--text-secondary)'};">${exists ? '저장됨' : '미작성'}</span>
+                    <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._openMaster()">
+                        <span class="material-symbols-outlined" style="font-size:16px;">tune</span> 시설 기준
+                    </button>
+                    <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._openPrint()">
+                        <span class="material-symbols-outlined" style="font-size:16px;">print</span> 인쇄
+                    </button>
+                </div>
+            </div>
+            <div id="dfSheetWrap">${_sheet(_draft, _master(), true)}</div>
+            <div style="max-width:780px;margin:10px auto 0;display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;">
+                <button class="btn btn-sm btn-outline" onclick="DischargeFacilityModule._addRepair()">+ 보수사항 행 추가</button>
+                <div style="display:flex;gap:8px;">
+                    ${exists ? `<button class="btn btn-danger" onclick="DischargeFacilityModule._delete()">이 날짜 삭제</button>` : ''}
+                    <button class="btn btn-primary" onclick="DischargeFacilityModule._save()">${exists ? '수정 저장' : '저장'}</button>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function _collect() {
+        const m = _master();
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const d = {
+            date: _date, confirm: g('dfConfirm'), weather: g('dfWeather'), temp: g('dfTemp'),
+            ops: m.outlets.map((o, i) => ({ start: g('dfStart' + i), end: g('dfEnd' + i), remark: g('dfRemark' + i) })),
+            power: { A: g('dfPowerA'), B: g('dfPowerB') },
+            chem: { A: { name: g('dfChemNameA'), amount: g('dfChemAmtA') }, B: { name: g('dfChemNameB'), amount: g('dfChemAmtB') } },
+            repairs: []
+        };
+        const n = Math.max((_draft.repairs || []).length, 1);
+        for (let i = 0; i < n; i++) {
+            d.repairs.push({ facility: g('dfRepFac' + i), outlet: g('dfRepOut' + i), period: g('dfRepPeriod' + i), worker: g('dfRepWorker' + i), detail: g('dfRepDetail' + i) });
+        }
+        return d;
+    }
+
+    function _setDate(v) { _date = v || _today(); _loadDraft(); _paint(); }
+    function _go(delta) { _date = _shift(_date, delta); _loadDraft(); _paint(); }
+
+    function _addRepair() {
+        _draft = _collect();
+        _draft.repairs.push({});
+        _paint();
+    }
+    function _delRepair(i) {
+        _draft = _collect();
+        _draft.repairs.splice(i, 1);
+        _paint();
+    }
+
+    async function _save() {
+        if (_saving) return;
+        const d = _collect();
+        d.repairs = d.repairs.filter(r => Object.keys(r).some(k => r[k]));
+        _saving = true;
+        try {
+            const rec = _recFor(_date);
+            if (rec) await Storage.update(ST, rec.id, d);
+            else await Storage.add(ST, d);
+            UIUtils.toast(_date + ' 운영기록부가 저장되었습니다.', 'success');
+            _loadDraft();
+            _paint();
+        } catch (err) {
+            console.error('[DischargeFacilityModule] 저장 실패', err);
+            UIUtils.toast('저장에 실패했습니다: ' + ((err && err.message) || err), 'error');
+        } finally {
+            _saving = false;
+        }
+    }
+
+    function _delete() {
+        const rec = _recFor(_date);
+        if (!rec) return;
+        UIUtils.confirm(_date + ' 운영기록부를 삭제하시겠습니까?', async () => {
+            try {
+                await Storage.remove(ST, rec.id);
+                _loadDraft();
+                _paint();
+            } catch (err) {
+                UIUtils.toast('삭제에 실패했습니다.', 'error');
+            }
+        });
+    }
+
+    // ── 시설 기준(고정 항목) 편집 ───────────────────────────────
+    function _openMaster() {
+        const m = _master();
+        const f = 'class="form-input" style="padding:3px 5px;font-size:0.8rem;width:100%;"';
+        const body = `
+        <div style="max-height:70vh;overflow:auto;font-size:0.82rem;">
+            <div style="font-weight:600;margin:4px 0;">1. 배출시설 (배출구별)</div>
+            <table class="data-table" style="width:100%;"><thead><tr><th>배출구</th><th>배출시설(줄바꿈 가능)</th><th>용량</th><th>수량</th><th>기본 시작</th><th>기본 종료</th></tr></thead><tbody>
+            ${m.outlets.map((o, i) => `<tr><td style="text-align:center;">${i + 1}</td>
+                <td><textarea ${f} rows="2" id="dmName${i}">${_esc(o.name)}</textarea></td>
+                <td><input ${f} id="dmCap${i}" value="${_esc(o.cap)}"></td><td><input ${f} id="dmQty${i}" value="${_esc(o.qty)}"></td>
+                <td><input type="time" ${f} id="dmStart${i}" value="${_esc(o.start)}"></td><td><input type="time" ${f} id="dmEnd${i}" value="${_esc(o.end)}"></td></tr>`).join('')}
+            </tbody></table>
+            <div style="font-weight:600;margin:12px 0 4px;">2. 방지시설 운전사항</div>
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;"><label style="white-space:nowrap;">방지시설명</label><textarea ${f} rows="2" id="dmFacName">${_esc(m.facilityName)}</textarea></div>
+            <table class="data-table" style="width:100%;"><thead><tr><th>그룹</th><th>설치위치</th><th>처리용량</th><th>수량</th></tr></thead><tbody>
+            ${m.prevention.map((p, i) => `<tr><td><select ${f} id="dmGrp${i}"><option value="A"${p.group === 'A' ? ' selected' : ''}>A (전력·약품 공유)</option><option value="B"${p.group === 'B' ? ' selected' : ''}>B (전력·약품 공유)</option></select></td>
+                <td><input ${f} id="dmLoc${i}" value="${_esc(p.loc)}"></td><td><input ${f} id="dmPCap${i}" value="${_esc(p.cap)}"></td><td><input ${f} id="dmPQty${i}" value="${_esc(p.qty)}"></td></tr>`).join('')}
+            </tbody></table>
+            <table class="data-table" style="width:100%;margin-top:8px;"><thead><tr><th>그룹</th><th>처리오염물질</th><th>처리농도</th><th>처리효율</th></tr></thead><tbody>
+            ${['A', 'B'].map(k => `<tr><td style="text-align:center;">${k}</td><td><input ${f} id="dmPol${k}" value="${_esc(m.groups[k].pollutant)}"></td>
+                <td><input ${f} id="dmConc${k}" value="${_esc(m.groups[k].conc)}"></td><td><input ${f} id="dmEff${k}" value="${_esc(m.groups[k].eff)}"></td></tr>`).join('')}
+            </tbody></table>
+            <p style="color:var(--text-secondary);margin:8px 0 0;">※ 이미 저장된 날짜의 용량·수량·설치위치도 이 기준값으로 표시됩니다(시간·비고 등 일별 기록은 유지).</p>
+        </div>`;
+        UIUtils.showModal('시설 기준 편집', body, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="DischargeFacilityModule._saveMaster()">저장</button>`, 'lg');
+    }
+
+    async function _saveMaster() {
+        const keep = _collect();
+        const m0 = _master();
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const raw = id => (document.getElementById(id) || {}).value || '';
+        const master = {
+            outlets: m0.outlets.map((o, i) => ({ name: raw('dmName' + i).trim(), cap: g('dmCap' + i), qty: g('dmQty' + i), start: g('dmStart' + i), end: g('dmEnd' + i) })),
+            facilityName: raw('dmFacName').trim(),
+            prevention: m0.prevention.map((p, i) => ({ group: g('dmGrp' + i) || p.group, loc: g('dmLoc' + i), cap: g('dmPCap' + i), qty: g('dmPQty' + i) })),
+            groups: {}
+        };
+        ['A', 'B'].forEach(k => { master.groups[k] = { pollutant: g('dmPol' + k), conc: g('dmConc' + k), eff: g('dmEff' + k) }; });
+        try {
+            const rec = _masterRec();
+            if (rec) await Storage.update(ST, rec.id, { master: master });
+            else await Storage.add(ST, { kind: 'master', master: master });
+            UIUtils.closeModal();
+            UIUtils.toast('시설 기준이 저장되었습니다.', 'success');
+            _draft = keep;
+            _paint();
+        } catch (err) {
+            UIUtils.toast('저장에 실패했습니다.', 'error');
+        }
+    }
+
+    // ── 인쇄 (A4 세로, 날짜당 1장) ──────────────────────────────
+    function _openPrint() {
+        const f = 'class="form-input"';
+        const body = `
+        <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="display:flex;gap:8px;align-items:center;">
+                <div style="flex:1;"><label class="form-label">조회 시작일</label><input type="date" ${f} id="dfpFrom" value="${_date}"></div>
+                <div style="flex:1;"><label class="form-label">조회 종료일</label><input type="date" ${f} id="dfpTo" value="${_date}"></div>
+            </div>
+            <div style="font-size:0.78rem;color:var(--text-secondary);">저장된 날짜만 한 장씩 인쇄됩니다. (현재 화면 날짜 기본 선택)</div>
+        </div>`;
+        UIUtils.showModal('운영기록부 인쇄', body, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="DischargeFacilityModule._doPrint()">인쇄</button>`, 'sm');
+    }
+
+    function _doPrint() {
+        const g = id => ((document.getElementById(id) || {}).value || '').trim();
+        const from = g('dfpFrom'), to = g('dfpTo');
+        if (!from || !to || from > to) { UIUtils.toast('조회 기간을 확인하세요.', 'error'); return; }
+        const days = _days().filter(r => r.date >= from && r.date <= to);
+        if (!days.length) { UIUtils.toast('해당 기간에 저장된 기록이 없습니다. 먼저 저장하세요.', 'error'); return; }
+        const m = _master();
+        const pages = days.map(r => `<section class="pg">${_sheet(r, m, false)}</section>`).join('\n');
+        const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<title>배출시설 및 방지시설 운영기록부 ${from} ~ ${to}</title>
+<style>
+@page { size: portrait; margin: 10mm; }
+body { margin:0; }
+.pg { page-break-after:always; break-after:page; }
+.pg:last-child { page-break-after:auto; break-after:auto; }
+${_css()}
+.dfs { max-width:none; padding:0; }
+@media screen { body { background:#eee; padding:16px; } .pg { max-width:800px; margin:0 auto 16px; background:#fff; padding:12px; } }
+</style></head><body>
+${pages}
+<scr` + `ipt>window.onload=function(){setTimeout(function(){window.print();},300);};</scr` + `ipt>
+</body></html>`;
+        const w = window.open('', '_blank');
+        if (!w) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용한 뒤 다시 시도하세요.', 'error'); return; }
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+        UIUtils.closeModal();
+    }
+
+    return {
+        render, _renderInTab,
+        _setDate, _go, _addRepair, _delRepair, _save, _delete,
+        _openMaster, _saveMaster, _openPrint, _doPrint
     };
 })();

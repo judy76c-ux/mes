@@ -5,7 +5,7 @@
 
 const DB = (function() {
     const DB_NAME = 'ProductionMES_DB';
-    const DB_VERSION = 58;
+    const DB_VERSION = 60;
     let db = null;
 
     // 스토어 이름 - 전체 공정에 대응
@@ -145,6 +145,8 @@ const DB = (function() {
         // 폐수처리 계획/실적 (v47)
         WASTEWATER_PLAN: 'wastewater_plan',   // 계획 헤더 (연도, 회차)
         WASTEWATER_LOG:  'wastewater_log',    // 월별 계획/실적 상세
+        WASTEWATER_DAILY: 'wastewater_daily', // 폐수배출시설 운영일지 (별지 제20호서식) 일별 1행
+        EQUIP_DISCHARGE_LOG: 'equip_discharge_log', // 배출시설 및 방지시설 운영기록부 (일별)
 
         // MES 운영 게시판 (v48)
         BOARD_POSTS:    'board_posts',    // 게시글 (본문 + 이미지)
@@ -1396,6 +1398,16 @@ const DB = (function() {
                     const store = database.createObjectStore(STORES.PLAN_DELETE_LOGS, { keyPath: 'id' });
                     store.createIndex('deletedAt', 'deletedAt', { unique: false });
                     store.createIndex('planId', 'planId', { unique: false });
+                }
+                // v59: 폐수배출시설 운영일지 (일별)
+                if (oldVersion < 59 && !database.objectStoreNames.contains(STORES.WASTEWATER_DAILY)) {
+                    const store = database.createObjectStore(STORES.WASTEWATER_DAILY, { keyPath: 'id' });
+                    store.createIndex('date', 'date', { unique: false });
+                }
+                // v60: 배출시설 및 방지시설 운영기록부 (일별)
+                if (oldVersion < 60 && !database.objectStoreNames.contains(STORES.EQUIP_DISCHARGE_LOG)) {
+                    const store = database.createObjectStore(STORES.EQUIP_DISCHARGE_LOG, { keyPath: 'id' });
+                    store.createIndex('date', 'date', { unique: false });
                 }
             };
         });
