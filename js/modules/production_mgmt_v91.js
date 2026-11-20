@@ -44143,7 +44143,8 @@ var WastewaterModule = (function () {
         const g = id => ((document.getElementById(id) || {}).value || '').trim();
         const from = g('wwpFrom'), to = g('wwpTo');
         if (!from || !to || from > to) { UIUtils.toast('조회 기간을 확인하세요.', 'error'); return; }
-        const rows = _dailyRows().filter(r => r.date >= from && r.date <= to);
+        // 인쇄는 최근 날짜가 위로 오도록 내림차순 (본표와 붙임 표 모두 같은 순서)
+        const rows = _dailyRows().filter(r => r.date >= from && r.date <= to).sort((a, b) => b.date.localeCompare(a.date));
         if (!rows.length) { UIUtils.toast('해당 기간에 입력된 일지가 없습니다.', 'error'); return; }
 
         // 공식 인쇄 양식: 원료사용량·폐수위탁처리는 본표에서 "별지 참조"로 두고 붙임 표에 세부 내역을 적는다.
