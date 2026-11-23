@@ -4607,8 +4607,30 @@ var SalesDeliveryPlanModule = (function() {
      * 품명·컬러별 한 줄씩 뽑는다. 계획 유무와 무관하므로 계획이 없는 품목도 포함된다.
      * 결과는 StockSnapshotSync 가 서버 config('stock_snapshot_v1')에 올리고, 엑셀이 읽어간다. */
     function buildStockSnapshot() {
-        _takeWipSnapshot();
-        try {
+        // 레이져 재공 계산은 전체 이력을 훑는 무거운 연산이라 한 번만 계산해 품목마다 재사용한다.
+        // (같은 로직의 헬퍼가 SalesPlanningMaterialsModule 에 있지만 모듈이 달라 여기서 직접 호출한다.)
+        const wipSnap = { wip: null, residual: null };
+        if (typeof LaserWipModule !== 'undefined') {
+            try { if (LaserWipModule._calcWip) wipSnap.wip = LaserWipModule._calcWip(); } catch (e) {}
+            try { if (LaserWipModule._calcLaserResidualWip) wipSnap.residual = LaserWipModule._calcLaserResidualWip(); } catch (e) {}
+        }
+        const residualOf = row => {
+            try {
+                if (typeof LaserWipModule !== 'undefined' && LaserWipModule.getResidualQty) {
+                    return _num(LaserWipModule.getResidualQty(row.carModel, row.partName, row.color, wipSnap.residual));
+                }
+            } catch (e) {}
+            return 0;
+        };
+        const afterLaserOf = row => {
+            try {
+                if (typeof LaserWipModule !== 'undefined' && LaserWipModule.getWipStock) {
+                    return _num(LaserWipModule.getWipStock(row.carModel, row.partName, row.color, wipSnap.wip));
+                }
+            } catch (e) {}
+            return 0;
+        };
+        {
             const wh = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
                 ? ProductWarehouseModule.getStockItems() : null;
             return _products().map(p => {
@@ -4632,12 +4654,10 @@ var SalesDeliveryPlanModule = (function() {
                     finishedStock: finished.balance,
                     shippingStandby: _shippingStandbyQty(row),
                     laserStandby: _isLaserEnd(row) ? _laserStandbyQty(row) : 0,
-                    laserResidual: _laserResidualQty(row),
-                    afterLaserWip: _afterLaserWipQty(row)
+                    laserResidual: residualOf(row),
+                    afterLaserWip: afterLaserOf(row)
                 };
             });
-        } finally {
-            _wipSnapshot = null;
         }
     }
 
