@@ -29,14 +29,16 @@
                 if (prevAt && Date.now() - prevAt < FRESH_MS) return { skipped: 'fresh' };
             }
             const rows = SalesDeliveryPlanModule.buildStockSnapshot();
+            const injectionRows = buildInjectionRows();
             const now = new Date();
             await Storage.setConfigValue(KEY, {
                 updatedAt: now.toISOString(),
                 updatedAtKst: now.toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }),
                 count: rows.length,
-                rows: rows
+                rows: rows,
+                injectionRows: injectionRows
             });
-            const nas = await uploadExcelToNas(rows);
+            const nas = await uploadExcelToNas(rows, injectionRows);
             console.log(`[StockSnapshot] ${rows.length}건 업로드, NAS 엑셀:`, nas);
             return { ok: true, count: rows.length, nas };
         } catch (e) {
@@ -56,10 +58,28 @@
         ['레이져 포장 잔량', 'laserResidual']
     ];
 
-    function buildWorkbook(rows) {
+    // 사출 자재 재고 — 사출 창고 화면과 같은 계산(InjectionWarehouseModule.getStockMap).
+    // 사출 창고는 제품 마스터가 아니라 사출 자재 마스터(차종·사출명·컬러) 기준이라 별도 목록이다.
+    function buildInjectionRows() {
+        try {
+            if (typeof InjectionWarehouseModule === 'undefined' || !InjectionWarehouseModule.getStockMap) return [];
+            const map = InjectionWarehouseModule.getStockMap() || {};
+            return Object.keys(map).map(k => map[k])
+                .map(g => ({ customer: '', carModel: g.carModel || '', partName: g.partName || '', color: g.color || '', injectionStock: Number(g.stock) || 0 }))
+                .sort((a, b) => String(a.carModel).localeCompare(String(b.carModel), 'ko')
+                    || String(a.partName).localeCompare(String(b.partName), 'ko')
+                    || String(a.color).localeCompare(String(b.color), 'ko'));
+        } catch (e) {
+            console.warn('[StockSnapshot] 사출 재고 계산 실패:', e);
+            return [];
+        }
+    }
+
+    function buildWorkbook(rows, injectionRows) {
         const wb = XLSX.utils.book_new();
         SHEETS.forEach(([name, field]) => {
-            const data = rows.map(r => ({
+            const src = field === 'injectionStock' ? (injectionRows || []) : rows;
+            const data = src.map(r => ({
                 '납품처': r.customer, '차종': r.carModel, '품명': r.partName, '컬러': r.color,
                 '수량': Number(r[field]) || 0
             }));
@@ -82,18 +102,18 @@
         if (typeof SalesDeliveryPlanModule === 'undefined' || !SalesDeliveryPlanModule.buildStockSnapshot) {
             alert('재고 계산 모듈이 준비되지 않았습니다.'); return;
         }
-        const wb = buildWorkbook(SalesDeliveryPlanModule.buildStockSnapshot());
+        const wb = buildWorkbook(SalesDeliveryPlanModule.buildStockSnapshot(), buildInjectionRows());
         const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).replace(/[-:]/g, '').replace(' ', '_').slice(0, 13);
         XLSX.writeFile(wb, `MES_재고현황_${stamp}.xlsx`);
     }
 
     // 서버(NAS 마운트 폴더)에 엑셀 저장 — 실패해도 스냅샷 업로드에는 영향 없다.
-    async function uploadExcelToNas(rows) {
+    async function uploadExcelToNas(rows, injectionRows) {
         try {
             if (typeof XLSX === 'undefined' || typeof ApiClient === 'undefined' || !ApiClient.getBase) return { skipped: 'no-lib' };
             const base = ApiClient.getBase();
             if (!base) return { skipped: 'no-base' };
-            const bytes = XLSX.write(buildWorkbook(rows), { bookType: 'xlsx', type: 'array' });
+            const bytes = XLSX.write(buildWorkbook(rows, injectionRows), { bookType: 'xlsx', type: 'array' });
             const res = await fetch(`${base}/api/stock-excel`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/octet-stream' },

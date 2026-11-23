@@ -4643,14 +4643,12 @@ var SalesDeliveryPlanModule = (function() {
                     product: p,
                     processEnd: _endProcess(p)
                 };
-                const injection = _stockSummary(DB.STORES.INJECTION_INVENTORY, row);
                 const finished = _finishedSummary(row, wh);
                 return {
                     customer: row.customer,
                     carModel: row.carModel,
                     partName: row.partName,
                     color: row.color,
-                    injectionStock: injection.balance,
                     finishedStock: finished.balance,
                     shippingStandby: _shippingStandbyQty(row),
                     laserStandby: _isLaserEnd(row) ? _laserStandbyQty(row) : 0,

@@ -13764,6 +13764,7 @@ var InjectionWarehouseModule = (function() {
     }
 
     return {
+        getStockMap: _calcStockMap,   // 사출 창고 화면과 같은 재고 계산 (엑셀 재고 스냅샷용)
         render,
         _switchTab,
         loadData,

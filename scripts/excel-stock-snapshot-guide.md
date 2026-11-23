@@ -21,9 +21,9 @@ let
     Source = Json.Document(Web.Contents("http://192.168.10.2:3000/api/config/stock_snapshot_v1")),
     T = Table.FromList(Source[rows], Splitter.SplitByNothing(), null, null, ExtraValues.Error),
     Expanded = Table.ExpandRecordColumn(T, "Column1",
-        {"customer","carModel","partName","color","injectionStock","finishedStock","shippingStandby","laserStandby","laserResidual","afterLaserWip"}),
+        {"customer","carModel","partName","color","finishedStock","shippingStandby","laserStandby","laserResidual","afterLaserWip"}),
     Typed = Table.TransformColumnTypes(Expanded, {
-        {"injectionStock", type number}, {"finishedStock", type number}, {"shippingStandby", type number},
+        {"finishedStock", type number}, {"shippingStandby", type number},
         {"laserStandby", type number}, {"laserResidual", type number}, {"afterLaserWip", type number}})
 in
     Typed
@@ -36,7 +36,6 @@ in
 ## 2. 열 의미
 | 열 | 의미 | 엑셀 시트 대응 |
 |---|---|---|
-| injectionStock | 사출 창고 재고 | 자재(사출) 영역 |
 | finishedStock | 완제품 창고 재고 | 제품 영역 |
 | shippingStandby | 출하검사 대기 | 완제품에 합산해 볼지 결정 |
 | laserStandby | 레이져 대기 | 레이져대기 시트 |
@@ -44,6 +43,19 @@ in
 | afterLaserWip | 레이져 후 재공 | |
 
 영업 계획 화면의 "완제품"은 `finishedStock + shippingStandby` 입니다. 엑셀 제품 영역을 MES 화면과 맞추려면 두 열을 더하세요.
+
+### 사출 자재 재고는 별도 쿼리 (`injectionRows`)
+사출 창고는 제품 마스터가 아니라 사출 자재 마스터(차종·사출명·컬러) 기준이라 목록이 따로 있다.
+같은 방식으로 쿼리를 하나 더 만들고(이름 `사출재고`), `rows` 대신 `injectionRows` 를 펼친다.
+```m
+let
+    Source = Json.Document(Web.Contents("http://192.168.10.2:3000/api/config/stock_snapshot_v1")),
+    T = Table.FromList(Source[injectionRows], Splitter.SplitByNothing(), null, null, ExtraValues.Error),
+    Expanded = Table.ExpandRecordColumn(T, "Column1", {"carModel","partName","color","injectionStock"}),
+    Typed = Table.TransformColumnTypes(Expanded, {{"injectionStock", type number}})
+in
+    Typed
+```
 
 ## 3. 시트 수식 교체
 엑셀의 품명 표기(`DOOR KNOB`, `HIGH DOOR KNOB`…)와 MES 마스터의 품명이 다를 수 있으므로,
@@ -55,7 +67,7 @@ in
 재고현황 셀 수식 예 (사출 재고):
 
 ```
-=SUMIFS(재고스냅샷[injectionStock], 재고스냅샷[carModel], 매핑!B2, 재고스냅샷[partName], 매핑!C2, 재고스냅샷[color], 매핑!D2)
+=SUMIFS(사출재고[injectionStock], 사출재고[carModel], 매핑!B2, 사출재고[partName], 매핑!C2, 사출재고[color], 매핑!D2)
 ```
 
 - 완제품: `finishedStock` (+ `shippingStandby`)
