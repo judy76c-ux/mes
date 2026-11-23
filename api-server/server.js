@@ -454,6 +454,43 @@ app.post('/api/docs/:storeName/bulk', async (req, res) => {
 });
 
 // ?? ?ㅼ젙 議고쉶 ??
+// Stock status Excel -> NAS folder (mounted into the container, default /mnt/nas-stock).
+// The browser builds the xlsx and PUTs the bytes here. Refuses to write unless the dir is a real cifs/nfs mount,
+// so a missing mount never silently fills the container disk.
+const STOCK_EXCEL_DIR = process.env.STOCK_EXCEL_DIR || '/mnt/nas-stock';
+// STOCK_EXCEL_DIR is the cifs mount point (share root KCpaint); files go into SUBDIR under it ("2.도장창고관리").
+const STOCK_EXCEL_SUBDIR = process.env.STOCK_EXCEL_SUBDIR !== undefined
+  ? process.env.STOCK_EXCEL_SUBDIR
+  : '2.도장창고관리';
+const STOCK_EXCEL_FILE ='재고현황_MES.xlsx'; // MES 재고현황 (escaped to stay encoding-safe)
+app.put('/api/stock-excel', express.raw({ type: '*/*', limit: '20mb' }), async (req, res) => {
+  try {
+    const mounts = await fs.readFile('/proc/mounts', 'utf8').catch(() => '');
+    const mounted = mounts.split('\n').some(line => {
+      const cols = line.split(' ');
+      return cols[1] === STOCK_EXCEL_DIR && (cols[2] === 'cifs' || (cols[2] || '').startsWith('nfs'));
+    });
+    if (!mounted) return res.status(503).json({ error: 'stock excel dir is not mounted', dir: STOCK_EXCEL_DIR });
+    const body = req.body;
+    if (!Buffer.isBuffer(body) || body.length < 100) return res.status(400).json({ error: 'empty body' });
+    const outDir = path.join(STOCK_EXCEL_DIR, STOCK_EXCEL_SUBDIR);
+    await fs.access(outDir).catch(() => { throw new Error('output folder not found: ' + outDir); });
+    const target = path.join(outDir, STOCK_EXCEL_FILE);
+    const tmp = path.join(outDir, '.' + STOCK_EXCEL_FILE + '.tmp');
+    await fs.writeFile(tmp, body);
+    try {
+      await fs.rename(tmp, target);
+    } catch (e) {
+      await fs.unlink(tmp).catch(() => {});
+      // Most likely the target is open in Excel on another PC (SMB sharing violation). Retry next cycle.
+      return res.status(423).json({ error: 'target locked or busy: ' + e.message });
+    }
+    res.json({ success: true, file: target, bytes: body.length });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/config/:key', async (req, res) => {
   const { key } = req.params;
   try {

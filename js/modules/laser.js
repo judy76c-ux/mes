@@ -5254,7 +5254,10 @@ var LaserInspectionModule = (function() {
         const container = document.getElementById('liInspectorContainer');
         if (!container) return;
 
-        const inspectors = Storage.getAll(DB.STORES.INSPECTORS) || [];
+        // 레이져 외관 검사자는 '자주검사자'(검사자 마스터 주요 공정에 자주검사 포함)만 선택 가능.
+        // 예전에 저장된 비(非)자주검사자는 아래 orphan 처리로 이름 그대로 보여 준다.
+        const inspectors = (Storage.getAll(DB.STORES.INSPECTORS) || [])
+            .filter(insp => Array.isArray(insp.processes) && insp.processes.includes('self'));
         if (!container.inspectorCount) {
             container.inspectorCount = container.querySelectorAll('[id^="liInspector"]').length;
         }
@@ -5282,6 +5285,7 @@ var LaserInspectionModule = (function() {
                     onchange="LaserInspectionModule._syncInspectorOptions()">
                     <option value="">선택 안함</option>
                     ${orphanName ? `<option value="__saved__${orphanAttr}" selected>${orphanText}</option>` : ''}
+                    ${inspectors.length === 0 ? '<option value="" disabled>자주검사자 미등록</option>' : ''}
                     ${inspectors.map(insp => {
                         const id = insp.id || '';
                         const name = insp.name || insp.id || '';

@@ -36,8 +36,9 @@
                 count: rows.length,
                 rows: rows
             });
-            console.log(`[StockSnapshot] ${rows.length}건 업로드`);
-            return { ok: true, count: rows.length };
+            const nas = await uploadExcelToNas(rows);
+            console.log(`[StockSnapshot] ${rows.length}건 업로드, NAS 엑셀:`, nas);
+            return { ok: true, count: rows.length, nas };
         } catch (e) {
             console.warn('[StockSnapshot] 업로드 실패:', e);
             return { error: String(e && e.message || e) };
@@ -46,7 +47,7 @@
         }
     }
 
-    // 현재 재고를 엑셀 한 파일로 내려받는다 (브라우저 다운로드 폴더에 저장됨).
+    // 현재 재고를 엑셀 통합문서로 만든다 (수량 0인 품목도 모두 포함).
     const SHEETS = [
         ['사출 자재', 'injectionStock'],
         ['완제품 창고', 'finishedStock'],
@@ -55,22 +56,59 @@
         ['레이져 포장 잔량', 'laserResidual']
     ];
 
+    function buildWorkbook(rows) {
+        const wb = XLSX.utils.book_new();
+        SHEETS.forEach(([name, field]) => {
+            const data = rows.map(r => ({
+                '납품처': r.customer, '차종': r.carModel, '품명': r.partName, '컬러': r.color,
+                '수량': Number(r[field]) || 0
+            }));
+            const ws = XLSX.utils.json_to_sheet(data);
+            ws['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 32 }, { wch: 16 }, { wch: 10 }];
+            XLSX.utils.book_append_sheet(wb, ws, name);
+        });
+        // 마지막 시트: 갱신 시각 (엑셀에서 최신 여부 확인용)
+        const info = XLSX.utils.aoa_to_sheet([
+            ['갱신시각(KST)', new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' })],
+            ['품목 수', rows.length]
+        ]);
+        XLSX.utils.book_append_sheet(wb, info, '갱신정보');
+        return wb;
+    }
+
+    // 브라우저 다운로드 폴더로 내려받기
     function downloadExcel() {
         if (typeof XLSX === 'undefined') { alert('엑셀 라이브러리가 로드되지 않았습니다.'); return; }
         if (typeof SalesDeliveryPlanModule === 'undefined' || !SalesDeliveryPlanModule.buildStockSnapshot) {
             alert('재고 계산 모듈이 준비되지 않았습니다.'); return;
         }
-        const rows = SalesDeliveryPlanModule.buildStockSnapshot();
-        const wb = XLSX.utils.book_new();
-        SHEETS.forEach(([name, field]) => {
-            const data = rows.filter(r => Number(r[field]) !== 0)
-                .map(r => ({ '납품처': r.customer, '차종': r.carModel, '품명': r.partName, '컬러': r.color, '수량': Number(r[field]) || 0 }));
-            const ws = XLSX.utils.json_to_sheet(data.length ? data : [{ '납품처': '', '차종': '', '품명': '', '컬러': '', '수량': '' }]);
-            ws['!cols'] = [{ wch: 14 }, { wch: 14 }, { wch: 32 }, { wch: 16 }, { wch: 10 }];
-            XLSX.utils.book_append_sheet(wb, ws, name);
-        });
+        const wb = buildWorkbook(SalesDeliveryPlanModule.buildStockSnapshot());
         const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).replace(/[-:]/g, '').replace(' ', '_').slice(0, 13);
         XLSX.writeFile(wb, `MES_재고현황_${stamp}.xlsx`);
+    }
+
+    // 서버(NAS 마운트 폴더)에 엑셀 저장 — 실패해도 스냅샷 업로드에는 영향 없다.
+    async function uploadExcelToNas(rows) {
+        try {
+            if (typeof XLSX === 'undefined' || typeof ApiClient === 'undefined' || !ApiClient.getBase) return { skipped: 'no-lib' };
+            const base = ApiClient.getBase();
+            if (!base) return { skipped: 'no-base' };
+            const bytes = XLSX.write(buildWorkbook(rows), { bookType: 'xlsx', type: 'array' });
+            const res = await fetch(`${base}/api/stock-excel`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/octet-stream' },
+                body: bytes
+            });
+            if (!res.ok) {
+                const msg = await res.text().catch(() => '');
+                console.warn('[StockSnapshot] NAS 엑셀 저장 실패:', res.status, msg);
+                return { error: res.status };
+            }
+            return { ok: true };
+        } catch (e) {
+            console.warn('[StockSnapshot] NAS 엑셀 저장 실패:', e);
+            return { error: String(e && e.message || e) };
+        }
     }
 
     function start() {
