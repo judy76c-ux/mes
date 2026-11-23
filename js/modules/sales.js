@@ -1231,7 +1231,9 @@ var SalesDeliveryPlanModule = (function() {
         const linked = (Array.isArray(list) ? list : []).find(r => String(r.salesDeliveryId || '') === String(deliveryId));
         const shipmentId = (linked && linked.id) || `sdp_${deliveryId}`;
         const customer = (delivery && delivery.customer) || row.customer || '';
+        let written = 0;
         for (const a of _allocateWarehouseLots(row, qty)) {
+            written += a.quantity;
             await Storage.add(DB.STORES.PRODUCT_INVENTORY, {
                 date: (delivery && delivery.date) || '',
                 type: '출고',
@@ -1247,6 +1249,7 @@ var SalesDeliveryPlanModule = (function() {
                 autoDeliveryOut: true
             });
         }
+        return written;
     }
 
     function _stockSummary(storeName, item) {
@@ -1500,6 +1503,7 @@ var SalesDeliveryPlanModule = (function() {
                             <button type="button" class="btn btn-outline btn-sm" onclick="SalesDeliveryPlanModule.shiftMainDateRange(-7)" title="기간을 7일 이전으로 이동">◀ 7일</button>
                             <button type="button" class="btn btn-outline btn-sm" onclick="SalesDeliveryPlanModule.jumpMainDateToday()" title="오늘 날짜로 이동">오늘</button>
                             <button type="button" class="btn btn-outline btn-sm" onclick="SalesDeliveryPlanModule.shiftMainDateRange(7)" title="기간을 7일 이후로 이동">7일 ▶</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="StockSnapshotSync.downloadExcel()" title="현재 사출·완제품·레이져 재고를 엑셀 파일로 내려받기">재고 엑셀</button>
                         </div>
                     </div>
                     <div class="form-group">
@@ -3375,6 +3379,7 @@ var SalesDeliveryPlanModule = (function() {
     //  · 남은 수량 = 납품 수량 − 연결된 창고 출고 합계(자동 출고 + 금일 출하 LOT 출고 + 누락출고분 출고)
     //  · 반영하면 연결 출고 합계가 납품 수량과 같아져 다시 목록에 나오지 않는다(멱등).
     let _unref = { items: [], selected: new Set(), from: '', to: '', busy: false };
+    let _unrefResult = null;   // 직전 반영 결과(모달에 이유와 함께 표시)
 
     async function _buildUnreflected() {
         const wh = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
@@ -3443,7 +3448,9 @@ var SalesDeliveryPlanModule = (function() {
         });
     }
 
-    async function openUnreflectedOutModal() {
+    function openUnreflectedOutModal() { _unrefResult = null; return _openUnreflectedOutModal(); }
+
+    async function _openUnreflectedOutModal() {
         const items = await _buildUnreflected();
         _unref = { items, selected: new Set(), from: _addDays(UIUtils.today(), -14), to: UIUtils.today(), busy: false };
         UIUtils.showModal({
@@ -3461,6 +3468,11 @@ var SalesDeliveryPlanModule = (function() {
                     <button class="btn btn-outline btn-sm" onclick="SalesDeliveryPlanModule.unrefSelectAll(true)">반영 가능 전체 선택</button>
                     <button class="btn btn-outline btn-sm" onclick="SalesDeliveryPlanModule.unrefSelectAll(false)">선택 해제</button>
                 </div>
+                ${_unrefResult ? `<div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;font-size:0.82rem;line-height:1.6;background:${_unrefResult.skipped.length ? 'rgba(245,158,11,0.1)' : 'rgba(16,185,129,0.1)'};">
+                    <strong>직전 반영 결과</strong> — 반영 ${_unrefResult.done.length}건${_unrefResult.skipped.length ? ` · 건너뜀 ${_unrefResult.skipped.length}건` : ''}
+                    ${_unrefResult.done.length ? `<div style="color:var(--text-secondary);">반영: ${_unrefResult.done.map(_esc).join(' / ')}</div>` : ''}
+                    ${_unrefResult.skipped.length ? `<div style="color:var(--accent-red);">건너뜀 사유: ${_unrefResult.skipped.map(_esc).join(' / ')}</div>` : ''}
+                </div>` : ''}
                 <div id="sdpUnrefSummary" style="font-size:0.85rem;margin-bottom:8px;"></div>
                 <div id="sdpUnrefTable" style="max-height:52vh;overflow:auto;"></div>
             `,
@@ -3564,7 +3576,12 @@ var SalesDeliveryPlanModule = (function() {
                 if (_isFutureDate(it.date)) { skipped.push(`${it.partName}: 납품일 미도래`); continue; }
                 const stock = _currentFinishedStock(it.row);
                 if (stock < it.remaining) { skipped.push(`${it.partName}(${it.date}): 재고 부족`); continue; }
-                await _writeAutoOutRecords(it.row, delivery, delivery.id, it.remaining);
+                const written = await _writeAutoOutRecords(it.row, delivery, delivery.id, it.remaining);
+                if (written < it.remaining) {
+                    // 표시용 재고는 찾았는데 LOT 배정이 모자란 경우 — 조용히 넘어가지 않고 이유를 남긴다.
+                    skipped.push(`${it.partName}(${it.date}): LOT 배정 실패 (배정 ${_fmt(written)} / 필요 ${_fmt(it.remaining)})`);
+                    continue;
+                }
                 // 반영이 끝난 건은 자동 출고가 납품 수량과 같아졌으므로 '소급 제외 수량'을 0으로 정리한다.
                 if (_num(delivery.untrackedQty) > 0) {
                     await Storage.update(DB.STORES.SALES_DELIVERY, delivery.id, { ...delivery, untrackedQty: 0 });
@@ -3577,10 +3594,11 @@ var SalesDeliveryPlanModule = (function() {
         } finally {
             _unref.busy = false;
         }
-        UIUtils.toast(`창고 출고 반영 ${done.length}건 완료${skipped.length ? ` / 건너뜀 ${skipped.length}건 (${skipped.slice(0, 2).join('; ')}${skipped.length > 2 ? ' …' : ''})` : ''}`,
-            skipped.length ? 'warning' : 'success');
+        _unrefResult = { done: done.map(it => `${it.date} ${it.partName} ${_fmt(it.remaining)} EA`), skipped };
+        UIUtils.toast(`창고 출고 반영 ${done.length}건 완료 / 건너뜀 ${skipped.length}건${skipped.length ? ` — ${skipped.slice(0, 3).join('; ')}${skipped.length > 3 ? ' 외' : ''}` : ''}`,
+            done.length && !skipped.length ? 'success' : 'warning');
         search();
-        openUnreflectedOutModal();
+        _openUnreflectedOutModal();
     }
 
     async function saveNew() {
@@ -4584,7 +4602,47 @@ var SalesDeliveryPlanModule = (function() {
         if (next.length !== list.length) await Storage.setConfigValue(TODAY_SHIPMENT_CONFIG_KEY, next);
     }
 
+    /* ── 재고 스냅샷 (엑셀 재고현황 연동용) ──────────────────────────────────
+     * 영업 계획 표와 같은 계산(_stockSummary·_finishedSummary·레이져 재공 엔진)을 제품 마스터 기준으로
+     * 품명·컬러별 한 줄씩 뽑는다. 계획 유무와 무관하므로 계획이 없는 품목도 포함된다.
+     * 결과는 StockSnapshotSync 가 서버 config('stock_snapshot_v1')에 올리고, 엑셀이 읽어간다. */
+    function buildStockSnapshot() {
+        _takeWipSnapshot();
+        try {
+            const wh = (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.getStockItems)
+                ? ProductWarehouseModule.getStockItems() : null;
+            return _products().map(p => {
+                const row = {
+                    productId: p.id || '',
+                    customer: _customerOf(p),
+                    carModel: p.carModel || '',
+                    partName: p.partName || '',
+                    color: p.color || '',
+                    product: p,
+                    processEnd: _endProcess(p)
+                };
+                const injection = _stockSummary(DB.STORES.INJECTION_INVENTORY, row);
+                const finished = _finishedSummary(row, wh);
+                return {
+                    customer: row.customer,
+                    carModel: row.carModel,
+                    partName: row.partName,
+                    color: row.color,
+                    injectionStock: injection.balance,
+                    finishedStock: finished.balance,
+                    shippingStandby: _shippingStandbyQty(row),
+                    laserStandby: _isLaserEnd(row) ? _laserStandbyQty(row) : 0,
+                    laserResidual: _laserResidualQty(row),
+                    afterLaserWip: _afterLaserWipQty(row)
+                };
+            });
+        } finally {
+            _wipSnapshot = null;
+        }
+    }
+
     return {
+        buildStockSnapshot,
         render,
         search,
         openOrphanPlanModal,

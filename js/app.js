@@ -172,6 +172,9 @@ const App = (function() {
                 PaintingWorkModule.startQualityIssueWatch();
             }
 
+            // 엑셀 재고현황 연동용 재고 스냅샷 (1시간마다 서버 config 에 업로드)
+            if (typeof StockSnapshotSync !== 'undefined') StockSnapshotSync.start();
+
             // 5. 첫 방문 체크
             checkFirstVisit();
 

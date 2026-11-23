@@ -2364,8 +2364,48 @@ var InjectionWarehouseModule = (function() {
         return record;
     }
 
+    /** 반납 입고 LOT에 원래 사출 수입검사일·생산처를 이어 붙인다 — 같은 LOT의 이전 입고 기록 → 검사 테이블 순으로 찾는다.
+     *  못 찾으면 비워 두고(상세 화면에서 수량 보정으로 직접 입력 가능), 값을 지어내지 않는다. */
+    function _stampReturnOrigin(record) {
+        if (!_isSiteReturnInbound(record)) return;
+        const prior = (Storage.getAll(STORE) || []).filter(function (d) {
+            return d.type !== '출고' && d.carModel === record.carModel && d.partName === record.partName;
+        }).sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+        const rows = (record.lots && record.lots.length) ? record.lots : (record.lotNo ? [{ lotNo: record.lotNo }] : []);
+        const inspFor = function (lotNo) {
+            const key = _lotKey(lotNo);
+            for (let i = 0; i < prior.length; i++) {
+                const d = prior[i];
+                const dl = (d.lots && d.lots.length) ? d.lots : (d.lotNo ? [{ lotNo: d.lotNo }] : []);
+                const hit = dl.find(function (l) { return _lotKey(l.lotNo) === key; });
+                if (!hit) continue;
+                const date = hit.inspDate || d.inspDate;
+                if (date) return String(date);
+            }
+            if (typeof Trace !== 'undefined' && Trace.resolveInjInspection) {
+                return Trace.resolveInjInspection(record.partName, lotNo, null).inspDate || '';
+            }
+            return '';
+        };
+        if (record.lots && record.lots.length) {
+            record.lots = record.lots.map(function (l) {
+                if (l.inspDate) return l;
+                const d = inspFor(l.lotNo);
+                return d ? Object.assign({}, l, { inspDate: d }) : l;
+            });
+        } else if (record.lotNo && !record.inspDate) {
+            const d = inspFor(record.lotNo);
+            if (d) record.inspDate = d;
+        }
+        if (!record.supplier) {
+            const withSup = prior.find(function (d) { return d.supplier && d.supplier !== '-'; });
+            if (withSup) record.supplier = withSup.supplier;
+        }
+    }
+
     async function _addInventoryRecord(record) {
         _assertSiteReturnInjColor(record);
+        _stampReturnOrigin(record);
         _ensureUniqueLotOnInbound(record);
         _stampInspPassQty(record);
         _enrichStockSnapshot(record);
@@ -4140,7 +4180,7 @@ var InjectionWarehouseModule = (function() {
         const currentLots = lotList
             .map(l => ({ lot: l.lotNo, qty: l.qty, date: l.date, supplier: l.supplier }))
             .filter(item => item.qty !== 0)
-            .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.lot.localeCompare(b.lot));
+            .sort(_fifoLotCompare);
 
         // 출고 리스트업 대기분 반영 — 이미 담은 LOT은 가용 수량에서 빼고 재선택 불가
         const listupPendingByLot = _getPendingOutgoingByLot(carModel, partName, color, null);
@@ -4197,6 +4237,11 @@ var InjectionWarehouseModule = (function() {
                 if (inspDate) _lotInspMap[key] = { date: String(inspDate), inspId: r.inspId || '' };
             });
         });
+        // 반납 입고 기록처럼 생산처가 비어 있는 LOT은 같은 품목의 최근 생산처를 보여 준다.
+        const _supplierFallback = (function () {
+            const hit = items.find(function (r) { return r.type !== '출고' && r.supplier && r.supplier !== '-'; });
+            return hit ? hit.supplier : '';
+        })();
         const _lotInspCell = (lotNo) => {
             const key = _lotKey(lotNo);
             let info = _lotInspMap[key];
@@ -4217,7 +4262,7 @@ var InjectionWarehouseModule = (function() {
         };
 
         // 선입 역전(보관 LOT): 더 최신 LOT이 이 LOT보다 먼저 창고에 입고된 경우.
-        // 출고 FIFO는 창고 입고일 기준이라 이 LOT이 뒤로 밀려 오래 남게 된다.
+        // 출고 FIFO는 LOT 번호 순이라 이 LOT이 먼저 출고 대상이 된다(표시용 경고).
         const _stockedLots = currentLots.filter(x => x.qty > 0 && _isComparableLot(x.lot));
         const _lateLotInfo = (d) => {
             if (!(d.qty > 0) || !_isComparableLot(d.lot) || !d.date) return null;
@@ -4235,7 +4280,7 @@ var InjectionWarehouseModule = (function() {
             const _lateNewer = _lateLotInfo(d);
             const lateBadge = _lateNewer
                 ? _fifoInversionBadge(_lateNewer, '선입 역전',
-                    '더 최신 LOT ' + _lateNewer + '이(가) 이 LOT(' + d.lot + ')보다 먼저 입고되어 있습니다. 시스템 FIFO는 입고일 기준이므로 이 오래된 LOT을 먼저 출고하도록 확인하세요.')
+                    '더 최신 LOT ' + _lateNewer + '이(가) 이 LOT(' + d.lot + ')보다 먼저 입고되어 있습니다. 출고 FIFO는 LOT 번호 순이므로 이 오래된 LOT이 먼저 출고됩니다.')
                 : '';
             const pendingQty = listupPendingByLot[_normInvLotNo(d.lot)] || 0;
             const availQty = isNeg ? d.qty : Math.max(0, (Number(d.qty) || 0) - pendingQty);
@@ -4276,7 +4321,7 @@ var InjectionWarehouseModule = (function() {
                     <td style="white-space:nowrap;">${d.date || '-'}</td>
                     <td>${d.lot || '-'}${fifoBadge}${lateBadge}${pendingBadge}${badLotBadge}${isNeg ? ' <span title="입고보다 출고가 많아 어느 LOT에서도 차감하지 못한 수량" style="font-size:0.7rem;color:var(--accent-red);font-weight:700;">⚠ 과다출고</span>' : ''}</td>
                     <td style="white-space:nowrap;">${isNeg ? '-' : _lotInspCell(d.lot)}</td>
-                    <td>${d.supplier || '-'}</td>
+                    <td>${d.supplier || _supplierFallback || '-'}</td>
                     <td style="text-align:right; color:${isNeg ? 'var(--accent-red)' : 'var(--accent-green)'}; font-weight:600;">
                         ${qtyCell}
                     </td>
@@ -4554,6 +4599,16 @@ var InjectionWarehouseModule = (function() {
         const primary = recs[0] || {};
         const dateOnly = String(primary.date || '').slice(0, 10);
         const supplier = String(primary.supplier || '').replace(/"/g, '&quot;');
+        // 현재 이 LOT에 붙어 있는 사출 수입검사일(있으면) — 반납 LOT처럼 비어 있으면 직접 입력할 수 있게 한다.
+        const _curInsp = (function () {
+            for (let i = 0; i < recs.length; i++) {
+                const rl = (recs[i].lots && recs[i].lots.length) ? recs[i].lots : [];
+                const hit = rl.find(function (l) { return _lotKey(l.lotNo) === oldLot; });
+                const v = (hit && hit.inspDate) || recs[i].inspDate;
+                if (v) return String(v).slice(0, 10);
+            }
+            return '';
+        })();
 
         UIUtils.showModal(
             '수량 보정',
@@ -4570,6 +4625,13 @@ var InjectionWarehouseModule = (function() {
                 <div class="form-group">
                     <label class="form-label">생산처</label>
                     <input type="text" class="form-input" id="lotEditSupplier" value="${supplier}" placeholder="예: 알리">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label class="form-label">사출 수입검사일</label>
+                    <input type="date" class="form-input" id="lotEditInspDate" value="${_curInsp}">
+                    <div style="font-size:0.72rem;color:var(--text-muted);margin-top:3px;">반납 등으로 검사일이 비어 있으면 원래 수입검사일을 입력하세요.</div>
                 </div>
             </div>
             <div class="form-row">
@@ -4638,6 +4700,8 @@ var InjectionWarehouseModule = (function() {
                `저장할 때마다 차이만큼 새로 누적되니, 중복 저장이 아닌지 다시 확인해 주세요.\n\n그래도 계속하시겠습니까?`;
     }
 
+    let _lotEditInspDate = '';
+
     async function saveLotEdit(carModel, partName, color, oldLot, oldQty) {
         if (!_canEditWarehouseLot()) {
             UIUtils.toast('수량 보정 권한이 있는 사용자만 LOT 수량을 수정할 수 있습니다.', 'warning');
@@ -4647,6 +4711,7 @@ var InjectionWarehouseModule = (function() {
         const newDate     = ((document.getElementById('lotEditDate')     || {}).value || '').trim();
         const newSupplier = ((document.getElementById('lotEditSupplier') || {}).value || '').trim();
         const newQty      = Number((document.getElementById('lotEditQty') || {}).value);
+        _lotEditInspDate  = ((document.getElementById('lotEditInspDate') || {}).value || '').trim();
         const reasonEl     = document.getElementById('lotEditReason');
         const reason       = reasonEl ? reasonEl.value.trim() : '';
 
@@ -4736,6 +4801,14 @@ var InjectionWarehouseModule = (function() {
                         updates.date = (newDate + timePart).trim();
                     }
                     updates.supplier = newSupplier;
+                    if (_lotEditInspDate) {
+                        const baseLots = updates.lots || d.lots;
+                        if (Array.isArray(baseLots) && baseLots.length) {
+                            updates.lots = baseLots.map(l => (_lotKey(l.lotNo) === _lotKey(newLot) ? { ...l, inspDate: _lotEditInspDate } : l));
+                        } else {
+                            updates.inspDate = _lotEditInspDate;
+                        }
+                    }
                 }
                 if (Object.keys(updates).length > 0) await Storage.update(STORE, d.id, updates);
             }
@@ -4858,6 +4931,23 @@ var InjectionWarehouseModule = (function() {
             const targets = all.filter(d => _recordMatchesLot(d, carModel, partName, color, _lotKey(lotNo)));
             if (targets.length === 0) {
                 UIUtils.toast('삭제할 기록을 찾을 수 없습니다.', 'error');
+                return;
+            }
+
+            // 현장 반납 입고는 반납 원장(refReturnId)과 연결된 별도 업무다.
+            // LOT 전체 삭제로 반납 행까지 지우면 확인 대기/재입고가 중복될 수 있으므로
+            // 이 경로에서는 어떤 재고 기록도 변경하지 않고 반납 전용 취소/되돌리기를 안내한다.
+            const returnTargets = targets.filter(_isSiteReturnInbound);
+            if (returnTargets.length) {
+                const refs = Array.from(new Set(returnTargets
+                    .map(d => String(d.refReturnId || '').trim())
+                    .filter(Boolean)));
+                const refText = refs.length ? ' 연결 반납 ' + refs.length + '건을 먼저 반납 전용 화면에서 취소/되돌리기 하세요.'
+                    : ' 구형 반납 기록은 관리자에게 연결 상태 확인을 요청하세요.';
+                UIUtils.toast(
+                    'LOT 삭제를 중단했습니다. 선택 LOT에 현장 반납 입고 기록 ' + returnTargets.length + '건이 포함되어 있습니다.' + refText,
+                    'warning'
+                );
                 return;
             }
 
@@ -5937,6 +6027,43 @@ var InjectionWarehouseModule = (function() {
         }
     }
 
+    /** 관리자 — 확정됐지만 사출창고에 입고된 적이 없고, 시간이 지나 이제는 옮길 수 없는 반납 건을 삭제한다.
+     *  확정 → 대기로 되돌린 뒤 반납 건 자체를 지운다. 사출 창고에는 아무것도 입고하지 않는다.
+     *  (이미 사출창고나 잔여 재공품으로 입고된 건은 이중 기록을 막기 위해 여기서 삭제하지 않는다.) */
+    async function discardMisroutedReturn(id) {
+        const r = Storage.getById(DB.STORES.PAINTING_INPUT_INVENTORY, id);
+        if (!r || !r.isSiteReturn) { UIUtils.toast('반납 기록을 찾을 수 없습니다.', 'error'); return; }
+        const isAdmin = typeof AuthModule !== 'undefined' && typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser();
+        if (!(isAdmin || _canManageStockData())) { UIUtils.toast('삭제 권한이 없습니다. (사출 창고 입력 권한 필요)', 'warning'); return; }
+        if (_returnAlreadyInWarehouse(r)) {
+            UIUtils.toast('이미 사출창고로 입고된 반납입니다. 삭제하지 않았습니다.', 'info');
+            renderSiteReturns();
+            return;
+        }
+        if (_returnLandedInRework(r)) {
+            UIUtils.toast('잔여 재공품으로 입고된 반납이라 여기서 삭제할 수 없습니다. 잔여 재공품 화면에서 정리하세요.', 'warning');
+            return;
+        }
+        const lotsTxt = (Array.isArray(r.lots) && r.lots.length)
+            ? r.lots.map(function (l) { return (l.lotNo || '-') + '(' + UIUtils.formatNumber(l.qty) + ')'; }).join(', ')
+            : (r.lotNo || '-');
+        if (!confirm(
+            `${r.carModel || '-'} / ${r.partName || '-'} · ${UIUtils.formatNumber(r.quantity)} EA\nLOT ${lotsTxt}\n\n` +
+            '이 반납 기록을 삭제합니다.\n- 사출 창고에는 아무것도 입고되지 않습니다.\n' +
+            '- 이 반납 건이 도장현장 소재 기록에서 사라져 현장 재고로 되돌아갑니다.\n' +
+            '- 삭제하면 되돌릴 수 없습니다.\n\n계속할까요?')) return;
+        try {
+            await PaintingInputModule.revertSiteReturn(id);
+            await PaintingInputModule.cancelSiteReturn(id);
+            UIUtils.toast(`반납 기록을 삭제했습니다 — ${r.partName || ''} ${UIUtils.formatNumber(r.quantity)} EA`, 'success');
+            renderSiteReturns();
+            loadData();
+        } catch (e) {
+            console.error('[InjectionWarehouseModule] 반납 기록 삭제 실패:', e);
+            UIUtils.toast('삭제 실패: ' + (e && e.message ? e.message : e), 'error');
+        }
+    }
+
     async function renderSiteReturns() {
         const card = document.getElementById('injSiteReturnCard');
         const body = document.getElementById('injSiteReturnBody');
@@ -5993,6 +6120,9 @@ var InjectionWarehouseModule = (function() {
                         : (r._resolvedColor
                             ? `<button class="btn btn-sm btn-primary" onclick="InjectionWarehouseModule.repairMisroutedReturn('${r.id}')">사출창고로 이동</button>`
                             : `<button class="btn btn-sm btn-outline" onclick="InjectionWarehouseModule.repairMisroutedReturn('${r.id}')">컬러 입력 후 이동</button>`)}
+                    ${((isAdmin || _canManageStockData()) && !r._landedInRework)
+                        ? `<button class="btn btn-sm btn-outline" style="margin-left:4px;color:var(--accent-red);border-color:var(--accent-red);" title="시간이 지나 사출 창고로 옮길 수 없는 반납 기록을 삭제합니다" onclick="InjectionWarehouseModule.discardMisroutedReturn('${r.id}')">삭제</button>`
+                        : ''}
                 </td>
             </tr>`;
         }).join('');
@@ -9489,10 +9619,8 @@ var InjectionWarehouseModule = (function() {
             return;
         }
 
-        // FIFO 배분 (입고일 오름차순)
-        const fifoSorted = fifoLots.slice().sort(function(a, b) {
-            return (a.date || '').localeCompare(b.date || '') || String(a.lotNo).localeCompare(String(b.lotNo));
-        });
+        // FIFO 배분 (LOT 번호 오름차순 — _fifoLotCompare)
+        const fifoSorted = fifoLots.slice().sort(_fifoLotCompare);
         let remaining = totalQty;
         const allocations = [];
         for (const lot of fifoSorted) {
@@ -9785,9 +9913,7 @@ var InjectionWarehouseModule = (function() {
                 html += '<div style="padding:10px; color:var(--text-muted); text-align:center; font-size:0.8rem;">기존 재고 기록이 없습니다.</div>';
             } else {
                 const fifoOrdered = type === '출고'
-                    ? displayLots.slice().sort(function(a, b) {
-                        return (a.date || '').localeCompare(b.date || '') || String(a.lotNo).localeCompare(String(b.lotNo));
-                    })
+                    ? displayLots.slice().sort(_fifoLotCompare)
                     : displayLots;
                 html += fifoOrdered.map(function(item, idx) {
                     const lotEsc = String(item.lotNo || '').replace(/'/g, "\\'");
@@ -10123,11 +10249,23 @@ var InjectionWarehouseModule = (function() {
         return newer ? { newerLot: newer } : null;
     }
 
+    // 선입선출 정렬: YYMMDD 사출 LOT은 LOT 번호(생산일) 오름차순 — 반납·재입고로 창고 입고일이 늦어진 오래된 LOT도 먼저 출고된다.
+    // LOT 형식이 아닌 재고(무표기 등)는 기존대로 창고 입고일 순으로 맨 앞에 둔다.
+    function _fifoLotCompare(a, b) {
+        const la = a.lotNo != null ? a.lotNo : a.lot;
+        const lb = b.lotNo != null ? b.lotNo : b.lot;
+        const ca = _isComparableLot(la), cb = _isComparableLot(lb);
+        if (ca !== cb) return ca ? 1 : -1;
+        if (ca && cb) {
+            const x = String(la).trim(), y = String(lb).trim();
+            if (x !== y) return x < y ? -1 : 1;
+        }
+        return (a.date || '').localeCompare(b.date || '') || String(la).localeCompare(String(lb));
+    }
+
     function _getFifoOrderedLots(carModel, partName, color) {
         const { lots } = _getLotBalancesForProduct(carModel, partName, color);
-        return lots.slice().sort(function(a, b) {
-            return (a.date || '').localeCompare(b.date || '') || String(a.lotNo).localeCompare(String(b.lotNo));
-        });
+        return lots.slice().sort(_fifoLotCompare);
     }
 
     function _getPendingOutgoingByLot(carModel, partName, color, excludeKeys) {
@@ -13774,6 +13912,7 @@ var InjectionWarehouseModule = (function() {
         confirmSiteReturn,
         cancelSiteReturn,
         repairMisroutedReturn,
+        discardMisroutedReturn,
         openOutgoingListupItemModal,
         _onOutItemTypeChange,
         saveOutgoingListupItem,

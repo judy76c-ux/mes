@@ -3300,6 +3300,146 @@ const PaintingWorkModule = (function() {
         return String(fallback || (typeof _currentDate !== 'undefined' ? _currentDate : '') || '').slice(0, 10);
     }
 
+    // 계획 변경은 실적을 취소하지만 새 계획은 정상일 수 있다. 계획 상태와 실적 상태를 따로 다룬다.
+    function _workPlanCancelled(record) {
+        return !!(record && (record.cancelled || record.status === '취소' || record.type === '취소'));
+    }
+    function _workPlanText(value) {
+        return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    }
+    function _workPlanSameProduct(plan, work) {
+        return _workPlanText(plan.partName) === _workPlanText(work.partName) &&
+            _workPlanText(plan.color) === _workPlanText(work.color);
+    }
+    function _workPlanCandidates(work) {
+        if (!work || !work.date || !work.line || !work.carModel) return [];
+        const day = String(work.date).slice(0, 10);
+        const rows = (Storage.getAll(PLAN_STORE) || []).filter(function (plan) {
+            if (!plan || !plan.id || String(plan.date || '').slice(0, 10) !== day) return false;
+            if (_normalizePaintLine(plan.line) !== _normalizePaintLine(work.line)) return false;
+            return typeof UIUtils.sameCarModel === 'function'
+                ? UIUtils.sameCarModel(plan.carModel, work.carModel)
+                : _workPlanText(plan.carModel) === _workPlanText(work.carModel);
+        });
+        // 같은 일자·라인·시작 슬롯의 구 문서를 제외한다. 저장 시도 같은 후보로 검증한다.
+        return _dedupePlanDocs(rows).sort(function (a, b) {
+            const cancelled = Number(_workPlanCancelled(a)) - Number(_workPlanCancelled(b));
+            if (cancelled) return cancelled;
+            return String(a.startTime || a.slot || '').localeCompare(String(b.startTime || b.slot || ''));
+        });
+    }
+    function _workPlanDefaultId(work, candidates) {
+        const active = candidates.filter(function (p) { return !_workPlanCancelled(p) && _workPlanSameProduct(p, work); });
+        const linked = active.find(function (p) { return String(p.id) === String(work.planId || ''); });
+        if (linked) return String(linked.id);
+        // 시각·수량은 계획 변경으로 달라진다. 유효한 동일 품목이 하나면 초기 선택하고 여러 건은 직접 선택한다.
+        return active.length === 1 ? String(active[0].id) : '';
+    }
+    function _workPlanSelectionHtml(work, selectedId) {
+        const admin = _isPaintAdmin();
+        const candidates = _workPlanCandidates(work);
+        if (selectedId === undefined) selectedId = _workPlanDefaultId(work, candidates);
+        const linked = work.planId ? Storage.getById(PLAN_STORE, work.planId) : null;
+        if (!admin) {
+            return '<div style="margin-bottom:14px;color:var(--text-muted);font-size:0.82rem;">생산계획 재연결·취소 해제는 관리자만 할 수 있습니다.</div>';
+        }
+        const options = candidates.map(function (p) {
+            const label = [
+                _workPlanCancelled(p) ? '[취소 계획]' : '[현재 계획]',
+                p.orderNo || '', p.date || '', p.line || '', p.carModel || '', p.partName || '', p.color || '',
+                (p.startTime || p.slot || '-') + '~' + (p.endTime || '-'),
+                UIUtils.formatNumber(Number(p.planQty) || 0) + ' EA',
+                _workPlanSameProduct(p, work) ? '' : '(품명/색상 변경 확인 필요)'
+            ].filter(Boolean).join(' · ');
+            return '<option value="' + _pwEsc(p.id) + '"' + (String(p.id) === String(selectedId) ? ' selected' : '') + '>' + _pwEsc(label) + '</option>';
+        }).join('');
+        let help = '수정된 생산계획을 확인한 뒤 저장하면 해당 계획과 연결하고 이 실적의 계획 취소를 해제합니다. 외관검사·LOT·재고 기록은 그대로 유지합니다.';
+        if (!candidates.length) help = '같은 작업일·라인·차종의 계획을 찾지 못했습니다. 생산계획을 등록/조회한 뒤 후보 새로고침을 눌러 주세요. 취소 실적은 계획 없이 복구하지 않습니다.';
+        else if (!selectedId) help = '연결할 계획을 직접 선택해 주세요. 여러 계획 또는 품명/색상 변경이 있으면 임의로 연결하지 않습니다. ' + help;
+        const previous = linked ? '기존 연결: ' + _pwEsc(linked.partName || '') + ' / ' + _pwEsc(linked.status || '-')
+            : (work.planId ? '기존 계획이 삭제되었거나 교체되어 다시 연결해야 합니다.' : '현재 실적에 저장된 생산계획 연결이 없습니다.');
+        return '<div class="card" style="margin-bottom:14px;border:1px solid rgba(37,99,235,.25);">' +
+            '<div class="card-header" style="padding:10px 14px;font-weight:700;">생산계획 확인 · 재연결</div>' +
+            '<div class="card-body" style="padding:12px 14px;">' +
+            '<div style="font-size:.78rem;color:var(--text-muted);margin-bottom:8px;">' + previous + '</div>' +
+            '<label class="form-label" for="editPwLinkedPlanId">저장할 생산계획</label>' +
+            '<select class="form-select" id="editPwLinkedPlanId" style="width:100%;max-width:100%;" onchange="PaintingWorkModule.onEditPlanSelectionChange()">' +
+            '<option value=""' + (!selectedId ? ' selected' : '') + '>-- 생산계획 선택 (연결 없음) --</option>' + options + '</select>' +
+            '<button type="button" class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="PaintingWorkModule.refreshEditPlanCandidates()">계획 후보 새로고침</button>' +
+            '<div id="editPwPlanLinkHelp" style="margin-top:8px;font-size:.8rem;line-height:1.5;color:var(--text-secondary);">' + help + '</div></div></div>';
+    }
+    function _workEditPlanSectionHtml(work) {
+        return '<input type="hidden" id="editPwPlanWorkId" value="' + _pwEsc(work.id) + '">' +
+            '<div id="editPwPlanLinkWrap">' + _workPlanSelectionHtml(work) + '</div>';
+    }
+    function _editPlanWorkContext(originalWork) {
+        return Object.assign({}, originalWork, {
+            carModel: ((document.getElementById('editPwCarModel') || {}).value || originalWork.carModel || '').trim(),
+            partName: ((document.getElementById('editPwPartName') || {}).value || originalWork.partName || '').trim(),
+            color: ((document.getElementById('editPwColor') || {}).value || '').trim()
+        });
+    }
+    function onEditPlanSelectionChange() {
+        const select = document.getElementById('editPwLinkedPlanId');
+        const help = document.getElementById('editPwPlanLinkHelp');
+        if (!select || !help) return;
+        const plan = select.value ? Storage.getById(PLAN_STORE, select.value) : null;
+        help.textContent = plan
+            ? '저장 시 선택한 계획과 실적을 연결하고 실적의 취소를 해제합니다. ' + (_workPlanCancelled(plan) ? '선택한 계획 자체의 취소도 해제합니다. ' : '') + '외관검사·LOT·재고 기록은 유지됩니다.'
+            : '계획을 선택하지 않으면 취소 실적을 복구할 수 없습니다.';
+    }
+    async function refreshEditPlanCandidates() {
+        const select = document.getElementById('editPwLinkedPlanId');
+        if (!select || select.disabled) return;
+        const workId = ((document.getElementById('editPwPlanWorkId') || {}).value || '').trim();
+        const work = Storage.getById(STORE, workId);
+        if (!work) return;
+        const selected = select.value;
+        select.disabled = true;
+        try {
+            if (typeof Storage.refresh === 'function') await Storage.refresh(PLAN_STORE);
+            const context = _editPlanWorkContext(work);
+            const candidates = _workPlanCandidates(context);
+            const keep = candidates.some(function (p) { return String(p.id) === selected; }) ? selected : undefined;
+            const wrap = document.getElementById('editPwPlanLinkWrap');
+            if (wrap) wrap.innerHTML = _workPlanSelectionHtml(context, keep);
+        } catch (error) {
+            UIUtils.toast('생산계획 조회 실패: ' + (error && error.message || error), 'error');
+        } finally {
+            select.disabled = false;
+        }
+    }
+    function _workUncancelPatch(work, planId, actor, now) {
+        const patch = { planId: planId };
+        if (!_workPlanCancelled(work)) return patch;
+        const history = Array.isArray(work.cancelRestoreHistory) ? work.cancelRestoreHistory.slice() : [];
+        history.push({ cancelledAt: work.cancelledAt || null, cancelledBy: work.cancelledBy || '', cancelReason: work.cancelReason || '', restoredAt: now, restoredBy: actor, previousPlanId: work.planId || null, planId: planId });
+        Object.assign(patch, { cancelled: false, cancelledAt: null, cancelledBy: '', cancelReason: '', restoredAt: now, restoredBy: actor, cancelRestoreHistory: history });
+        if (work.type === '취소') patch.type = work.originalType && work.originalType !== '취소' ? work.originalType : null;
+        if (work.status === '취소') patch.status = work.originalStatus && work.originalStatus !== '취소' ? work.originalStatus : '완료';
+        return patch;
+    }
+    async function _saveWorkEditWithPlan(work, patch, planId, actor, now) {
+        const plan = planId ? Storage.getById(PLAN_STORE, planId) : null;
+        if (planId && !plan) throw new Error('선택한 생산계획이 없습니다. 후보를 새로고침해 주세요.');
+        if (plan && !_isPaintAdmin()) throw new Error('생산계획 재연결·취소 해제는 관리자만 할 수 있습니다.');
+        if (_workPlanCancelled(work) && !plan) throw new Error('취소 실적은 수정된 생산계획을 선택한 뒤 저장해 주세요.');
+        if (plan && !_workPlanCandidates(Object.assign({}, work, patch)).some(function (p) { return String(p.id) === String(plan.id); })) {
+            throw new Error('계획이 변경되었거나 작업일·라인·차종이 다릅니다. 후보를 새로고침해 주세요.');
+        }
+        // 일반 Storage.update는 API 성공 뒤 캐시를 갱신한다. executeTransaction은 서버 원자성을 보장하지 않는다.
+        // 계획 복구가 실패하면 실적의 취소는 해제하지 않는다. 입출고·후공정은 이 경로에서 쓰지 않는다.
+        if (_workPlanCancelled(plan)) {
+            await Storage.update(PLAN_STORE, plan.id, {
+                cancelled: false,
+                status: plan.cancelledPreviousStatus && plan.cancelledPreviousStatus !== '취소' ? plan.cancelledPreviousStatus : '완료',
+                restoredAt: now, restoredBy: actor
+            });
+        }
+        const linkPatch = plan ? _workUncancelPatch(work, plan.id, actor, now) : {};
+        return await Storage.update(STORE, work.id, Object.assign({}, patch, linkPatch));
+    }
+
     /** 수정 화면에서도 신규 등록과 같은 hidden을 둬 FIFO·LOT 필터가 작업일을 알게 한다. */
     function _workEditContextHiddenHtml(d) {
         var isLaser = false;
@@ -10341,7 +10481,9 @@ const PaintingWorkModule = (function() {
                 '<div class="card-body" style="padding:14px 20px;">' +
                 '<div style="display:flex;align-items:center;gap:8px;color:var(--text-muted);font-size:0.88rem;">' +
                 '<span class="material-symbols-outlined" style="font-size:1.1rem;">link_off</span>' +
-                '연동된 생산 계획 지시서가 없습니다. (수기 등록 실적)' +
+                (d.planId || _workPlanCancelled(d)
+                    ? '생산계획 연결이 끊겼거나 저장되지 않았습니다. [수정]에서 현재 생산계획을 확인·연결해 주세요.'
+                    : '연동된 생산 계획 지시서가 없습니다. (수기 등록 실적)') +
                 '</div></div></div>';
         }
 
@@ -11616,6 +11758,7 @@ const PaintingWorkModule = (function() {
             '<div class="card-header" style="padding:10px 16px;"><h4 style="margin:0;font-size:0.9rem;">' +
             '<span class="material-symbols-outlined" style="font-size:1rem;vertical-align:middle;margin-right:4px;">edit</span>수정</h4></div>' +
             '<div class="card-body">' +
+            _workEditPlanSectionHtml(d) +
 
             '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin-bottom:12px;">' +
             '<div class="form-group" style="margin:0;"><label class="form-label">차종</label>' +
@@ -11821,6 +11964,7 @@ const PaintingWorkModule = (function() {
             '</div>';
 
         UIUtils.showModal('도장 작업 수정',
+            _workEditPlanSectionHtml(d) +
             '<div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:12px;margin-bottom:12px;">' +
             '<div class="form-group" style="margin:0;"><label class="form-label" style="font-size:0.83rem;">차종</label>' +
             '<input type="text" class="form-input" id="editPwCarModel" value="' + (d.carModel || '') + '"></div>' +
@@ -11906,7 +12050,25 @@ const PaintingWorkModule = (function() {
         }, 60);
     }
 
+    var _workEditSaveInFlight = false;
     async function saveEdit(id) {
+        if (_workEditSaveInFlight || !_checkWorkAuth()) return;
+        _workEditSaveInFlight = true;
+        const buttons = Array.from(document.querySelectorAll('button')).filter(function (button) {
+            return String(button.getAttribute('onclick') || '').indexOf('PaintingWorkModule.saveEdit(') === 0;
+        });
+        buttons.forEach(function (button) { button.disabled = true; });
+        try {
+            return await _saveEditImpl(id);
+        } catch (error) {
+            console.error('[PaintingWorkModule] 실적 수정/계획 재연결 실패:', error);
+            UIUtils.toast('저장 처리 오류: ' + (error && error.message || error) + ' · 실적과 계획을 다시 조회해 상태를 확인해 주세요.', 'error');
+        } finally {
+            _workEditSaveInFlight = false;
+            buttons.forEach(function (button) { button.disabled = false; });
+        }
+    }
+    async function _saveEditImpl(id) {
         const lots = _collectLots();
 
         // 사출 LOT 필수 검증 (saveNew와 동일) — LOT 행을 모두 지운 채 저장하면
@@ -12053,38 +12215,31 @@ const PaintingWorkModule = (function() {
         const originalQty = originalWork.productionQty || 0;
         const qtyChanged = prodQty !== originalQty;
         const qtyDiff = prodQty - originalQty;
-        // 수정 실적에 planId가 없더라도 작업 정보와 정확히 일치하는 취소 계획이 하나뿐이면 연결해 복구한다.
-        const _isAdminForPlanRestore = typeof AuthModule !== 'undefined' && AuthModule.isAdminUser && AuthModule.isAdminUser();
-        const _isCancelledPlan = function (p) { return !!(p && (p.cancelled || p.status === '취소')); };
-        let _planForEditRestore = null;
-        let _ambiguousCancelledPlan = false;
-        if (_isAdminForPlanRestore) {
-            if (originalWork.planId) {
-                const linkedPlan = Storage.getById(PLAN_STORE, originalWork.planId);
-                if (linkedPlan && _isCancelledPlan(linkedPlan)) _planForEditRestore = linkedPlan;
-            } else {
-                const _norm = function (v) { return String(v || '').trim().toLowerCase().replace(/\s+/g, ' '); };
-                const _sameCar = function (a, b) {
-                    return typeof UIUtils.sameCarModel === 'function' ? UIUtils.sameCarModel(a, b) : _norm(a) === _norm(b);
-                };
-                const _cancelledPlanCandidates = (Storage.getAll(PLAN_STORE) || []).filter(function (p) {
-                    if (!_isCancelledPlan(p)) return false;
-                    if (String(p.date || '').slice(0, 10) !== String(originalWork.date || '').slice(0, 10)) return false;
-                    if (_normalizePaintLine(p.line) !== _normalizePaintLine(originalWork.line)) return false;
-                    if (!_sameCar(p.carModel, editCarModel)) return false;
-                    if (_norm(p.partName) !== _norm(editPartName)) return false;
-                    if (p.color && editColor && _norm(p.color) !== _norm(editColor)) return false;
-                    const planStart = String(p.startTime || p.slot || '').slice(0, 5);
-                    const planEnd = String(p.endTime || '').slice(0, 5);
-                    if (planStart && startTime && planStart !== String(startTime).slice(0, 5)) return false;
-                    if (planEnd && endTime && planEnd !== String(endTime).slice(0, 5)) return false;
-                    return true;
-                });
-                if (_cancelledPlanCandidates.length === 1) _planForEditRestore = _cancelledPlanCandidates[0];
-                else if (_cancelledPlanCandidates.length > 1) _ambiguousCancelledPlan = true;
-            }
+        // 현재 정상인 수정 계획도 연결 가능. 계획 취소와 실적 취소를 독립적으로 처리한다.
+        const _isAdminForPlanRestore = _isPaintAdmin();
+        const _planSelect = document.getElementById('editPwLinkedPlanId');
+        const _selectedPlanId = _isAdminForPlanRestore && _planSelect ? String(_planSelect.value || '').trim() : '';
+        const _editPlanContext = Object.assign({}, originalWork, { carModel: editCarModel, partName: editPartName, color: editColor });
+        const _selectedEditPlan = _selectedPlanId ? _workPlanCandidates(_editPlanContext).find(function (p) { return String(p.id) === _selectedPlanId; }) : null;
+        if (_selectedPlanId && !_selectedEditPlan) {
+            UIUtils.toast('선택한 계획이 변경되었거나 작업일·라인·차종이 다릅니다. 계획 후보를 새로고침해 주세요.', 'warning');
+            return;
         }
-        const _workNeedsUncancel = !!(originalWork.cancelled || originalWork.type === '취소' || originalWork.status === '취소');
+        if (_workPlanCancelled(originalWork) && !_selectedEditPlan) {
+            UIUtils.toast(_isAdminForPlanRestore ? '취소 실적을 복구하려면 수정된 생산계획을 확인·선택한 뒤 저장해 주세요.' : '관리자가 수정된 생산계획을 연결해야 취소 실적을 복구할 수 있습니다.', 'warning');
+            if (_planSelect) _planSelect.focus();
+            return;
+        }
+        if (_selectedEditPlan && (!_workPlanSameProduct(_selectedEditPlan, _editPlanContext) || _workPlanCancelled(_selectedEditPlan))) {
+            const message = '선택한 생산계획을 확인해 주세요.\n\n' +
+                (_selectedEditPlan.date || '') + ' · ' + (_selectedEditPlan.line || '') + '\n' +
+                (_selectedEditPlan.carModel || '') + ' / ' + (_selectedEditPlan.partName || '') + ' / ' + (_selectedEditPlan.color || '') + '\n' +
+                '계획 수량: ' + UIUtils.formatNumber(Number(_selectedEditPlan.planQty) || 0) + ' EA\n\n' +
+                (_workPlanCancelled(_selectedEditPlan) ? '선택한 계획은 취소 상태이며, 저장하면 계획 자체의 취소도 해제합니다.\n' : '') +
+                (!_workPlanSameProduct(_selectedEditPlan, _editPlanContext) ? '실적과 계획의 품명/색상이 다릅니다. 올바른 수정 계획인지 확인해 주세요.\n' : '') +
+                '이 계획으로 연결하고 실적 취소를 해제할까요? (외관검사·LOT·재고 기록 유지)';
+            if (!window.confirm(message)) return;
+        }
 
         // 동일 라인·동일 작업일에 시간이 겹치는 다른 실적이 있으면 저장 차단
         const editTimeConflict = _findLineTimeOverlap(originalWork.line, originalWork.date, startTime, endTime, id);
@@ -12103,8 +12258,7 @@ const PaintingWorkModule = (function() {
         // 실수량은 수정 화면의 LOT 행(.pw-lot-actual)에서 함께 수집된다.
         const lotsToSave = lots;
 
-        await Storage.update(STORE, id, {
-            ...(_planForEditRestore ? { planId: _planForEditRestore.id } : {}),
+        const editWorkPatch = {
             carModel: editCarModel,
             partName: editPartName,
             color: editColor,
@@ -12127,29 +12281,11 @@ const PaintingWorkModule = (function() {
             qtyDiffManagerNotified: hasQtyDiff ? true : false,
             qtyDiffManagerRecipients: editQtyDiffNotifyUsers,
             note: ((document.getElementById('editPwNote') || {}).value || '').trim()
-        });
-        if (_planForEditRestore) {
-            const _restoreAt = UIUtils.now ? UIUtils.now() : new Date().toISOString();
-            const _restoreUser = AuthModule.getCurrentUser ? AuthModule.getCurrentUser() : null;
-            try {
-                await Storage.update(PLAN_STORE, _planForEditRestore.id, {
-                    status: _planForEditRestore.cancelledPreviousStatus || '대기',
-                    cancelled: false,
-                    restoredAt: _restoreAt,
-                    restoredBy: _restoreUser ? (_restoreUser.displayName || _restoreUser.username || '') : ''
-                });
-                if (_workNeedsUncancel) {
-                    const _workRestorePatch = { cancelled: false };
-                    if (originalWork.originalType) _workRestorePatch.type = originalWork.originalType;
-                    if (originalWork.status === '취소' && originalWork.originalStatus) _workRestorePatch.status = originalWork.originalStatus;
-                    await Storage.update(STORE, id, _workRestorePatch);
-                }
-            } catch (_restoreError) {
-                console.error('[PaintingWorkModule] 수정 저장 후 생산계획 취소 해제 실패:', _restoreError);
-                UIUtils.toast('실적은 저장됐지만 생산계획 취소 해제에 실패했습니다. 연결은 저장했으니 다시 저장해 재시도해 주세요.', 'error');
-                return;
-            }
-        }
+        };
+        const _restoreAt = UIUtils.now ? UIUtils.now() : new Date().toISOString();
+        const _restoreUser = typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser ? AuthModule.getCurrentUser() : null;
+        const _restoreActor = _restoreUser ? (_restoreUser.displayName || _restoreUser.username || '') : '';
+        await _saveWorkEditWithPlan(originalWork, editWorkPatch, _selectedEditPlan ? _selectedEditPlan.id : null, _restoreActor, _restoreAt);
         var rememberIds = []
             .concat(editPlanNotifyUsers || [])
             .concat(editQtyDiffNotifyUsers || []);
@@ -12169,9 +12305,7 @@ const PaintingWorkModule = (function() {
         }
 
         UIUtils.toast('수정되었습니다.', 'success');
-        if (_planForEditRestore) UIUtils.toast('연결된 생산계획의 취소가 해제되었습니다.', 'success');
-        else if (_ambiguousCancelledPlan) UIUtils.toast('같은 조건의 취소 계획이 여러 건이라 자동 해제하지 않았습니다. 생산계획을 확인해 주세요.', 'warning');
-        else if (_isAdminForPlanRestore && !originalWork.planId) UIUtils.toast('실적은 수정됐지만 일치하는 취소 생산계획을 찾지 못해 계획 취소는 유지됩니다. 계획일·라인·차종·품명·색상·시간을 확인해 주세요.', 'warning');
+        if (_selectedEditPlan) UIUtils.toast(_workPlanCancelled(originalWork) ? '수정된 생산계획으로 연결하고 실적의 계획 취소를 해제했습니다.' : '확인한 생산계획으로 연결했습니다.', 'success');
         _workViewId = null;
         // 계획 상세 등 상위 모달 위에 겹쳐 열린 경우가 많아, closeModal()로는 한 단계만 닫혀
         // 부모 창이 남는다 — 저장 후에는 스택까지 전부 닫는다.
@@ -12734,6 +12868,8 @@ const PaintingWorkModule = (function() {
         openWorkEditPage,
         _closeWorkViewPage,
         saveEdit,
+        onEditPlanSelectionChange,
+        refreshEditPlanCandidates,
         removeWork,
         resolveLaserQtyIssue,
         openLaserQtyIssueReviewModal,
