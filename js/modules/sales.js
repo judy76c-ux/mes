@@ -4651,7 +4651,6 @@ var SalesDeliveryPlanModule = (function() {
                     color: row.color,
                     finishedStock: finished.balance,
                     shippingStandby: _shippingStandbyQty(row),
-                    laserStandby: _isLaserEnd(row) ? _laserStandbyQty(row) : 0,
                     laserResidual: residualOf(row),
                     afterLaserWip: afterLaserOf(row)
                 };

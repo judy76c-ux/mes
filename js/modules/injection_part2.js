@@ -1654,10 +1654,25 @@ var InjectionWarehouseModule = (function() {
         return { inspDateMap, inboundInspMap };
     }
 
+    /** 반납 입고 표시용 — 원 LOT의 수입검사일·생산처를 읽어 이어 붙인 사본(저장하지 않음). 원본에 없으면 비워 둔다. */
+    function _returnWithOrigin(d) {
+        const c = Object.assign({}, d, { lots: Array.isArray(d.lots) ? d.lots.map(function (l) { return Object.assign({}, l); }) : d.lots });
+        try { _stampReturnOrigin(c); } catch (e) { /* 표시용이라 실패해도 화면을 깨뜨리지 않는다 */ }
+        return c;
+    }
+
     function _formatInspDateCell(d, isIncoming, inspDateMap, inboundInspMap) {
         const key = `${d.partName || ''}||${d.lotNo || ''}`;
-        const fullDate = d.inspDate || inspDateMap[key] || (inboundInspMap[key] && inboundInspMap[key].inspDate) || '';
+        let fullDate = d.inspDate || inspDateMap[key] || (inboundInspMap[key] && inboundInspMap[key].inspDate) || '';
+        if (!fullDate && _isSiteReturnInbound(d)) {
+            const c = _returnWithOrigin(d);
+            fullDate = ((c.lots || []).map(function (l) { return l && l.inspDate; }).find(Boolean)) || c.inspDate || '';
+        }
         if (fullDate) return _fmtTxDateCell(fullDate);
+
+        if (isIncoming && _isSiteReturnInbound(d)) {
+            return '<span style="font-size:0.78rem;color:var(--text-muted);" title="도장현장 반납 — 원 LOT의 수입검사 이력을 따르며 새 수입검사 대상이 아닙니다">반납(원 LOT 이력)</span>';
+        }
 
         if (isIncoming) {
             const src = String(d.source || '');
@@ -4069,7 +4084,7 @@ var InjectionWarehouseModule = (function() {
                 ${row('차종', _escapeHtml(d.carModel || '-'))}
                 ${row('품명', '<strong>' + _escapeHtml(d.partName || '-') + '</strong>')}
                 ${row('컬러', _escapeHtml(d.color || '-'))}
-                ${row('사출처', _escapeHtml(d.supplier || '-'))}
+                ${row('사출처', _escapeHtml((_isSiteReturnInbound(d) ? (_returnWithOrigin(d).supplier || d.supplier) : d.supplier) || '-'))}
                 ${(d._groupCount > 1) ? row('입고 기록', '같은 수입검사 입고 ' + d._groupCount + '건을 합쳐 표시') : ''}
                 ${row('LOT번호', _lotBreakdownHtml(d))}
                 ${isReset ? '' : row('수량', UIUtils.formatNumber(d.quantity || 0) + ' EA')}
@@ -4084,7 +4099,7 @@ var InjectionWarehouseModule = (function() {
                 ${row('비고', _escapeHtml(d.note || d.source || '-'))}
             </div>`,
             `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>
-             ${(!isReset && d.type === '입고' && !_findLinkedInspectionId(d))
+             ${(!isReset && d.type === '입고' && !_isSiteReturnInbound(d) && !_findLinkedInspectionId(d))
                 ? `<button class="btn btn-primary" style="background:#dc2626;border-color:#dc2626;" onclick="InjectionWarehouseModule.goRegisterInspectionFor('${id}')">
                         <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">fact_check</span> 수입검사 등록</button>`
                 : ''}

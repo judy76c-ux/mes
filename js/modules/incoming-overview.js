@@ -326,6 +326,10 @@ var IncomingOverviewModule = (function () {
         // 재고 정합/실사 보정/일괄 보정 계열은 "수입검사 누락"이 아니라 "정정 이력"이므로 제외
         if (/재고 수정 보정|일괄 현재고 보정/.test(src)) return false;
         if (/실사 보정/.test(src)) return false;
+        // 도장현장 반납 입고는 자재창고(수입검사 완료) → 도장현장 → 자재창고로 되돌아온 재고다.
+        // 새로 들어온 자재가 아니므로 수입검사 대상이 아니고, 수입검사 이력은 원 LOT 것을 그대로 따른다.
+        const srcTrim = src.trim();
+        if (d.refReturnId || d.isSiteReturn || srcTrim === '도장현장 반납' || srcTrim === '도장현장 반납 입고' || srcTrim === '현장 반납') return false;
         if (!_isIncomingInspectionTarget(d, ctx)) return false;
         if (_hasLinkedIncomingInspection(d, ctx)) return false;
         return true;

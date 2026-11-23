@@ -21,10 +21,10 @@ let
     Source = Json.Document(Web.Contents("http://192.168.10.2:3000/api/config/stock_snapshot_v1")),
     T = Table.FromList(Source[rows], Splitter.SplitByNothing(), null, null, ExtraValues.Error),
     Expanded = Table.ExpandRecordColumn(T, "Column1",
-        {"customer","carModel","partName","color","finishedStock","shippingStandby","laserStandby","laserResidual","afterLaserWip"}),
+        {"customer","carModel","partName","color","finishedStock","shippingStandby","laserResidual","afterLaserWip"}),
     Typed = Table.TransformColumnTypes(Expanded, {
         {"finishedStock", type number}, {"shippingStandby", type number},
-        {"laserStandby", type number}, {"laserResidual", type number}, {"afterLaserWip", type number}})
+        {"laserResidual", type number}, {"afterLaserWip", type number}})
 in
     Typed
 ```
@@ -38,7 +38,6 @@ in
 |---|---|---|
 | finishedStock | 완제품 창고 재고 | 제품 영역 |
 | shippingStandby | 출하검사 대기 | 완제품에 합산해 볼지 결정 |
-| laserStandby | 레이져 대기 | 레이져대기 시트 |
 | laserResidual | 레이져 포장 잔량 | |
 | afterLaserWip | 레이져 후 재공 | |
 
@@ -56,6 +55,10 @@ let
 in
     Typed
 ```
+
+### 레이져 대기도 별도 쿼리 (`laserStandbyRows`)
+레이져 대기는 레이져 대기품 화면(보정·입고확인 반영)의 수량이라 목록이 따로 있다. 위 `사출재고` 쿼리와 같은 방식으로
+`Source[laserStandbyRows]` 를 펼치고 열은 `{"carModel","partName","color","laserStandby"}` 로 한다. 쿼리 이름은 `레이져대기`.
 
 ## 3. 시트 수식 교체
 엑셀의 품명 표기(`DOOR KNOB`, `HIGH DOOR KNOB`…)와 MES 마스터의 품명이 다를 수 있으므로,

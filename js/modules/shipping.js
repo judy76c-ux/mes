@@ -5046,13 +5046,63 @@ const ProductWarehouseModule = (function() {
         setTimeout(function () { _switchTab(tab); }, 50);
     }
 
+    let _pwAliasParts = {}; // 대표 품목 키 → 합쳐진 재고 품명들(이력 조회용)
+
+    // ── 입고/출고 이력 필터 (기간 · 차종 · 품명) ──────────────────────
+    const _pwHistFilter = {
+        incoming: { start: '', end: '', car: '', part: '' },
+        outgoing: { start: '', end: '', car: '', part: '' }
+    };
+    function _pwHistApply(rows, f) {
+        const norm = v => String(v || '').toUpperCase().replace(/\s+/g, '');
+        const part = norm(f.part);
+        return rows.filter(d => {
+            const day = String(d.date || '').slice(0, 10);
+            if (f.start && (!day || day < f.start)) return false;
+            if (f.end && (!day || day > f.end)) return false;
+            if (f.car && String(d.carModel || '') !== f.car) return false;
+            if (part && norm(d.partName).indexOf(part) < 0) return false;
+            return true;
+        });
+    }
+    function _pwHistFilterBar(kind, allRows, shownCount) {
+        const f = _pwHistFilter[kind];
+        const cars = Array.from(new Set(allRows.map(d => String(d.carModel || '')).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ko'));
+        return `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:12px;">
+            <div class="form-group" style="margin:0;"><label class="form-label">시작일</label>
+                <input type="date" class="form-input" value="${_escapeHtml(f.start)}" onchange="ProductWarehouseModule._setHistFilter('${kind}','start',this.value)"></div>
+            <div class="form-group" style="margin:0;"><label class="form-label">종료일</label>
+                <input type="date" class="form-input" value="${_escapeHtml(f.end)}" onchange="ProductWarehouseModule._setHistFilter('${kind}','end',this.value)"></div>
+            <div class="form-group" style="margin:0;"><label class="form-label">차종</label>
+                <select class="form-select" onchange="ProductWarehouseModule._setHistFilter('${kind}','car',this.value)">
+                    <option value="">전체</option>
+                    ${cars.map(c => `<option value="${_escapeHtml(c)}" ${c === f.car ? 'selected' : ''}>${_escapeHtml(c)}</option>`).join('')}
+                </select></div>
+            <div class="form-group" style="margin:0;"><label class="form-label">품명</label>
+                <input type="text" class="form-input" value="${_escapeHtml(f.part)}" placeholder="품명 일부 입력 후 Enter"
+                    onchange="ProductWarehouseModule._setHistFilter('${kind}','part',this.value)" style="min-width:200px;"></div>
+            <button type="button" class="btn btn-outline" onclick="ProductWarehouseModule._resetHistFilter('${kind}')">초기화</button>
+            <span style="font-size:0.82rem;color:var(--text-muted);margin-left:auto;">${shownCount} / ${allRows.length}건</span>
+        </div>`;
+    }
+    function _setHistFilter(kind, key, value) {
+        if (!_pwHistFilter[kind]) return;
+        _pwHistFilter[kind][key] = String(value || '').trim();
+        if (kind === 'incoming') _loadIncoming(); else _loadOutgoing();
+    }
+    function _resetHistFilter(kind) {
+        _pwHistFilter[kind] = { start: '', end: '', car: '', part: '' };
+        if (kind === 'incoming') _loadIncoming(); else _loadOutgoing();
+    }
+
     function _loadIncoming() {
         const el = document.getElementById('pwTabIncoming');
         if (!el) return;
         _pwPaintInspCache = Object.create(null);
-        const data = (Storage.getAll(STORE) || [])
+        const allData = (Storage.getAll(STORE) || [])
             .filter(d => d.type !== '출고')
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const data = _pwHistApply(allData, _pwHistFilter.incoming);
 
         const geneRows = data.map(function(d) { return { d: d, g: _pwGenealogy(d) }; });
         const showLaser = geneRows.some(function(row) { return row.g.isLaser || row.g.laserDate; });
@@ -5082,7 +5132,7 @@ const ProductWarehouseModule = (function() {
         }).join('')
             : `<tr><td colspan="${colCount}" style="text-align:center;padding:40px;color:var(--text-muted);">입고 이력이 없습니다.</td></tr>`;
 
-        el.innerHTML = `
+        el.innerHTML = _pwHistFilterBar('incoming', allData, data.length) + `
             <div class="card">
                 <div class="card-body" style="padding:0;">
                     <div class="data-table-wrapper" style="overflow-x:auto;">
@@ -5136,8 +5186,9 @@ const ProductWarehouseModule = (function() {
                 vehicleNo: d.vehicleNo || '',
                 note: d.note || ''
             }));
-        const data = [...invOut, ...legacyOut]
+        const allData = [...invOut, ...legacyOut]
             .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const data = _pwHistApply(allData, _pwHistFilter.outgoing);
 
         const rows = data.length ? data.map(d => `
             <tr>
@@ -5151,7 +5202,7 @@ const ProductWarehouseModule = (function() {
             </tr>`).join('')
             : `<tr><td colspan="7" style="text-align:center;padding:40px;color:var(--text-muted);">출고 이력이 없습니다.</td></tr>`;
 
-        el.innerHTML = `
+        el.innerHTML = _pwHistFilterBar('outgoing', allData, data.length) + `
             <div class="card">
                 <div class="card-body" style="padding:0;">
                     <div class="data-table-wrapper">
@@ -5378,7 +5429,37 @@ const ProductWarehouseModule = (function() {
             }
         });
 
-        const items   = Object.values(itemMap);
+        let items   = Object.values(itemMap);
+        // 같은 제품 기초정보 품목(+컬러)으로 판정되는 재고는 하나로 합친다.
+        // 예전 품명(예: KNOB [LED] BLACK)이 정식 품명으로 표시돼 같은 품목이 두 줄로 보이던 것을 막는다.
+        _pwAliasParts = {};
+        (function () {
+            const rs = _pwProductResolver();
+            const byMaster = {};
+            const out = [];
+            const resolved = items.map(i => ({ i: i, mp: rs.findProduct(i) }));
+            // 마스터 정식 품명과 같은 이름의 재고를 대표로 삼는다.
+            resolved.sort((a, b) => {
+                const ea = (a.mp && String(a.i.part).trim() === String(a.mp.partName).trim()) ? 0 : 1;
+                const eb = (b.mp && String(b.i.part).trim() === String(b.mp.partName).trim()) ? 0 : 1;
+                return ea - eb;
+            });
+            resolved.forEach(({ i, mp }) => {
+                const mk = (mp && mp.id) ? `${i.car}||${mp.id}||${i.color}` : '';
+                if (!mk) { out.push(i); return; }
+                const ex = byMaster[mk];
+                if (!ex) { i.aliasParts = [i.part]; byMaster[mk] = i; out.push(i); return; }
+                ex.inQty += i.inQty;
+                ex.outQty += i.outQty;
+                if (i.lastDate > ex.lastDate) ex.lastDate = i.lastDate;
+                ex.traceable = ex.traceable || i.traceable;
+                if (ex.aliasParts.indexOf(i.part) < 0) ex.aliasParts.push(i.part);
+            });
+            out.forEach(i => {
+                if (i.aliasParts && i.aliasParts.length > 1) _pwAliasParts[`${i.car}||${i.part}||${i.color}`] = i.aliasParts;
+            });
+            items = out;
+        })();
         const totalIn  = items.reduce((s, i) => s + i.inQty,  0);
         const totalOut = items.reduce((s, i) => s + i.outQty, 0);
         const totalStock = totalIn - totalOut;
@@ -7137,12 +7218,13 @@ const ProductWarehouseModule = (function() {
         _pwPaintInspCache = Object.create(null);
 
         const _canonColor = _pwColorCanonMap();
+        const _aliasParts = _pwAliasParts[key] || [part];
         const records = (Storage.getAll(STORE) || [])
             .filter(d => {
                 const dCar   = d.carModel || '';
                 const dPart  = d.partName || '미분류';
                 const dColor = _canonColor(dCar, d.color, dPart);
-                return dCar === car && dPart === part && dColor === color;
+                return dCar === car && _aliasParts.indexOf(dPart) >= 0 && dColor === color;
             });
 
         const balance = StockDetailUI.lotBalancesFromRecords(records);
@@ -7454,7 +7536,7 @@ const ProductWarehouseModule = (function() {
                 <input class="form-input" id="pwManInNote" placeholder="특이사항"></div>
         `, `
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
-            <button class="btn btn-primary" onclick="ProductWarehouseModule.saveManualIn()">입고 등록</button>
+            <button class="btn btn-primary" onclick="UIUtils.guardClick('pw-manual-in', () => ProductWarehouseModule.saveManualIn(), event)">입고 등록</button>
         `, 'lg');
     }
 
@@ -7482,13 +7564,19 @@ const ProductWarehouseModule = (function() {
         if (!date) { UIUtils.toast('입고일자를 입력하세요.', 'warning'); return; }
         if (!carModel || !partName) { UIUtils.toast('차종과 품명을 선택하세요.', 'warning'); return; }
         if (!qty || qty <= 0) { UIUtils.toast('수량을 입력하세요.', 'warning'); return; }
+        // 제품 마스터에 컬러가 있는 품목은 컬러를 비워 두면 '컬러 없음' 재고가 따로 생겨 같은 품목이 두 줄로 보인다.
+        const color = g('pwManInColor');
+        if (!color && _productColors(carModel, partName).length) {
+            UIUtils.toast('컬러를 선택하세요. (컬러 없이 입고하면 같은 품목이 두 줄로 나뉩니다)', 'warning');
+            return;
+        }
 
         const note = g('pwManInNote');
         await Storage.add(STORE, {
             date,
             carModel,
             partName,
-            color: g('pwManInColor'),
+            color,
             lotNo: g('pwManInLotNo'),
             paintingDate: g('pwManInPaintDate'),
             quantity: qty,
@@ -8656,6 +8744,8 @@ const ProductWarehouseModule = (function() {
         getStockItems,
         _switchTab,
         _switchTabOutside,
+        _setHistFilter,
+        _resetHistFilter,
         _loadIncoming,
         _loadOutgoing,
         _showHistory,

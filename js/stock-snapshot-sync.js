@@ -30,15 +30,17 @@
             }
             const rows = SalesDeliveryPlanModule.buildStockSnapshot();
             const injectionRows = buildInjectionRows();
+            const laserStandbyRows = await buildLaserStandbyRows();
             const now = new Date();
             await Storage.setConfigValue(KEY, {
                 updatedAt: now.toISOString(),
                 updatedAtKst: now.toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }),
                 count: rows.length,
                 rows: rows,
-                injectionRows: injectionRows
+                injectionRows: injectionRows,
+                laserStandbyRows: laserStandbyRows
             });
-            const nas = await uploadExcelToNas(rows, injectionRows);
+            const nas = await uploadExcelToNas(rows, injectionRows, laserStandbyRows);
             console.log(`[StockSnapshot] ${rows.length}건 업로드, NAS 엑셀:`, nas);
             return { ok: true, count: rows.length, nas };
         } catch (e) {
@@ -75,10 +77,34 @@
         }
     }
 
-    function buildWorkbook(rows, injectionRows) {
+    // 레이져 대기 재고 — 레이져 대기품 화면과 같은 기준(보정·입고확인 반영한 LaserStandbyModule 스냅샷).
+    // 보정/이력리셋 같은 데이터는 비동기로 불러오므로 먼저 서버에서 다시 받아 둔다.
+    async function buildLaserStandbyRows() {
+        try {
+            if (typeof LaserStandbyModule === 'undefined' || !LaserStandbyModule.getStockSnapshotSync) return [];
+            if (LaserStandbyModule.reloadSourcesForWork) {
+                try { await LaserStandbyModule.reloadSourcesForWork(8000); } catch (e) {}
+            }
+            return (LaserStandbyModule.getStockSnapshotSync() || []).map(it => ({
+                customer: '',
+                carModel: it.carModel === '-' ? '' : (it.carModel || ''),
+                partName: it.partName || '',
+                color: it.color === '-' ? '' : (it.color || ''),
+                laserStandby: Number(it.stockQty) || 0
+            })).sort((a, b) => String(a.carModel).localeCompare(String(b.carModel), 'ko')
+                || String(a.partName).localeCompare(String(b.partName), 'ko')
+                || String(a.color).localeCompare(String(b.color), 'ko'));
+        } catch (e) {
+            console.warn('[StockSnapshot] 레이져 대기 재고 계산 실패:', e);
+            return [];
+        }
+    }
+
+    function buildWorkbook(rows, injectionRows, laserStandbyRows) {
         const wb = XLSX.utils.book_new();
         SHEETS.forEach(([name, field]) => {
-            const src = field === 'injectionStock' ? (injectionRows || []) : rows;
+            const src = field === 'injectionStock' ? (injectionRows || [])
+                : field === 'laserStandby' ? (laserStandbyRows || []) : rows;
             const data = src.map(r => ({
                 '납품처': r.customer, '차종': r.carModel, '품명': r.partName, '컬러': r.color,
                 '수량': Number(r[field]) || 0
@@ -97,23 +123,23 @@
     }
 
     // 브라우저 다운로드 폴더로 내려받기
-    function downloadExcel() {
+    async function downloadExcel() {
         if (typeof XLSX === 'undefined') { alert('엑셀 라이브러리가 로드되지 않았습니다.'); return; }
         if (typeof SalesDeliveryPlanModule === 'undefined' || !SalesDeliveryPlanModule.buildStockSnapshot) {
             alert('재고 계산 모듈이 준비되지 않았습니다.'); return;
         }
-        const wb = buildWorkbook(SalesDeliveryPlanModule.buildStockSnapshot(), buildInjectionRows());
+        const wb = buildWorkbook(SalesDeliveryPlanModule.buildStockSnapshot(), buildInjectionRows(), await buildLaserStandbyRows());
         const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).replace(/[-:]/g, '').replace(' ', '_').slice(0, 13);
         XLSX.writeFile(wb, `MES_재고현황_${stamp}.xlsx`);
     }
 
     // 서버(NAS 마운트 폴더)에 엑셀 저장 — 실패해도 스냅샷 업로드에는 영향 없다.
-    async function uploadExcelToNas(rows, injectionRows) {
+    async function uploadExcelToNas(rows, injectionRows, laserStandbyRows) {
         try {
             if (typeof XLSX === 'undefined' || typeof ApiClient === 'undefined' || !ApiClient.getBase) return { skipped: 'no-lib' };
             const base = ApiClient.getBase();
             if (!base) return { skipped: 'no-base' };
-            const bytes = XLSX.write(buildWorkbook(rows, injectionRows), { bookType: 'xlsx', type: 'array' });
+            const bytes = XLSX.write(buildWorkbook(rows, injectionRows, laserStandbyRows), { bookType: 'xlsx', type: 'array' });
             const res = await fetch(`${base}/api/stock-excel`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/octet-stream' },
