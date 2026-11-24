@@ -1525,7 +1525,7 @@ var SalesDeliveryPlanModule = (function() {
                     </div>
                     <div class="form-group" style="align-self:flex-end;">
                         <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-secondary);cursor:pointer;white-space:nowrap;">
-                            <input type="checkbox" id="sdpHideNoPlan" checked onchange="SalesDeliveryPlanModule.toggleHideNoPlan()">
+                            <input type="checkbox" id="sdpHideNoPlan" onchange="SalesDeliveryPlanModule.toggleHideNoPlan()">
                             계획 없는 품목 숨기기
                         </label>
                     </div>

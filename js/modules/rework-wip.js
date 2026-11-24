@@ -1103,10 +1103,11 @@ var ReworkWipModule = (function () {
           </div>
           ${r.id ? '' : `<div style="grid-column:1/-1;padding:10px 12px;border-radius:8px;background:rgba(37,99,235,.06);">
             <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.88rem;font-weight:700;color:var(--accent-blue);">
-              <input id="rwReport" type="checkbox" checked style="width:16px;height:16px;"> 생산관리자에게 보고 (입고 시 통보)
+              <input id="rwReport" type="checkbox" style="width:16px;height:16px;"> 이 내용이 생산관리자에게 보고됨을 확인했습니다 *
             </label>
-            <div id="rwReportTargets" style="margin-top:6px;font-size:.8rem;color:var(--text-secondary);line-height:1.5;">${_esc(_reportTargetsText())}</div>
-            <div style="margin-top:2px;font-size:.74rem;color:var(--text-muted);">※ 승인 권한이 없는 사용자의 입고는 승인 요청이라 보고가 항상 전달됩니다.</div>
+            <div style="margin-top:6px;font-size:.8rem;color:var(--text-secondary);line-height:1.5;">송신자: <strong>${_esc(_currentUserName() || '로그인 필요')}</strong> (로그인 사용자)</div>
+            <div id="rwReportTargets" style="font-size:.8rem;color:var(--text-secondary);line-height:1.5;">${_esc(_reportTargetsText())}</div>
+            <div style="margin-top:2px;font-size:.74rem;color:var(--text-muted);">※ 저장하면 위 대상에게 보고가 자동 전달됩니다. 확인 체크가 있어야 저장할 수 있습니다.</div>
           </div>`}
         </div>`;
     }
@@ -1307,7 +1308,8 @@ var ReworkWipModule = (function () {
                     ? { targetType: 'user', targetIds: ids }
                     : { targetType: 'role', targetIds: ['prod_manager'] };
                 AuthModule.sendInternalMessage(Object.assign(target, {
-                    title: title, body: body, category: 'rework-wip', priority: 'normal'
+                    title: title, body: body, category: 'rework-wip', priority: 'normal',
+                    senderName: _currentUserName() || '시스템'
                 }));
             } catch (e) {
                 console.warn('[ReworkWipModule] 생산관리자 보고 실패:', e);
@@ -1402,6 +1404,14 @@ var ReworkWipModule = (function () {
             UIUtils.toast('날짜, 구분, 차종, 사출명, 수량은 필수입니다.', 'error');
             return;
         }
+        if (!id) {
+            var ackEl = document.getElementById('rwReport');
+            if (ackEl && !ackEl.checked) {
+                UIUtils.toast('생산관리자에게 보고됨을 확인(체크)해 주세요.', 'warning');
+                ackEl.focus();
+                return;
+            }
+        }
         var lotErr = _lotFieldsError(lotFields);
         if (lotErr) {
             UIUtils.toast(lotErr, 'error');
@@ -1435,15 +1445,15 @@ var ReworkWipModule = (function () {
                 rec.createdAt = new Date().toISOString();
                 // 입고는 생산관리자 승인 후 재고 반영 — 승인 권한자가 직접 등록하면 바로 반영한다.
                 const needsApproval = type === '입고' && !_canApprove();
-                const reportChecked = !!((document.getElementById('rwReport') || {}).checked);
-                rec.reportRequested = reportChecked || needsApproval;
+                rec.reportAcknowledged = true;
+                rec.reportAcknowledgedBy = _currentUserName();
                 if (needsApproval) {
                     rec.approvalStatus = 'pending';
                     rec.requestedBy = _currentUserName();
                     rec.requestedAt = rec.createdAt;
                 }
                 await Storage.add(WIP_STORE, _stampActor(rec));
-                if (rec.reportRequested) _notifyProdManagerOfRework(rec);
+                _notifyProdManagerOfRework(rec);
                 if (needsApproval) {
                     UIUtils.toast('승인 요청되었습니다. 생산관리자 승인 후 재고에 반영됩니다.', 'success');
                     const elp = document.getElementById('contentArea');
