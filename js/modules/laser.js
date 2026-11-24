@@ -1534,10 +1534,10 @@ var LaserWorkModule = (function() {
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                     <div class="form-group" id="lwManualPaintLotWrap" style="margin:0;"><label class="form-label">도장LOT <span style="color:var(--accent-red)">*</span></label>
-                        <input type="text" class="form-input" id="lwManualPaintLot" value="${d.paintDate || ''}" placeholder="도장 LOT">
+                        <input type="text" class="form-input" id="lwManualPaintLot" value="${d.paintDate || ''}" placeholder="YYMMDD" maxlength="6" inputmode="numeric" oninput="this.value=this.value.replace(/[^0-9]/g,'')">
                     </div>
                     <div class="form-group" style="margin:0;"><label class="form-label">사출LOT <span style="color:var(--accent-red)">*</span></label>
-                        <input type="text" class="form-input" id="lwManualInjLot" value="${d.paintLot || ''}" placeholder="사출 LOT">
+                        <input type="text" class="form-input" id="lwManualInjLot" value="${d.paintLot || ''}" placeholder="YYMMDD" maxlength="6" inputmode="numeric" oninput="this.value=this.value.replace(/[^0-9]/g,'')">
                     </div>
                 </div>
             </div>
@@ -1774,6 +1774,11 @@ var LaserWorkModule = (function() {
     function _isStandbyLotVerified(paintDate, lotNo) {
         const lot = String(lotNo || '').trim();
         if (!lot) return false;
+        // 수기 입력칸은 도장 LOT를 YYMMDD로 받는데 대기품 날짜는 YYYY-MM-DD라 그대로 비교하면 항상 불일치한다
+        if (/^\d{6}$/.test(String(paintDate || '').trim())) {
+            const p = String(paintDate).trim();
+            paintDate = `20${p.slice(0, 2)}-${p.slice(2, 4)}-${p.slice(4, 6)}`;
+        }
         // 수정/이어서 입력 중인 작업일지 자신이 이미 소진한 LOT은 현재 대기품 스냅샷에 남아 있지 않으므로
         // (이미 차감됨) 그 작업일지에 저장돼 있던 LOT이면 대기품에 있는 것으로 인정한다.
         const own = (_editOwnLots || []).some(function (l) {
@@ -1791,6 +1796,12 @@ var LaserWorkModule = (function() {
     /** 저장 직전 수기 등록 LOT을 검증 — 대기품에 없으면 관리자만 예외적으로 계속할 수 있다. */
     async function _confirmUnverifiedStandbyLots() {
         const manualRows = (_selectedLots || []).filter(function (l) { return l && l.manual; });
+        // "수기 입력" 토글의 단일 입력칸(도장LOT·사출LOT)은 _selectedLots에 들어가지 않아 대조를 통째로 건너뛰던 구멍
+        if (!(_selectedLots || []).length && (document.getElementById('lwManualToggle') || {}).checked) {
+            const paintDate = String((document.getElementById('lwManualPaintLot') || {}).value || '').trim();
+            const lotNo = String((document.getElementById('lwManualInjLot') || {}).value || '').trim();
+            if (paintDate || lotNo) manualRows.push({ paintDate, lotNo, manual: true });
+        }
         const unverified = manualRows.filter(function (l) { return !_isStandbyLotVerified(l.paintDate, l.lotNo); });
         if (!unverified.length) return true;
 
@@ -1869,9 +1880,9 @@ var LaserWorkModule = (function() {
                        style="flex:0 0 140px;"
                        onchange="LaserWorkModule.updateLot(${i}, 'paintDate', this.value)">
                 <input type="text" class="form-input" value="${l.lotNo}"
-                       placeholder="사출 LOT 번호"
+                       placeholder="사출 LOT (YYMMDD)" maxlength="6" inputmode="numeric"
                        style="flex:1;"
-                       oninput="LaserWorkModule.updateLot(${i}, 'lotNo', this.value)">
+                       oninput="this.value=this.value.replace(/[^0-9]/g,'');LaserWorkModule.updateLot(${i}, 'lotNo', this.value)">
                 <input type="text" class="form-input" value="${l.qty || ''}"
                        placeholder="작업수량"
                        inputmode="numeric" enterkeyhint="done" data-ime-dismiss="true"
@@ -2617,7 +2628,48 @@ var LaserWorkModule = (function() {
             _focusInput(focusId);
             return false;
         }
-        return true;
+        return _validateLotFormats(data);
+    }
+
+    // 도장/사출 LOT 형식: YYMMDD 6자리, 월/일 범위, 미래 날짜 금지 (수기 잔량·LOT 보정 화면과 동일 기준)
+    function _lotFormatMessage(value) {
+        const v = String(value == null ? '' : value).trim();
+        if (!/^\d{6}$/.test(v)) return 'YYMMDD 형식(6자리 숫자)으로 입력해 주세요.';
+        const mm = parseInt(v.slice(2, 4), 10);
+        const dd = parseInt(v.slice(4, 6), 10);
+        if (mm < 1 || mm > 12) return '월(MM)은 01~12 범위여야 합니다.';
+        if (dd < 1 || dd > 31) return '일(DD)은 01~31 범위여야 합니다.';
+        if (`20${v.slice(0, 2)}-${v.slice(2, 4)}-${v.slice(4, 6)}` > UIUtils.today()) return '미래 날짜는 입력할 수 없습니다.';
+        return '';
+    }
+
+    // 도장 LOT는 YYMMDD 또는 날짜 선택 입력(YYYY-MM-DD)으로 들어온다
+    function _paintLotFormatMessage(value) {
+        const s = String(value == null ? '' : value).trim();
+        return _lotFormatMessage(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s.slice(2).replace(/-/g, '') : s);
+    }
+
+    // 작업일지에 저장되는 모든 LOT(수기 입력칸·LOT 행·수정 화면에서 불러온 행)의 형식을 검사한다.
+    // 형식이 틀린 LOT("26011/14", "2025.9.21" 등)는 대기품과도 대조되지 않아 재고 0 LOT로 출고 기록되기 때문이다.
+    function _validateLotFormats(data) {
+        const errors = [];
+        let focusId = '';
+        const lots = data.paintLots || [];
+        lots.forEach((l, i) => {
+            const prefix = lots.length > 1 ? `LOT ${i + 1} ` : '';
+            if (String(l.paintDate || '').trim()) {
+                const msg = _paintLotFormatMessage(l.paintDate);
+                if (msg) { errors.push(`${prefix}도장 LOT "${l.paintDate}": ${msg}`); if (!focusId) focusId = 'lwManualPaintLot'; }
+            }
+            String(l.lotNo || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean).forEach(function (tok) {
+                const msg = _lotFormatMessage(tok);
+                if (msg) { errors.push(`${prefix}사출 LOT "${tok}": ${msg}`); if (!focusId) focusId = 'lwManualInjLot'; }
+            });
+        });
+        if (!errors.length) return true;
+        UIUtils.toast(errors[0] + (errors.length > 1 ? ` 외 ${errors.length - 1}건` : ''), 'warning');
+        if (document.getElementById(focusId)) _focusInput(focusId);
+        return false;
     }
 
     // 수량 기준 요구되는 초/중/종품이 실제로 모두 입력 완료됐는지 확인 (완료 상태 자동 판정용)
