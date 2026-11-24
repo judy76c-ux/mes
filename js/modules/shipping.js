@@ -9566,7 +9566,7 @@ const ShippingBypassModule = (function () {
                     <table class="data-table" style="width:auto;min-width:100%;">
                         <thead><tr>
                             <th style="${td}">검사일</th><th style="${td}">구분</th><th style="${td}">차종</th>
-                            <th style="${td}">품명</th><th style="${td}">컬러</th><th style="${td}">사출 LOT</th>
+                            <th style="${td}">품명</th><th style="${td}">컬러</th><th style="${td}">도장 LOT</th><th style="${td}">사출 LOT</th>
                             <th style="${td}text-align:right;">수량</th><th style="${td}">검사자</th><th style="${td}text-align:center;">입고</th>
                         </tr></thead>
                         <tbody>${rows.map(r => `
@@ -9578,6 +9578,7 @@ const ShippingBypassModule = (function () {
                                 <td style="${td}">${_esc(r.carModel || '-')}</td>
                                 <td style="${td}"><strong>${_esc(r.partName || '-')}</strong></td>
                                 <td style="${td}">${_esc(r.color || '-')}</td>
+                                <td style="${td}font-family:monospace;font-size:0.82rem;">${_esc(r.paintLot || r.paintingDate || '-')}</td>
                                 <td style="${td}font-family:monospace;font-size:0.82rem;">${_esc(r.injectionLot || r.lotNo || '-')}</td>
                                 <td style="${td}text-align:right;font-weight:700;">${UIUtils.formatNumber(r.lotSize || 0)}</td>
                                 <td style="${td}font-size:0.85rem;">${_esc(r.inspector || '-')}</td>
