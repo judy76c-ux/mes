@@ -35,7 +35,7 @@ const AuthModule = (function () {
         'overdue_inbound_a', 'overdue_inbound_b',
         'laser_inbound', 'paint_out', 'paint_concession', 'paint_concession_req',
         'paint_mix_a', 'paint_mix_b',
-        'quality_cs', 'laser_jig'
+        'quality_cs', 'laser_jig', 'rework_inbound'
     ];
     function _emptyIncomingInspNotify() {
         const o = {};
@@ -1648,6 +1648,7 @@ const AuthModule = (function () {
         if (kind === 'paint_mix_b') return 'paint_mix_b';
         if (kind === 'paint_mix_a' || kind === 'paint_mix' || kind === 'paint_mix_missing') return 'paint_mix_a';
         if (kind === 'quality_cs' || kind === 'pq_data' || kind === 'prod_quality') return 'quality_cs';
+        if (kind === 'rework_inbound') return 'rework_inbound';
         return 'injection';
     }
 
@@ -1673,6 +1674,7 @@ const AuthModule = (function () {
         if (key === 'paint_mix_b') return '도료 사용 미등록 (도장-B)';
         if (key === 'paint_mix_a') return '도료 사용 미등록 (도장-A)';
         if (key === 'quality_cs') return '초중종물 DATA 미입력';
+        if (key === 'rework_inbound') return '잔여 재공품 입고 보고 (생산관리자)';
         return '사출 수입검사';
     }
 
@@ -1714,6 +1716,8 @@ const AuthModule = (function () {
             text = '어제 이전 작업 중 초중종물 DATA가 없으면 지정한 사용자에게 알림이 갑니다. 당일 건은 알림하지 않습니다.';
         } else if (key === 'paint') {
             text = '도료 수입검사 등록 시 쪽지를 받을 사용자를 지정합니다.';
+        } else if (key === 'rework_inbound') {
+            return '잔여 재공품이 입고(수기 등록·현장 반납·레이져 대기 이관·외관검사 적립)되면 지정한 사용자에게 쪽지로 보고됩니다. 아무도 지정하지 않으면 생산관리자 역할 전체에게 갑니다. 이 화면은 관리자만 볼 수 있습니다.';
         }
         return text + ' 알림 주기는 이 화면에서 지정합니다. 첫 알림은 쪽지이고, 같은 건의 반복은 텔레그램만 갑니다. 이 화면은 관리자만 볼 수 있습니다.';
     }
@@ -1822,6 +1826,7 @@ const AuthModule = (function () {
     }
 
     function _incomingInspKindSupportsInterval(kind) {
+        if (_incomingInspKind(kind) === 'rework_inbound') return false; // 입고 즉시 1회 보고 — 반복 주기 없음
         return INCOMING_INSP_NOTIFY_KEYS.indexOf(_incomingInspKind(kind)) >= 0;
     }
 

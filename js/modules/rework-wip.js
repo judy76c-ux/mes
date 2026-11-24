@@ -57,6 +57,23 @@ var ReworkWipModule = (function () {
         return u ? (u.displayName || u.name || u.username || '') : '';
     }
 
+    /** 입고·출고 기록에 처리자(로그인 사용자)를 남긴다 — 이력에서 누가 입고/출고했는지 볼 수 있게. */
+    function _stampActor(rec) {
+        if (rec && !rec.createdBy) rec.createdBy = _currentUserName();
+        return rec;
+    }
+
+    /** 이력 표시용 처리자 이름 — 실제 입고 담당(receivedBy) → 등록자 → 승인 요청자 순. */
+    function _actorOf(r) {
+        return String((r && (r.receivedBy || r.createdBy || r.requestedBy)) || '').trim();
+    }
+
+    const _SOURCE_LABELS = {
+        painting_inspection: '외관검사', dispatch_to_line: '현장출고', site_return: '현장반납',
+        painting_work_use: '도장실적 사용', manual: '수기등록', admin_adjust: '관리자 보정',
+        laser_standby_transfer: '레이져 대기 이관'
+    };
+
     /** 승인 권한 — 생산관리자 또는 관리자 */
     function _canApprove() {
         const u = _currentUser();
@@ -105,12 +122,18 @@ var ReworkWipModule = (function () {
             '<th style="padding:' + pad + ';font-weight:600;color:var(--text-secondary);white-space:nowrap;">도장LOT</th>';
     }
 
+    /** 수입검사일 표시 형식 — 사출 LOT과 같은 YYMMDD (저장값은 YYYY-MM-DD 그대로). */
+    function _ymd6(v) {
+        var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '').trim());
+        return m ? (m[1].slice(2) + m[2] + m[3]) : String(v || '').trim();
+    }
+
     function _lotTdHtml(r, pad) {
         pad = pad || '8px 12px';
         var f = _lotFieldsOf(r);
         return '' +
             '<td style="padding:' + pad + ';white-space:nowrap;">' + _lotCell(f.injLot) + '</td>' +
-            '<td style="padding:' + pad + ';white-space:nowrap;">' + _lotCell(f.inspDate) + '</td>' +
+            '<td style="padding:' + pad + ';white-space:nowrap;">' + _lotCell(_ymd6(f.inspDate)) + '</td>' +
             '<td style="padding:' + pad + ';white-space:nowrap;">' + _lotCell(f.paintLot) + '</td>';
     }
 
@@ -140,6 +163,49 @@ var ReworkWipModule = (function () {
         base.updatedAt = new Date().toISOString();
         rec.trace = base;
         return rec;
+    }
+
+    /** 사출LOT 형식 — 유효한 YYMMDD(6자리 날짜) 또는 자동 생성 코드 RST+숫자. 빈 값은 허용(아래 호출부에서 필수 여부 판단). */
+    function _lotFormatError(lot) {
+        var v = String(lot || '').trim();
+        if (!v) return '';
+        if (/^RST\d+$/i.test(v)) return '';
+        if (!/^\d{6}$/.test(v)) return '사출LOT은 YYMMDD 6자리 숫자로 입력하세요. (예: 260626)';
+        var yy = parseInt(v.slice(0, 2), 10), mm = parseInt(v.slice(2, 4), 10), dd = parseInt(v.slice(4, 6), 10);
+        var fy = 2000 + yy;
+        var d = new Date(fy, mm - 1, dd);
+        if (d.getFullYear() !== fy || d.getMonth() !== mm - 1 || d.getDate() !== dd) {
+            return '사출LOT ' + v + '은(는) 존재하지 않는 날짜입니다. (YYMMDD)';
+        }
+        return '';
+    }
+
+    /** 수입검사일 형식 — YYYY-MM-DD 실제 날짜, 2020년 이후, 오늘 이후(미래)는 불가. 빈 값은 허용. */
+    function _inspDateFormatError(dateStr) {
+        var v = String(dateStr || '').trim();
+        if (!v) return '';
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+        if (!m) return '수입검사일 형식이 올바르지 않습니다. (YYYY-MM-DD)';
+        var y = +m[1], mo = +m[2], da = +m[3];
+        var d = new Date(y, mo - 1, da);
+        if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== da) return '수입검사일 ' + v + '은(는) 존재하지 않는 날짜입니다.';
+        if (y < 2020) return '수입검사일 연도(' + y + ')를 확인하세요.';
+        if (v > _today()) return '수입검사일은 오늘(' + _today() + ') 이후일 수 없습니다.';
+        return '';
+    }
+
+    function _lotFieldsError(fields) {
+        return _lotFormatError(fields && fields.injLot) || _inspDateFormatError(fields && fields.inspDate);
+    }
+
+    /** 입력 중 즉시 형식 안내 — 저장 시에도 같은 검증을 다시 한다. */
+    function onLotFieldInput() {
+        var f = _readLotFieldsFromForm('rw');
+        var msg = _lotFieldsError(f);
+        var el = document.getElementById('rwLotMsg');
+        if (!el) return;
+        el.textContent = msg;
+        el.style.display = msg ? '' : 'none';
     }
 
     function _readLotFieldsFromForm(prefix) {
@@ -693,6 +759,8 @@ var ReworkWipModule = (function () {
                         <span class="material-symbols-outlined" style="font-size:16px;vertical-align:-3px;">warning</span> 마이너스 재고 정리 (${_negativeItems(records).length})
                      </button>`
                   : ''}
+                ${(typeof AuthModule !== 'undefined' && AuthModule.incomingInspNotifyAdminButtonHtml)
+                    ? AuthModule.incomingInspNotifyAdminButtonHtml('rework_inbound', { label: '잔여 재공품 입고 알림 수신자' }) : ''}
                 <button class="btn btn-primary btn-sm" onclick="ReworkWipModule.openAddModal()">
                   <span class="material-symbols-outlined" style="font-size:16px;">add</span> 입출고 등록
                 </button>
@@ -739,7 +807,7 @@ var ReworkWipModule = (function () {
                           <td style="padding:9px 12px;font-weight:600;white-space:nowrap;">${_esc(s.partName)}</td>
                           <td style="padding:9px 12px;white-space:nowrap;">${_esc(s.color || '-')}</td>
                           <td style="padding:9px 12px;white-space:nowrap;font-weight:700;">${lotCellHtml(function (l) { return l.injLot; })}</td>
-                          <td style="padding:9px 12px;white-space:nowrap;">${lotCellHtml(function (l) { return l.inspDate; })}</td>
+                          <td style="padding:9px 12px;white-space:nowrap;">${lotCellHtml(function (l) { return _ymd6(l.inspDate); })}</td>
                           <td style="padding:9px 12px;text-align:right;font-weight:700;color:${s.qty > 0 ? '#ea580c' : s.qty < 0 ? '#dc2626' : 'var(--text-muted)'};">${_fmt(s.qty)}</td>
                           <td style="padding:9px 12px;white-space:nowrap;">
                             <span style="padding:3px 10px;border-radius:20px;font-size:.78rem;font-weight:600;
@@ -793,6 +861,7 @@ var ReworkWipModule = (function () {
                         <th style="padding:8px 12px;font-weight:600;color:var(--text-secondary);text-align:right;white-space:nowrap;">수량(EA)</th>
                         ${_lotThHtml('8px 12px')}
                         <th style="padding:8px 12px;font-weight:600;color:var(--text-secondary);white-space:nowrap;">재공 발생 종류</th>
+                        <th style="padding:8px 12px;font-weight:600;color:var(--text-secondary);white-space:nowrap;">처리자(입고/출고)</th>
                         <th style="padding:8px 12px;font-weight:600;color:var(--text-secondary);white-space:nowrap;">출처</th>
                         <th style="padding:8px 12px;font-weight:600;color:var(--text-secondary);">비고</th>
                         <th style="padding:8px 12px;"></th>
@@ -800,9 +869,7 @@ var ReworkWipModule = (function () {
                     </thead>
                     <tbody>
                       ${records.map(function (r) {
-                        const src = r.source === 'painting_inspection' ? '외관검사'
-                            : (r.source === 'dispatch_to_line' ? '현장출고'
-                            : (r.source === 'site_return' ? '현장반납' : (r.source || '-')));
+                        const src = _SOURCE_LABELS[r.source] || r.source || '-';
                         return `<tr style="border-top:1px solid var(--border-color);">
                           <td style="padding:8px 12px;white-space:nowrap;">${_esc(r.date)}</td>
                           <td style="padding:8px 12px;white-space:nowrap;">
@@ -816,6 +883,7 @@ var ReworkWipModule = (function () {
                           <td style="padding:8px 12px;text-align:right;font-weight:700;white-space:nowrap;">${_fmt(r.qty)}</td>
                           ${_lotTdHtml(r, '8px 12px')}
                           <td style="padding:8px 12px;white-space:nowrap;">${_reworkTypeBadge(r.reworkType)}</td>
+                          <td style="padding:8px 12px;white-space:nowrap;">${_esc(_actorOf(r) || '-')}${r.approvedBy ? `<div style="font-size:.7rem;color:var(--text-muted);">승인 ${_esc(r.approvedBy)}</div>` : ''}</td>
                           <td style="padding:8px 12px;font-size:.8rem;color:var(--text-muted);white-space:nowrap;">${_esc(src)}</td>
                           <td style="padding:8px 12px;color:var(--text-muted);max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_esc(r.note || '')}</td>
                           <td style="padding:8px 12px;white-space:nowrap;">
@@ -990,15 +1058,19 @@ var ReworkWipModule = (function () {
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
               <div>
-                <label class="form-label">사출LOT</label>
-                <input id="rwInjLot" type="text" class="form-input" style="width:auto;min-width:8em;font-family:monospace;"
-                    value="${_esc(lots.injLot)}" placeholder="예: 260626">
+                <label class="form-label">사출LOT <span style="font-weight:400;color:var(--text-muted);">(조회로만 선택)</span></label>
+                <input id="rwInjLot" type="text" class="form-input" readonly style="width:auto;min-width:8em;font-family:monospace;background:var(--bg-secondary);cursor:pointer;"
+                    value="${_esc(lots.injLot)}" placeholder="조회로 선택" onclick="ReworkWipModule.openInjLotLookup()">
               </div>
               <div>
-                <label class="form-label">수입검사일</label>
-                <input id="rwInspDate" type="date" class="form-input" value="${_esc(lots.inspDate)}">
+                <label class="form-label">수입검사일 <span style="font-weight:400;color:var(--text-muted);">(YYMMDD · 자동)</span></label>
+                <input id="rwInspDateView" type="text" class="form-input" readonly style="width:auto;min-width:8em;font-family:monospace;background:var(--bg-secondary);"
+                    value="${_esc(_ymd6(lots.inspDate))}" placeholder="LOT 선택 시 자동">
+                <input id="rwInspDate" type="hidden" value="${_esc(lots.inspDate)}">
+                <button type="button" class="btn btn-sm btn-outline" style="margin-left:6px;padding:2px 8px;" onclick="ReworkWipModule.clearInjLot()">지우기</button>
               </div>
             </div>
+            <div id="rwLotMsg" style="display:none;margin-top:6px;font-size:.8rem;font-weight:600;color:#dc2626;"></div>
             <input id="rwPaintLot" type="hidden" value="${_esc(lots.paintLot)}">
           </div>
           <div>
@@ -1029,7 +1101,47 @@ var ReworkWipModule = (function () {
             <label class="form-label">비고</label>
             <input id="rwNote" type="text" class="form-input" value="${_esc(r.note || '')}">
           </div>
+          ${r.id ? '' : `<div style="grid-column:1/-1;padding:10px 12px;border-radius:8px;background:rgba(37,99,235,.06);">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.88rem;font-weight:700;color:var(--accent-blue);">
+              <input id="rwReport" type="checkbox" checked style="width:16px;height:16px;"> 생산관리자에게 보고 (입고 시 통보)
+            </label>
+            <div id="rwReportTargets" style="margin-top:6px;font-size:.8rem;color:var(--text-secondary);line-height:1.5;">${_esc(_reportTargetsText())}</div>
+            <div style="margin-top:2px;font-size:.74rem;color:var(--text-muted);">※ 승인 권한이 없는 사용자의 입고는 승인 요청이라 보고가 항상 전달됩니다.</div>
+          </div>`}
         </div>`;
+    }
+
+    /** 보고 수신 대상 문구 — MES 관리자가 지정한 수신자, 없으면 생산관리자 역할 사용자. */
+    function _reportTargetsText() {
+        try {
+            if (typeof AuthModule === 'undefined') return '수신 대상: 생산관리자';
+            var users = (typeof AuthModule.getUsers === 'function' ? AuthModule.getUsers() : []) || [];
+            var nameOf = function (u) { return String(u.displayName || u.username || u.id || '').trim(); };
+            var ids = (typeof AuthModule.getIncomingInspNotifyRecipientIds === 'function')
+                ? AuthModule.getIncomingInspNotifyRecipientIds('rework_inbound') : [];
+            if (ids && ids.length) {
+                var names = users.filter(function (u) { return u && ids.indexOf(String(u.id)) >= 0; }).map(nameOf).filter(Boolean);
+                return '수신 대상 (관리자 지정): ' + (names.length ? names.join(', ') : '지정된 사용자 ' + ids.length + '명');
+            }
+            var mgrs = users.filter(function (u) {
+                if (!u || u.active === false) return false;
+                var roles = [].concat(Array.isArray(u.roles) ? u.roles : [], u.role).map(String);
+                return roles.indexOf('prod_manager') >= 0;
+            }).map(nameOf).filter(Boolean);
+            return '수신 대상 (생산관리자 전체): ' + (mgrs.length ? mgrs.join(', ') : '등록된 생산관리자 없음');
+        } catch (e) {
+            return '수신 대상: 생산관리자';
+        }
+    }
+
+    function _refreshReportTargets() {
+        var apply = function () {
+            var el = document.getElementById('rwReportTargets');
+            if (el) el.textContent = _reportTargetsText();
+        };
+        var loading = (typeof AuthModule !== 'undefined' && typeof AuthModule.ensureIncomingInspNotifyRecipients === 'function')
+            ? AuthModule.ensureIncomingInspNotifyRecipients() : null;
+        Promise.resolve(loading).then(apply, apply);
     }
 
     function openAddModal() {
@@ -1037,10 +1149,12 @@ var ReworkWipModule = (function () {
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
             <button class="btn btn-primary" onclick="ReworkWipModule.saveRecord(null)">저장</button>
         `);
+        setTimeout(_refreshReportTargets, 30);
     }
 
     /** 사출LOT·수입검사일을 손으로 옮겨 적다 생기는 오타를 막기 위해, 폼에 선택된
-     *  차종·부품명(+색상)과 일치하는 사출 수입검사 이력을 찾아 골라 채울 수 있게 한다. */
+     *  차종·부품명(+색상)과 일치하는 LOT를 이력에서 찾아 골라 채울 수 있게 한다.
+     *  ① 사출 수입검사 이력(검사일 있음) + ② 사출 창고 입고 이력(사내 사출품은 수입검사가 없어 검사일 없이 LOT만). */
     function openInjLotLookup() {
         const carModel = ((document.getElementById('rwCarModel') || {}).value || '').trim();
         const partName = ((document.getElementById('rwPartName') || {}).value || '').trim();
@@ -1049,58 +1163,88 @@ var ReworkWipModule = (function () {
             UIUtils.toast('차종·사출명을 먼저 선택하세요.', 'warning');
             return;
         }
+        const colorOk = function (c) {
+            return !color || !c || _sameStockColor(carModel, partName, c, color);
+        };
+
+        // ① 수입검사 이력 — 색상 일치 우선, 없으면 색상 무시
         const inspections = (Storage.getAll(DB.STORES.INJECTION_INSPECTIONS) || [])
             .filter(function (i) {
                 return String(i.carModel || '').trim() === carModel && _partsMatch(i.partName, partName, carModel);
             })
             .sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
-
-        // 색상까지 일치하는 이력을 우선 보여주되, 없으면 색상 무시하고 전체를 보여준다
-        // (LOT 오타 예방이 목적이므로, 후보를 좁혀서 아예 못 찾는 것보다 넓게 보여주는 편이 안전).
-        const byColor = color ? inspections.filter(function (i) {
-            return !i.color || _sameStockColor(carModel, partName, i.color, color);
-        }) : inspections;
+        const byColor = inspections.filter(function (i) { return colorOk(i.color); });
         const filtered = byColor.length ? byColor : inspections;
 
-        if (!filtered.length) {
-            UIUtils.toast('일치하는 사출 수입검사 이력이 없습니다.', 'info');
+        const rows = [];
+        const seen = {};
+        filtered.slice(0, 30).forEach(function (insp) {
+            const lots = (insp.lots && insp.lots.length) ? insp.lots : (insp.lotNo ? [{ lotNo: insp.lotNo, qty: insp.passQty }] : []);
+            const dateOnly = String(insp.date || '').slice(0, 10);
+            lots.forEach(function (l) {
+                const lotNo = String(l.lotNo || '').trim();
+                if (!lotNo || seen[lotNo]) return;
+                seen[lotNo] = true;
+                rows.push({ lotNo: lotNo, date: dateOnly, color: insp.color || '', supplier: insp.supplierName || '',
+                    qty: Number(l.qty) || 0, kind: '수입검사' });
+            });
+        });
+
+        // ② 사출 창고 입고 이력 — 수입검사가 없는 사내 사출품은 여기서 LOT를 고른다(검사일 없음).
+        const invAll = (Storage.getAll(DB.STORES.INJECTION_INVENTORY) || [])
+            .filter(function (r) {
+                return r && r.type === '입고' && String(r.carModel || '').trim() === carModel
+                    && _partsMatch(r.partName, partName, carModel) && colorOk(r.color);
+            })
+            .sort(function (a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
+        invAll.forEach(function (r) {
+            const lots = (r.lots && r.lots.length) ? r.lots : (r.lotNo ? [{ lotNo: r.lotNo, qty: r.quantity }] : []);
+            lots.forEach(function (l) {
+                const lotNo = String(l.lotNo || '').trim();
+                if (!lotNo || lotNo === '무표기' || seen[lotNo]) return;
+                seen[lotNo] = true;
+                const insp = String(r.inspDate || l.inspDate || '').slice(0, 10);
+                rows.push({ lotNo: lotNo, date: insp, color: r.color || '', supplier: r.supplier || '',
+                    qty: Number(l.qty) || 0, kind: insp ? '창고 입고' : '창고 입고(검사 없음)' });
+            });
+        });
+
+        if (!rows.length) {
+            UIUtils.toast('일치하는 사출 수입검사·창고 입고 이력이 없습니다.', 'info');
             return;
         }
 
-        const rowsHtml = filtered.slice(0, 30).flatMap(function (insp) {
-            const lots = (insp.lots && insp.lots.length) ? insp.lots : (insp.lotNo ? [{ lotNo: insp.lotNo, qty: insp.passQty }] : []);
-            const dateOnly = String(insp.date || '').slice(0, 10);
-            return lots.map(function (l) {
-                const lotNo = String(l.lotNo || '').trim();
-                if (!lotNo) return '';
-                return `<tr style="cursor:pointer;border-top:1px solid var(--border-color);"
-                        onmouseover="this.style.background='rgba(37,99,235,0.06)'" onmouseout="this.style.background=''"
-                        onclick="ReworkWipModule._pickInjLot('${_esc(lotNo)}','${_esc(dateOnly)}')">
-                    <td style="padding:6px 10px;font-family:monospace;font-weight:700;">${_esc(lotNo)}</td>
-                    <td style="padding:6px 10px;">${_esc(dateOnly)}</td>
-                    <td style="padding:6px 10px;color:var(--text-muted);font-size:0.82rem;">${_esc(insp.color || '-')}</td>
-                    <td style="padding:6px 10px;color:var(--text-muted);font-size:0.82rem;">${_esc(insp.supplierName || '-')}</td>
-                    <td style="padding:6px 10px;text-align:right;">${_fmt(Number(l.qty) || 0)} EA</td>
-                </tr>`;
-            });
-        }).filter(Boolean).join('');
+        const rowsHtml = rows.slice(0, 60).map(function (row) {
+            return `<tr style="cursor:pointer;border-top:1px solid var(--border-color);"
+                    onmouseover="this.style.background='rgba(37,99,235,0.06)'" onmouseout="this.style.background=''"
+                    onclick="ReworkWipModule._pickInjLot('${_esc(row.lotNo)}','${_esc(row.date)}')">
+                <td style="padding:6px 10px;font-family:monospace;font-weight:700;">${_esc(row.lotNo)}</td>
+                <td style="padding:6px 10px;font-family:monospace;">${row.date ? _esc(_ymd6(row.date)) : '<span style="color:var(--text-muted);">없음</span>'}</td>
+                <td style="padding:6px 10px;color:var(--text-muted);font-size:0.82rem;">${_esc(row.color || '-')}</td>
+                <td style="padding:6px 10px;color:var(--text-muted);font-size:0.82rem;">${_esc(row.supplier || '-')}</td>
+                <td style="padding:6px 10px;color:var(--text-muted);font-size:0.78rem;">${_esc(row.kind)}</td>
+                <td style="padding:6px 10px;text-align:right;">${_fmt(row.qty)} EA</td>
+            </tr>`;
+        }).join('');
 
-        UIUtils.showModal('사출 수입검사 이력에서 LOT 선택',
+        UIUtils.showModal('사출 LOT 선택 (수입검사·창고 입고 이력)',
             `<div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:8px;">
-                ${_esc(carModel)} / ${_esc(partName)}${color ? ' / ' + _esc(color) : ''} — 행을 클릭하면 사출LOT·수입검사일이 자동 입력됩니다.
+                ${_esc(carModel)} / ${_esc(partName)}${color ? ' / ' + _esc(color) : ''} — 행을 클릭하면 사출LOT이 입력됩니다.
+                수입검사가 있는 LOT은 수입검사일도 함께 채워지고, 사내 사출품(수입검사 없음)은 LOT만 채워집니다.
             </div>
             <div style="max-height:360px;overflow-y:auto;">
             <table style="width:100%;border-collapse:collapse;font-size:0.85rem;">
                 <thead><tr style="text-align:left;color:var(--text-secondary);font-size:0.78rem;">
-                    <th style="padding:6px 10px;">LOT</th><th style="padding:6px 10px;">검사일</th>
+                    <th style="padding:6px 10px;">LOT</th><th style="padding:6px 10px;">수입검사일</th>
                     <th style="padding:6px 10px;">색상</th><th style="padding:6px 10px;">생산처</th>
-                    <th style="padding:6px 10px;text-align:right;">합격수량</th>
+                    <th style="padding:6px 10px;">출처</th>
+                    <th style="padding:6px 10px;text-align:right;">수량</th>
                 </tr></thead>
                 <tbody>${rowsHtml}</tbody>
             </table>
             </div>`,
             `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`,
-            '640px'
+            '720px'
         );
     }
 
@@ -1110,9 +1254,21 @@ var ReworkWipModule = (function () {
         UIUtils.closeModal();
         const lotEl = document.getElementById('rwInjLot');
         const dateEl = document.getElementById('rwInspDate');
+        const viewEl = document.getElementById('rwInspDateView');
         if (lotEl) lotEl.value = lotNo;
-        if (dateEl) dateEl.value = dateOnly;
-        UIUtils.toast('사출LOT · 수입검사일을 채웠습니다.', 'success');
+        if (dateEl) dateEl.value = dateOnly || '';
+        if (viewEl) viewEl.value = dateOnly ? _ymd6(dateOnly) : '';
+        if (viewEl) viewEl.placeholder = dateOnly ? '' : '수입검사 없음 (사내 사출품)';
+        onLotFieldInput();
+        UIUtils.toast(dateOnly ? '사출LOT · 수입검사일을 채웠습니다.' : '사출LOT을 채웠습니다. (수입검사 없음)', 'success');
+    }
+
+    function clearInjLot() {
+        ['rwInjLot', 'rwInspDate', 'rwInspDateView'].forEach(function (id) {
+            var el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+        onLotFieldInput();
     }
 
     // 「보기」 상세 모달에서 수정을 마친 뒤 그 상세 모달을 새 데이터로 다시 열기 위한 예약값.
@@ -1140,19 +1296,39 @@ var ReworkWipModule = (function () {
         `);
     }
 
+    /** 잔여 재공품 보고 쪽지 발송 — MES 관리자가 지정한 수신자('rework_inbound')에게, 없으면 생산관리자 역할 전체에게. */
+    function _sendReport(title, body) {
+        if (typeof AuthModule === 'undefined' || typeof AuthModule.sendInternalMessage !== 'function') return;
+        var send = function () {
+            try {
+                var ids = (typeof AuthModule.getIncomingInspNotifyRecipientIds === 'function')
+                    ? AuthModule.getIncomingInspNotifyRecipientIds('rework_inbound') : [];
+                var target = (ids && ids.length)
+                    ? { targetType: 'user', targetIds: ids }
+                    : { targetType: 'role', targetIds: ['prod_manager'] };
+                AuthModule.sendInternalMessage(Object.assign(target, {
+                    title: title, body: body, category: 'rework-wip', priority: 'normal'
+                }));
+            } catch (e) {
+                console.warn('[ReworkWipModule] 생산관리자 보고 실패:', e);
+            }
+        };
+        var loading = (typeof AuthModule.ensureIncomingInspNotifyRecipients === 'function')
+            ? AuthModule.ensureIncomingInspNotifyRecipients() : null;
+        Promise.resolve(loading).then(send, send);
+    }
+
     /** 리워크 재공 입출고 등록(신규 건) 시 생산관리자에게 통보 — 잔여 재공품 흐름을
      *  생산관리자가 화면을 직접 열어보지 않아도 실시간으로 파악할 수 있게 한다. */
     function _notifyProdManagerOfRework(rec) {
-        if (typeof AuthModule === 'undefined' || typeof AuthModule.sendInternalMessage !== 'function') return;
         try {
             const lots = _lotFieldsOf(rec);
-            AuthModule.sendInternalMessage({
-                targetType: 'role',
-                targetIds: ['prod_manager'],
-                title: rec.approvalStatus === 'pending'
-                    ? '[승인 요청] 잔여 재공품 입고 — ' + rec.partName
-                    : '잔여 재공품 ' + rec.type + ' 등록 — ' + rec.partName,
-                body: [
+            _sendReport(
+                rec.approvalStatus === 'pending'
+                    ? '[생산관리자 보고·승인 요청] 잔여 재공품 입고 — ' + rec.partName
+                    : '[생산관리자 보고] 잔여 재공품 ' + rec.type + ' — ' + rec.partName,
+                [
+                    '이 내용은 생산 관리자에게 보고됩니다.',
                     rec.approvalStatus === 'pending'
                         ? '잔여 재공품 입고 승인이 요청되었습니다. 잔여 재공품 화면의 「입고 승인 대기」에서 승인해야 재고에 반영됩니다.'
                         : '잔여 재공품이 ' + rec.type + ' 등록되었습니다.',
@@ -1165,15 +1341,48 @@ var ReworkWipModule = (function () {
                     rec.reworkType ? ('재공 발생 종류: ' + rec.reworkType) : '',
                     rec.location ? ('보관위치: ' + rec.location) : '',
                     lots.injLot ? ('사출LOT: ' + lots.injLot) : '',
-                    lots.inspDate ? ('수입검사일: ' + lots.inspDate) : '',
+                    lots.inspDate ? ('수입검사일: ' + _ymd6(lots.inspDate)) : '',
                     lots.paintLot ? ('도장LOT: ' + lots.paintLot) : '',
                     rec.note ? ('비고: ' + rec.note) : ''
-                ].filter(Boolean).join('\n'),
-                category: 'rework-wip',
-                priority: 'normal'
-            });
+                ].filter(Boolean).join('\n')
+            );
         } catch (e) {
             console.warn('[ReworkWipModule] 생산관리자 통보 실패:', e);
+        }
+    }
+
+    /** 자동 경로(현장 반납·레이져 대기 이관·외관검사 적립)로 잔여 재공품이 입고될 때 생산관리자·관리자에게 통보.
+     *  한 번에 여러 LOT이 들어와도 메시지는 1건으로 묶는다. 통보 실패가 입고 처리를 막지 않는다. */
+    function _notifyInbound(recs, how) {
+        const list = (Array.isArray(recs) ? recs : [recs]).filter(function (r) { return r && r.type === '입고'; });
+        if (!list.length) return;
+        try {
+            const f = list[0];
+            const total = list.reduce(function (sum, r) { return sum + (Number(r.qty) || 0); }, 0);
+            const lotLines = list.map(function (r) {
+                const l = _lotFieldsOf(r);
+                return '  · ' + (l.injLot || '(LOT 없음)') + ' — ' + _fmt(r.qty) + ' EA' + (l.inspDate ? ' (수입검사일 ' + _ymd6(l.inspDate) + ')' : '');
+            });
+            const who = _actorOf(f);
+            _sendReport(
+                '[생산관리자 보고] 잔여 재공품 입고 (' + how + ') — ' + f.partName + ' ' + _fmt(total) + ' EA',
+                [
+                    '이 내용은 생산 관리자에게 보고됩니다.',
+                    '잔여 재공품이 입고되었습니다.',
+                    who ? ('처리자: ' + who) : '',
+                    '',
+                    '일자: ' + (f.date || '-'),
+                    '차종: ' + (f.carModel || '-'),
+                    '사출명: ' + (f.partName || '-') + (f.color ? ' (' + f.color + ')' : ''),
+                    '총 수량: ' + _fmt(total) + ' EA',
+                    '사출LOT:',
+                    lotLines.join('\n'),
+                    f.location ? ('보관위치: ' + f.location) : '',
+                    f.note ? ('비고: ' + f.note) : ''
+                ].filter(function (x) { return x !== ''; }).join('\n')
+            );
+        } catch (e) {
+            console.warn('[ReworkWipModule] 입고 통보 실패:', e);
         }
     }
 
@@ -1191,6 +1400,14 @@ var ReworkWipModule = (function () {
 
         if (!date || !type || !partName || !carModel || isNaN(qty) || qty < 1) {
             UIUtils.toast('날짜, 구분, 차종, 사출명, 수량은 필수입니다.', 'error');
+            return;
+        }
+        var lotErr = _lotFieldsError(lotFields);
+        if (lotErr) {
+            UIUtils.toast(lotErr, 'error');
+            var lotEl = document.getElementById(_lotFormatError(lotFields.injLot) ? 'rwInjLot' : 'rwInspDate');
+            if (lotEl) lotEl.focus();
+            onLotFieldInput();
             return;
         }
 
@@ -1218,13 +1435,15 @@ var ReworkWipModule = (function () {
                 rec.createdAt = new Date().toISOString();
                 // 입고는 생산관리자 승인 후 재고 반영 — 승인 권한자가 직접 등록하면 바로 반영한다.
                 const needsApproval = type === '입고' && !_canApprove();
+                const reportChecked = !!((document.getElementById('rwReport') || {}).checked);
+                rec.reportRequested = reportChecked || needsApproval;
                 if (needsApproval) {
                     rec.approvalStatus = 'pending';
                     rec.requestedBy = _currentUserName();
                     rec.requestedAt = rec.createdAt;
                 }
-                await Storage.add(WIP_STORE, rec);
-                _notifyProdManagerOfRework(rec);
+                await Storage.add(WIP_STORE, _stampActor(rec));
+                if (rec.reportRequested) _notifyProdManagerOfRework(rec);
                 if (needsApproval) {
                     UIUtils.toast('승인 요청되었습니다. 생산관리자 승인 후 재고에 반영됩니다.', 'success');
                     const elp = document.getElementById('contentArea');
@@ -1362,6 +1581,8 @@ var ReworkWipModule = (function () {
         if (qty > max) { UIUtils.toast(`재공 재고(${_fmt(max)} EA)를 초과할 수 없습니다.`, 'warning'); qtyEl && qtyEl.focus(); return; }
 
         const lotFields = _readLotFieldsFromForm('rwDisp');
+        const dispLotErr = _lotFieldsError(lotFields);
+        if (dispLotErr) { UIUtils.toast(dispLotErr, 'error'); return; }
         let injLot = lotFields.injLot;
         if (!injLot) {
             // 사출 LOT 형식(YYMMDD)과 겹치지 않도록 RST 접두어로 자동 생성 — 사출창고 화면의
@@ -1390,7 +1611,7 @@ var ReworkWipModule = (function () {
             // ① 재공 재고 차감만 수행.
             // ② 도장현장 입고는 자동 확정하지 않는다 — 해당 라인 「현장 사출 입고」에서
             //    입고 처리해야 투입 LOT으로 쓸 수 있다(사출 생산출고와 동일).
-            await Storage.add(WIP_STORE, outRec);
+            await Storage.add(WIP_STORE, _stampActor(outRec));
             if (typeof PaintingInputModule !== 'undefined' && typeof PaintingInputModule.notifyTodaySiteInbound === 'function') {
                 PaintingInputModule.notifyTodaySiteInbound([Object.assign({}, outRec, {
                     outgoingType: '생산출고',
@@ -1462,7 +1683,7 @@ var ReworkWipModule = (function () {
         };
         _applyLotFieldsToRec(outRec, lotFields, defs.trace);
 
-        const rec = await Storage.add(WIP_STORE, outRec);
+        const rec = await Storage.add(WIP_STORE, _stampActor(outRec));
         const el = document.getElementById('contentArea');
         if (el && document.querySelector('[data-rework-wip-page]')) { try { render(el); } catch (e) {} }
         return rec;
@@ -1514,7 +1735,7 @@ var ReworkWipModule = (function () {
                 inspDate: src ? src.inspDate : '',
                 paintLot: src ? src.paintLot : ''
             }, src ? undefined : defs.trace);
-            await Storage.add(WIP_STORE, outRec);
+            await Storage.add(WIP_STORE, _stampActor(outRec));
             total += qty;
         }
         const el = document.getElementById('contentArea');
@@ -1599,11 +1820,13 @@ var ReworkWipModule = (function () {
                 // 어느 반납 건에서 온 입고인지 남긴다 — 목적지가 잘못 판정돼 여기로 잘못
                 // 들어온 경우 그 건만 정확히 찾아 되돌릴 수 있어야 한다.
                 refReturnId: String(opts.refReturnId || ''),
+                receivedBy: String(opts.receivedBy || '').trim(),
                 createdAt: new Date().toISOString()
             };
             _applyLotFieldsToRec(rec, { injLot: injLot, inspDate: inspDate, paintLot: paintLot }, trace);
-            created.push(await Storage.add(WIP_STORE, rec));
+            created.push(await Storage.add(WIP_STORE, _stampActor(rec)));
         }
+        _notifyInbound(created, '현장 반납');
         const el = document.getElementById('contentArea');
         if (el && document.querySelector('[data-rework-wip-page]')) { try { render(el); } catch (e) {} }
         return created;
@@ -1679,15 +1902,14 @@ var ReworkWipModule = (function () {
                     <th style="padding:7px 10px;font-weight:600;color:var(--text-secondary);text-align:right;white-space:nowrap;">수량</th>
                     ${_lotThHtml('7px 10px')}
                     <th style="padding:7px 10px;font-weight:600;color:var(--text-secondary);white-space:nowrap;">재공 발생 종류</th>
+                    <th style="padding:7px 10px;font-weight:600;color:var(--text-secondary);white-space:nowrap;">처리자</th>
                     <th style="padding:7px 10px;font-weight:600;color:var(--text-secondary);white-space:nowrap;">출처</th>
                     <th style="padding:7px 10px;"></th>
                   </tr>
                 </thead>
                 <tbody>
                   ${inboundRows.map(function (r) {
-                    const srcNames = { painting_inspection: '외관검사', site_return: '현장반납',
-                        dispatch_to_line: '현장출고', painting_work_use: '도장실적 사용', manual: '수기등록' };
-                    const src = srcNames[r.source] || r.source || '-';
+                    const src = _SOURCE_LABELS[r.source] || r.source || '-';
                     const isOut = r.type === '출고';
                     return `<tr style="border-top:1px solid var(--border-color);">
                       <td style="padding:7px 10px;white-space:nowrap;">${_esc(r.date)}</td>
@@ -1695,6 +1917,7 @@ var ReworkWipModule = (function () {
                       <td style="padding:7px 10px;text-align:right;font-weight:700;white-space:nowrap;color:${isOut ? '#dc2626' : 'inherit'};">${isOut ? '-' : ''}${_fmt(r.qty)}</td>
                       ${_lotTdHtml(r, '7px 10px')}
                       <td style="padding:7px 10px;white-space:nowrap;">${_reworkTypeBadge(r.reworkType)}</td>
+                      <td style="padding:7px 10px;white-space:nowrap;">${_esc(_actorOf(r) || '-')}</td>
                       <td style="padding:7px 10px;font-size:.8rem;color:var(--text-muted);white-space:nowrap;">${_esc(src)}</td>
                       <td style="padding:7px 10px;white-space:nowrap;">
                         <button class="btn btn-sm btn-outline" style="padding:2px 8px;"
@@ -1804,7 +2027,7 @@ var ReworkWipModule = (function () {
                 };
                 // 이 LOT의 입고 계보(수입검사일 등)를 이어받아야 LOT 합산에서 같은 LOT으로 묶인다.
                 _applyLotFieldsToRec(rec, { injLot: c.lot.injLot, inspDate: c.lot.inspDate, paintLot: '' });
-                await Storage.add(WIP_STORE, rec);
+                await Storage.add(WIP_STORE, _stampActor(rec));
             }
             UIUtils.closeModal();
             UIUtils.toast('수량 보정 ' + changes.length + '건을 반영했습니다.', 'success');
@@ -1870,7 +2093,9 @@ var ReworkWipModule = (function () {
             createdAt: new Date().toISOString()
         };
         _applyLotFieldsToRec(rec, { injLot: injLot, inspDate: inspDate, paintLot: paintLot }, parentTrace);
-        return Storage.add(WIP_STORE, rec);
+        const saved = await Storage.add(WIP_STORE, _stampActor(rec));
+        _notifyInbound(saved || rec, '도장 외관검사');
+        return saved;
     }
 
     /** 사출 LOT의 수입검사일 조회 — 수입검사일지 → 사출창고 입고 기록 순. 없으면 ''. */
@@ -1941,8 +2166,9 @@ var ReworkWipModule = (function () {
             };
             // 잔여 재공품은 사출 LOT(+수입검사일)만 기억한다 — 도장 LOT은 저장하지 않는다.
             _applyLotFieldsToRec(rec, { injLot: injLot, inspDate: inspDate, paintLot: '' }, trace);
-            created.push(await Storage.add(WIP_STORE, rec));
+            created.push(await Storage.add(WIP_STORE, _stampActor(rec)));
         }
+        _notifyInbound(created, '레이져 대기 이관');
         const el = document.getElementById('contentArea');
         if (el && document.querySelector('[data-rework-wip-page]')) { try { render(el); } catch (e) {} }
         return created;
@@ -1951,6 +2177,8 @@ var ReworkWipModule = (function () {
     return {
         render,
         init: render,
+        onLotFieldInput,
+        clearInjLot,
         receiveFromLaserStandby,
         openAddModal,
         openEditModal,
