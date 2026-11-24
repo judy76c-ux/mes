@@ -33994,15 +33994,61 @@ var ProdEquipmentModule = (function() {
                 let row = 1;
                 topLevel.forEach(root => { row = assignVerticalBranch(root, 1, row, new Set()) + 1; });
             }
+            // 같은 행에 다른 대표 설비가 없을 때만 여러 열을 쓴다.
+            // 같은 행에 나란히 놓인 설비(예: BOOTH#2~#5)가 있는데 한 설비가 전체 열을 차지하면
+            // 옆 설비 및 그 하위 목록과 겹쳐 보인다.
+            const rootSpansAll = (equip) => {
+                if (!isWide || childrenOf(equip.id).length <= 1) return false;
+                const row = parseGridPosition(equip).row;
+                return !topLevel.some(other => other.id !== equip.id && parseGridPosition(other).row === row);
+            };
+            // 목록이 길어지지 않도록 하위 2단계(로봇의 구성 설비 등)부터는 카드 대신 하나의 박스에 설비명만 나열한다.
+            // 편집 모드에서는 드래그·수정·삭제가 필요하므로 기존 카드 형태를 유지한다.
+            const collapseDeep = isWide && !_equipEditMode;
+            const collectDescendants = (parentId, ancestors, level) => {
+                const out = [];
+                childrenOf(parentId).forEach(child => {
+                    if (ancestors.has(child.id)) return;
+                    const next = new Set(ancestors);
+                    next.add(child.id);
+                    out.push({ equip: child, level });
+                    out.push(...collectDescendants(child.id, next, level + 1));
+                });
+                return out;
+            };
+            const renderDeepBox = (descendants) => `
+                <div style="margin:0 0 5px;padding:3px 7px;border:1px solid var(--border-color);border-radius:6px;background:#fff;">
+                    ${descendants.map(({ equip, level }) => {
+                        const sel  = equip.id === _equipId;
+                        const sCol = equip.status==='정상' ? '#16a34a' : equip.status==='점검중' ? '#d97706' : equip.status==='수리중' ? '#dc2626' : '#64748b';
+                        const code = equip.positionNo || displayPositions.get(equip.id) || '';
+                        return `<div onclick="ProdEquipmentModule.selectEquip('${equip.id}')"
+                                title="${_esc(equip.name)}${code ? ' · ' + _esc(code) : ''} · ${_esc(equip.status || '정상')}"
+                                onmouseenter="this.style.background='#f5f8ff';" onmouseleave="this.style.background='';"
+                                style="display:flex;align-items:center;gap:4px;padding:2px 0 2px ${level * 8}px;cursor:pointer;border-radius:3px;
+                                       font-size:0.66rem;font-weight:${sel?'700':'500'};
+                                       color:${sel?'var(--accent-blue)':'var(--text-secondary)'};">
+                            <span style="flex-shrink:0;width:6px;height:6px;border-radius:50%;background:${sCol};"></span>
+                            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_esc(equip.name)}</span>
+                        </div>`;
+                    }).join('')}
+                </div>`;
             const renderTreeNode = (e, depth, ancestors) => {
                 const path = new Set(ancestors || []);
                 if (path.has(e.id)) return '';
                 path.add(e.id);
+                if (collapseDeep && depth === 1) {
+                    const descendants = collectDescendants(e.id, path, 0);
+                    const deepHtml = descendants.length
+                        ? `<div style="margin:0 6px 6px 10px;padding-left:8px;border-left:2px solid ${tint}55;">${renderDeepBox(descendants)}</div>`
+                        : '';
+                    return `<div style="min-width:0;">${renderEquipChip(e, true, descendants.length, displayPositions.get(e.id) || '')}${deepHtml}</div>`;
+                }
                 const kids = childrenOf(e.id).filter(child => !path.has(child.id));
                 // 하위 설비가 여러 개일 때만 2열로 나눠 표시한다.
                 // 1개뿐인 경우에도 2열을 강제하면 상도 스프레이처럼 폭이 제한된
                 // 공정에서 카드가 절반으로 줄어 설비명이 세로로 잘린다.
-                const siblingRow = isWide && depth === 0 && kids.length > 1;
+                const siblingRow = isWide && depth === 0 && kids.length > 1 && rootSpansAll(e);
                 const kidsHtml = kids.length
                     ? `<div style="margin:0 6px 6px ${depth === 0 ? 18 : 10}px;padding-left:8px;border-left:2px solid ${tint}55;
                             ${siblingRow ? 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-items:start;' : ''}">
@@ -34015,13 +34061,20 @@ var ProdEquipmentModule = (function() {
                 ? Math.max(2, ...topLevel.map(e => parseGridPosition(e).col))
                 : 1;
             const colWidth = isWide ? wideGridColumns * 176 : 176;
-            const topLevelHtml = topLevel.map(e => {
+            // 열(C)만 지정하고 행은 그리드 자동 배치에 맡긴다 — 행(R)까지 고정하면
+            // 같은 칸을 지정한 설비끼리, 또는 여러 열을 차지하는 설비와 옆 설비가 서로 겹친다.
+            const topLevelForGrid = isWide
+                ? [...topLevel].sort((a, b) => {
+                    const pa = parseGridPosition(a), pb = parseGridPosition(b);
+                    return pa.row - pb.row || pa.col - pb.col;
+                })
+                : topLevel;
+            const topLevelHtml = topLevelForGrid.map(e => {
                 const block = renderTreeNode(e, 0, new Set());
                 const gridPos = parseGridPosition(e);
-                const hasMultipleChildren = childrenOf(e.id).length > 1;
-                // 여러 로봇을 가진 대표 설비는 두 열을 사용하고, 단일 설비는 지정된 C/R 위치에 놓는다.
+                // 여러 로봇을 가진 대표 설비가 그 행에 혼자일 때만 전체 열을 사용하고, 나머지는 지정된 열에 놓는다.
                 return isWide
-                    ? `<div style="min-width:0;grid-column:${hasMultipleChildren ? '1 / -1' : gridPos.col};grid-row:${gridPos.row};">${block}</div>`
+                    ? `<div style="min-width:0;grid-column:${rootSpansAll(e) ? '1 / -1' : gridPos.col};">${block}</div>`
                     : block;
             }).join('');
             const equipTreeHtml = isWide
