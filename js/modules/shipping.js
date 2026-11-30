@@ -297,7 +297,7 @@ const ShippingStandbyModule = (function() {
                 <td class="col-car">${_esc(d.carModel || '-')}</td>
                 <td class="col-part"><strong>${_esc(d.partName || '-')}</strong></td>
                 <td class="col-color">${_esc(d.color || '-')}</td>
-                <td class="col-lot">${_esc(d.paintingDate || '-')}</td>
+                <td class="col-lot">${_esc(String(d.paintingDate || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</td>
                 <td class="col-lot">${_esc(d.lotNo || '-')}</td>
                 <td class="col-lot">${_esc(d.laserLot || d.laserWorkDate || '-')}</td>
                 <td class="col-num" style="font-weight:600;">${UIUtils.formatNumber(d.goodQty || d.inspectionQty || 0)}</td>
@@ -382,7 +382,7 @@ const ShippingStandbyModule = (function() {
                 <td>${d.carModel || '-'}</td>
                 <td><strong>${d.partName || '-'}</strong></td>
                 <td>${d.color || '-'}</td>
-                <td>${_lotCell(lots.paintLot)}</td>
+                <td>${_lotCell(String(lots.paintLot || '').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</td>
                 <td>${_lotCell(lots.injectionLot)}</td>
                 <td>${_lotCell(lots.laserLot)}</td>
                 <td style="text-align:right;font-weight:600;">${UIUtils.formatNumber(d.lotSize || 0)}</td>
@@ -472,7 +472,7 @@ const ShippingStandbyModule = (function() {
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
                 <div style="background:var(--bg-secondary);border-radius:8px;padding:8px 10px;">
                     <div style="font-size:0.68rem;color:var(--text-muted);margin-bottom:2px;">도장 LOT (작업일)</div>
-                    <div style="font-weight:600;font-size:0.8rem;font-family:monospace;">${d.paintingDate || '-'}</div>
+                    <div style="font-weight:600;font-size:0.8rem;font-family:monospace;">${String(d.paintingDate || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3')}</div>
                 </div>
                 <div style="background:var(--bg-secondary);border-radius:8px;padding:8px 10px;">
                     <div style="font-size:0.68rem;color:var(--text-muted);margin-bottom:2px;">사출 LOT</div>
@@ -3693,7 +3693,7 @@ const ShippingInspectionModule = (function() {
                     </div>
                     <div>
                         <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">도장 LOT</div>
-                        <div style="font-family:monospace;font-size:0.82rem;">${_esc(sb.paintLot || sb.paintingDate || '-')}</div>
+                        <div style="font-family:monospace;font-size:0.82rem;">${_esc(String(sb.paintLot || sb.paintingDate || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</div>
                     </div>
                     <div>
                         <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">사출 LOT</div>
@@ -4071,7 +4071,7 @@ const ShippingInspectionModule = (function() {
                     <td>${d.carModel || '-'}</td>
                     <td><strong>${d.partName || '-'}</strong></td>
                     <td>${d.color || '-'}</td>
-                    <td>${_lotCell(lots.paintLot)}</td>
+                    <td>${_lotCell(String(lots.paintLot || '').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</td>
                     <td>${_lotCell(lots.injectionLot)}</td>
                     <td>${_lotCell(lots.laserLot)}</td>
                     <td style="text-align:right;font-weight:600;">${UIUtils.formatNumber(d.lotSize || d.quantity || 0)}</td>
@@ -4235,7 +4235,7 @@ const ShippingInspectionModule = (function() {
                     </div>
                     <div>
                         <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">도장 LOT</div>
-                        <div style="font-family:monospace;font-size:0.82rem;">${_esc(lots.paintLot || '-')}</div>
+                        <div style="font-family:monospace;font-size:0.82rem;">${_esc(String(lots.paintLot || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</div>
                     </div>
                     <div>
                         <div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:2px;">사출 LOT</div>
@@ -6190,7 +6190,7 @@ const ProductWarehouseModule = (function() {
                 onmouseover="this.style.background='var(--bg-secondary)'"
                 onmouseout="this.style.background=''">
                 <td style="white-space:nowrap;">${(d.date || '-').slice(0, 10)}</td>
-                <td style="white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.82rem;">${_escapeHtml(paintLot)}</td>
+                <td style="white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.82rem;">${_escapeHtml(_pwYmd6(paintLot))}</td>
                 <td style="text-align:right;white-space:nowrap;">${UIUtils.formatNumber(Number(d.lotSize) || 0)}</td>
                 <td style="text-align:center;white-space:nowrap;">${_pwQtyOrDash(d.sampleQty)}</td>
                 <td style="text-align:center;white-space:nowrap;">${_pwQtyOrDash(d.defectQty)}</td>
@@ -6571,19 +6571,33 @@ const ProductWarehouseModule = (function() {
                 if (byInsp) return byInsp;
             }
         }
+        // 연결 ID가 없으면 LOT이 실제로 맞는 작업만 인정한다. 근거가 없으면 비워 둔다(최근 작업을 대신 붙이지 않는다).
         const car = String(rec.carModel || '').trim();
         const part = String(rec.partName || '').trim();
         const color = String(rec.color || '').trim();
         const lots = _pwSplitLots(rec.lotNo || rec.injectionLot);
+        const paintDays = _pwSplitLots(rec.paintingDate).map(function(d) { return d.slice(0, 10); });
+        if (!lots.length && !paintDays.length) return null;
+        const recDay = String(rec.date || '').slice(0, 10);
         const works = Storage.getAll(DB.STORES.LASER_WORK_LOG) || [];
         const cands = works.filter(function(w) {
+            // 재고실사·LOT 보정·잔량 조정 기록은 레이져 작업 실적이 아니다.
+            if (w.isResidualStocktake || w.isResidualAuditOnly || w.isResidualLotAdjust || w.isResidualLotAssign
+                || w.isResidualManualIn || w.isResidualManualOut || w.isInspectionResidualOut
+                || w.isManualOut || w.isWipLotAdjust) return false;
             if (car && String(w.carModel || '').trim() !== car) return false;
             if (part && String(w.partName || '').trim() !== part) return false;
             if (color && String(w.color || '').trim() && String(w.color || '').trim() !== color) return false;
-            if (!lots.length) return true;
-            const wLots = _pwSplitLots(w.paintLot || w.lotNo || w.injectionLot);
-            if (!wLots.length) return true;
-            return lots.some(function(lot) { return wLots.indexOf(lot) >= 0; });
+            // 입고 이후에 한 작업은 그 입고분의 작업일 수 없다.
+            if (recDay && String(w.date || '').slice(0, 10) > recDay) return false;
+            const pairs = (Array.isArray(w.paintLots) && w.paintLots.length)
+                ? w.paintLots.map(function(p) { return { lots: _pwSplitLots(p.lotNo), day: String(p.paintDate || '').slice(0, 10) }; })
+                : [{ lots: _pwSplitLots(w.paintLot || w.lotNo || w.injectionLot), day: String(w.paintDate || '').slice(0, 10) }];
+            return pairs.some(function(p) {
+                if (paintDays.length && p.day && paintDays.indexOf(p.day) < 0) return false;
+                if (lots.length) return lots.some(function(lot) { return p.lots.indexOf(lot) >= 0; });
+                return !!p.day;
+            });
         });
         if (!cands.length) return null;
         cands.sort(function(a, b) { return String(b.date || '').localeCompare(String(a.date || '')); });
@@ -6676,7 +6690,7 @@ const ProductWarehouseModule = (function() {
             ? `ProductWarehouseModule.openPaintWork('${_jsAttr(g.paintWorkId)}')`
             : '';
         return _pwJoinLinks(_pwSplitLots(g.paintingDate).map(function(day) {
-            return _pwClickLink(day, onclick, '도장 작업 실적 보기');
+            return _pwClickLink(_pwYmd6(day), onclick, '도장 작업 실적 보기');
         }));
     }
 
@@ -7106,7 +7120,7 @@ const ProductWarehouseModule = (function() {
                     ${row('차종', rec.carModel || '-')}
                     ${row('품명', rec.partName || '-')}
                     ${row('컬러', rec.color || '-')}
-                    ${row('도장 LOT', paintLot)}
+                    ${row('도장 LOT', String(paintLot || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}
                     ${row('도료사용 등록일', mixDates.join(', ') || '-')}
                     ${row('사출 LOT', injLots)}
                     ${row('사출수입검사일', injDates.join(', ') || '-')}
@@ -7234,16 +7248,19 @@ const ProductWarehouseModule = (function() {
         const currentLots = balance.lots;
 
         // LOT(사출 LOT) → 도장 LOT(paintingDate)/standbyId 를 알아내기 위한 대표 입고 기록 매핑
+        // 사출 LOT이 없는 재고(무표기)도 도장 LOT은 있을 수 있으므로 같은 키로 묶는다. 도장 LOT이 있는 입고를 우선한다.
+        const lotKeyOf = v => String(v || '').trim() || '무표기';
         const incomingByLot = {};
         records.filter(r => r.type !== '출고').forEach(r => {
-            const lot = r.lotNo || '';
-            if (!lot) return;
-            if (!incomingByLot[lot] || String(r.date || '') > String(incomingByLot[lot].date || '')) incomingByLot[lot] = r;
+            const lot = lotKeyOf(r.lotNo);
+            const cur = incomingByLot[lot];
+            if (!cur || (!cur.paintingDate && r.paintingDate)
+                || (!!cur.paintingDate === !!r.paintingDate && String(r.date || '') > String(cur.date || ''))) incomingByLot[lot] = r;
         });
 
         const lotGene = {};
         currentLots.forEach(function(l) {
-            const srcRec = incomingByLot[l.lotNo] || {
+            const srcRec = incomingByLot[lotKeyOf(l.lotNo)] || {
                 carModel: car, partName: part, color: color, lotNo: l.lotNo, paintingDate: ''
             };
             lotGene[l.lotNo] = _pwGenealogy(srcRec);
@@ -7257,7 +7274,10 @@ const ProductWarehouseModule = (function() {
             const adjustBtn = _isAdminUser()
                 ? `<button type="button" class="btn btn-sm btn-outline"
                         style="margin-left:8px;font-size:0.72rem;padding:2px 8px;vertical-align:middle;"
-                        onclick="event.stopPropagation();ProductWarehouseModule._openLotAdjust('${keyEnc}','${lotNoAttr}','${dateAttr}',${Number(l.qty) || 0})">수량 보정</button>`
+                        onclick="event.stopPropagation();ProductWarehouseModule._openLotAdjust('${keyEnc}','${lotNoAttr}','${dateAttr}',${Number(l.qty) || 0})">수량 보정</button>
+                    <button type="button" class="btn btn-sm btn-outline"
+                        style="margin-left:4px;font-size:0.72rem;padding:2px 8px;vertical-align:middle;color:#7c3aed;border-color:#7c3aed;"
+                        onclick="event.stopPropagation();ProductWarehouseModule._openLotEdit('${keyEnc}','${lotNoAttr}')">LOT 수정</button>`
                 : '';
 
             const g = lotGene[l.lotNo] || _pwGenealogy({ carModel: car, partName: part, color: color, lotNo: l.lotNo });
@@ -7497,7 +7517,7 @@ const ProductWarehouseModule = (function() {
         return `<option value="">${placeholder}</option>` +
             lots.map(l => {
                 const key = _stockLotKey(l);
-                const label = `${l.paintingDate || '미표기'}${l.lotNo ? ' / ' + l.lotNo : ''}${l.color ? ' / ' + l.color : ''} — ${UIUtils.formatNumber(l.balance)} EA`;
+                const label = `${_pwYmd6(l.paintingDate) || '미표기'}${l.lotNo ? ' / ' + l.lotNo : ''}${l.color ? ' / ' + l.color : ''} — ${UIUtils.formatNumber(l.balance)} EA`;
                 return `<option value="${_escapeHtml(key)}" ${key === selectedKey ? 'selected' : ''}>${_escapeHtml(label)}</option>`;
             }).join('');
     }
@@ -7527,8 +7547,8 @@ const ProductWarehouseModule = (function() {
             <div class="form-row">
                 <div class="form-group"><label class="form-label">LOT번호</label>
                     <input class="form-input" id="pwManInLotNo" placeholder="사출 LOT"></div>
-                <div class="form-group"><label class="form-label">도장일자</label>
-                    <input type="date" class="form-input" id="pwManInPaintDate"></div>
+                <div class="form-group"><label class="form-label">도장 LOT (YYMMDD) <span style="color:var(--accent-red)">*</span></label>
+                    <input type="text" class="form-input" id="pwManInPaintDate" maxlength="6" placeholder="YYMMDD"></div>
                 <div class="form-group"><label class="form-label">수량 <span style="color:var(--accent-red)">*</span></label>
                     <input type="number" class="form-input" id="pwManInQty" min="1" placeholder="입고 수량"></div>
             </div>
@@ -7571,6 +7591,9 @@ const ProductWarehouseModule = (function() {
             return;
         }
 
+        const paintErr = _pwPaintDateError(_pwToIso(g('pwManInPaintDate')));
+        if (paintErr) { UIUtils.toast(paintErr, 'warning'); return; }
+
         const note = g('pwManInNote');
         await Storage.add(STORE, {
             date,
@@ -7578,7 +7601,7 @@ const ProductWarehouseModule = (function() {
             partName,
             color,
             lotNo: g('pwManInLotNo'),
-            paintingDate: g('pwManInPaintDate'),
+            paintingDate: _pwToIso(g('pwManInPaintDate')),
             quantity: qty,
             type: '입고',
             source: note ? `수동 입고 (${note})` : '수동 입고'
@@ -7720,6 +7743,205 @@ const ProductWarehouseModule = (function() {
         loadData();
     }
 
+    /** 도장 LOT 표시 형식 YYMMDD (여러 개면 쉼표 구분). 저장값은 YYYY-MM-DD를 유지한다. */
+    function _pwYmd6(value) {
+        return String(value || '').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3');
+    }
+    /** 입력값(YYMMDD 또는 YYYY-MM-DD) → 저장 형식. 알아볼 수 없으면 입력값 그대로 돌려 검증에서 걸리게 한다. */
+    function _pwToIso(value) {
+        const v = String(value || '').trim();
+        const m = /^(\d{2})(\d{2})(\d{2})$/.exec(v);
+        return m ? `20${m[1]}-${m[2]}-${m[3]}` : v;
+    }
+
+    /** 도장 LOT(도장일자) 검증 — 완제품 입고에는 반드시 있어야 한다. 문제 없으면 ''. */
+    function _pwPaintDateError(value) {
+        const v = String(value || '').trim();
+        if (!v) return '도장 LOT(도장일자)을 입력하세요. 도장 LOT 없이는 입고할 수 없습니다.';
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+        const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+        if (!d || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3] || +m[1] < 2020) return '도장 LOT ' + v + ' 형식을 확인하세요. (YYMMDD)';
+        if (v > UIUtils.today()) return '도장 LOT(도장일자)은 오늘 이후일 수 없습니다.';
+        return '';
+    }
+
+    /** 재고 상세의 LOT 한 줄에 속한 입출고 기록 (품명 별칭·컬러 표기 통합 기준) */
+    function _pwLotRecords(key, lotNo) {
+        const [car, part, color] = key.split('||');
+        const canonColor = _pwColorCanonMap();
+        const parts = _pwAliasParts[key] || [part];
+        const norm = v => { const t = String(v || '').trim(); return (t === '무표기' || t === InvCalc.UNMATCHED) ? '' : t; };
+        return (Storage.getAll(STORE) || []).filter(d => {
+            const dPart = d.partName || '미분류';
+            return (d.carModel || '') === car && parts.indexOf(dPart) >= 0
+                && canonColor(d.carModel || '', d.color, dPart) === color && norm(d.lotNo) === norm(lotNo);
+        });
+    }
+
+    /** 이 품목의 도장 LOT 후보 — 도장 작업·레이져 작업·출하검사(대기)·제품 창고 기록에서 (도장일자, 사출 LOT) 조합을 모은다.
+     *  maxDay(입고일) 이후에 도장한 것은 그 재고일 수 없어 제외한다. */
+    function _pwLotCandidates(key, maxDay) {
+        const [car, part, color] = key.split('||');
+        const norm = v => String(v || '').normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+        const canonColor = _pwColorCanonMap();
+        const names = (_pwAliasParts[key] || [part]).map(norm);
+        const sameItem = r => {
+            if (norm(r.carModel) !== norm(car)) return false;
+            if (names.indexOf(norm(r.partName)) < 0) return false;
+            const c = String(r.color || '').trim();
+            return !c || !color || norm(canonColor(r.carModel, c, r.partName)) === norm(color);
+        };
+        const found = {};
+        const add = (paintDate, injLot, source, workDate, qty) => {
+            const day = String(paintDate || '').slice(0, 10);
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (maxDay && day > maxDay)) return;
+            const lots = _pwSplitLots(injLot);
+            (lots.length ? lots : ['']).forEach(lot => {
+                const k = day + '||' + lot;
+                const row = found[k] || (found[k] = { paintDate: day, lot: lot, sources: [], workDate: '', qty: 0 });
+                if (row.sources.indexOf(source) < 0) row.sources.push(source);
+                if (String(workDate || '') > row.workDate) row.workDate = String(workDate || '').slice(0, 10);
+                row.qty = Math.max(row.qty, Number(qty) || 0);
+            });
+        };
+        const all = name => (DB.STORES[name] ? (Storage.getAll(DB.STORES[name]) || []) : []);
+
+        all('PAINTING_WORK').filter(sameItem).forEach(w => {
+            const rows = (Array.isArray(w.lots) && w.lots.length) ? w.lots : [{ lotNo: w.lotNo, qty: w.productionQty }];
+            rows.forEach(l => add(w.date, l.lotNo, '도장 작업', w.date, l.qty));
+        });
+        all('LASER_WORK_LOG').filter(w => !(w.isResidualStocktake || w.isResidualAuditOnly || w.isResidualLotAdjust
+            || w.isResidualLotAssign || w.isResidualManualIn || w.isResidualManualOut || w.isInspectionResidualOut
+            || w.isManualOut || w.isWipLotAdjust) && sameItem(w)).forEach(w => {
+            if (Array.isArray(w.paintLots) && w.paintLots.length) {
+                w.paintLots.forEach(l => add(l.paintDate, l.lotNo, '레이져 작업', w.date, l.qty));
+            } else {
+                add(w.paintDate, w.paintLot || w.lotNo, '레이져 작업', w.date, w.quantity);
+            }
+        });
+        [['SHIPPING_STANDBY', '출하 대기'], ['SHIPPING_INSPECTIONS', '출하검사']].forEach(([store, label]) => {
+            all(store).filter(sameItem).forEach(r => {
+                add(r.paintingDate || r.paintLot, r.injectionLot || r.lotNo, label, r.date, r.lotSize || r.quantity);
+            });
+        });
+        (Storage.getAll(STORE) || []).filter(r => r.type !== '출고' && r.paintingDate && sameItem(r)).forEach(r => {
+            add(r.paintingDate, r.lotNo, '제품 창고 입고', r.date, r.quantity);
+        });
+
+        return Object.values(found).sort((a, b) => b.paintDate.localeCompare(a.paintDate) || String(a.lot).localeCompare(String(b.lot)));
+    }
+
+    function _pwLotCandidatesHtml(rows) {
+        if (!rows.length) {
+            return '<div style="padding:12px;text-align:center;color:var(--text-muted);font-size:0.82rem;">이 품목의 도장 LOT 이력이 없습니다. 실물 라벨을 확인해 직접 입력하세요.</div>';
+        }
+        return `<table class="data-table" style="width:100%;font-size:0.82rem;">
+            <thead><tr><th>도장 LOT</th><th>사출 LOT</th><th>출처</th><th>작업·검사일</th><th style="text-align:right;">수량</th></tr></thead>
+            <tbody>${rows.map(r => `
+                <tr class="pw-lot-cand" style="cursor:pointer;"
+                    onclick="ProductWarehouseModule._pickLotCandidate(this,'${r.paintDate}','${_jsAttr(r.lot)}')">
+                    <td style="font-family:monospace;font-weight:700;">${_pwYmd6(r.paintDate)}</td>
+                    <td style="font-family:monospace;">${_escapeHtml(r.lot || '-')}</td>
+                    <td style="color:var(--text-muted);">${_escapeHtml(r.sources.join(', '))}</td>
+                    <td>${_escapeHtml(r.workDate || '-')}</td>
+                    <td style="text-align:right;">${r.qty ? UIUtils.formatNumber(r.qty) : '-'}</td>
+                </tr>`).join('')}
+            </tbody></table>`;
+    }
+
+    function _pickLotCandidate(tr, paintDate, injLot) {
+        const paintEl = document.getElementById('pwLotEditPaint');
+        const lotEl = document.getElementById('pwLotEditLot');
+        if (paintEl) paintEl.value = _pwYmd6(paintDate);
+        if (lotEl) lotEl.value = injLot;
+        document.querySelectorAll('.pw-lot-cand').forEach(el => { el.style.background = ''; });
+        if (tr) tr.style.background = 'rgba(124,58,237,0.12)';
+    }
+
+    function _openLotEdit(keyEnc, lotNo) {
+        if (!_isAdminUser()) { UIUtils.toast('MES 관리자만 LOT를 수정할 수 있습니다.', 'warning'); return; }
+        const key = decodeURIComponent(keyEnc);
+        const [car, part, color] = key.split('||');
+        const records = _pwLotRecords(key, lotNo);
+        if (!records.length) { UIUtils.toast('수정할 LOT 기록을 찾을 수 없습니다.', 'warning'); return; }
+        const ref = records.filter(r => r.type !== '출고' && r.paintingDate)
+            .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0] || {};
+        const curLot = (lotNo === '무표기' || lotNo === InvCalc.UNMATCHED) ? '' : lotNo;
+        const inDay = records.filter(r => r.type !== '출고').map(r => String(r.date || '').slice(0, 10)).sort().pop() || '';
+        const candidates = _pwLotCandidates(key, inDay);
+        UIUtils.showModal('LOT 수정 (MES 관리자)', `
+            <div style="margin-bottom:12px;padding:10px 14px;background:var(--bg-secondary);border-radius:8px;font-size:0.85rem;line-height:1.6;">
+                <div><strong>${_escapeHtml(car || '차종 미지정')}</strong> · <strong>${_escapeHtml(part)}</strong>${color ? ` · ${_escapeHtml(color)}` : ''}</div>
+                <div style="margin-top:4px;">현재 도장 LOT: <strong style="font-family:monospace;">${_escapeHtml(_pwYmd6(ref.paintingDate) || '없음')}</strong>
+                    &nbsp;|&nbsp; 현재 사출 LOT: <strong style="font-family:monospace;">${_escapeHtml(curLot || '무표기')}</strong>
+                    &nbsp;|&nbsp; 대상 기록 ${records.length}건</div>
+            </div>
+            <div style="margin-bottom:12px;">
+                <div style="font-size:0.82rem;font-weight:700;color:#7c3aed;margin-bottom:4px;">도장 LOT 추적 조회 — 행을 누르면 도장 LOT·사출 LOT이 함께 입력됩니다
+                    <span style="font-weight:400;color:var(--text-muted);">(입고일 ${_escapeHtml(inDay || '-')} 이전 이력 ${candidates.length}건)</span></div>
+                <div style="max-height:200px;overflow:auto;border:1px solid var(--border-color);border-radius:8px;">${_pwLotCandidatesHtml(candidates)}</div>
+            </div>
+            <div class="form-row">
+                <div class="form-group"><label class="form-label">도장 LOT (YYMMDD) <span style="color:var(--accent-red)">*</span></label>
+                    <input type="text" class="form-input" id="pwLotEditPaint" maxlength="6" placeholder="예: 260618" style="font-family:monospace;" value="${_escapeHtml(_pwYmd6(String(ref.paintingDate || '').slice(0, 10)))}"></div>
+                <div class="form-group"><label class="form-label">사출 LOT (YYMMDD)</label>
+                    <input type="text" class="form-input" id="pwLotEditLot" value="${_escapeHtml(curLot)}" placeholder="모르면 비움"></div>
+            </div>
+            <div class="form-group"><label class="form-label">수정 사유 (실물 확인 내용) <span style="color:var(--accent-red)">*</span></label>
+                <input class="form-input" id="pwLotEditReason" placeholder="예: 실물 라벨 확인 — 도장 6/18"></div>
+            <div style="font-size:0.78rem;color:var(--text-muted);">이 LOT에 속한 입고·출고 기록 전체의 LOT를 바꿉니다. 수량은 바뀌지 않으며, 변경 전 값은 기록에 남습니다.</div>
+        `, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal();ProductWarehouseModule._showHistory('${keyEnc}')">취소</button>
+            <button class="btn btn-primary" onclick="UIUtils.guardClick('pw-lot-edit', () => ProductWarehouseModule._saveLotEdit('${keyEnc}','${_jsAttr(lotNo)}'), event)">LOT 저장</button>
+        `, 'md');
+    }
+
+    async function _saveLotEdit(keyEnc, oldLot) {
+        if (!_isAdminUser()) { UIUtils.toast('MES 관리자만 LOT를 수정할 수 있습니다.', 'warning'); return; }
+        const val = id => String((document.getElementById(id) || {}).value || '').trim();
+        const paint = _pwToIso(val('pwLotEditPaint'));
+        const newLot = val('pwLotEditLot');
+        const reason = val('pwLotEditReason');
+        const paintErr = _pwPaintDateError(paint);
+        if (paintErr) { UIUtils.toast(paintErr, 'warning'); return; }
+        const normOld = (oldLot === '무표기' || oldLot === InvCalc.UNMATCHED) ? '' : String(oldLot || '').trim();
+        // 새로 입력하거나 바꾼 사출 LOT만 형식을 검사한다(기존 값은 그대로 둘 수 있다).
+        if (newLot !== normOld && newLot && !/^\d{6}$/.test(newLot)) { UIUtils.toast('사출 LOT은 YYMMDD 6자리로 입력하세요.', 'warning'); return; }
+        if (!reason) { UIUtils.toast('수정 사유를 입력하세요.', 'warning'); return; }
+
+        const key = decodeURIComponent(keyEnc);
+        const records = _pwLotRecords(key, oldLot);
+        if (!records.length) { UIUtils.toast('수정할 LOT 기록을 찾을 수 없습니다.', 'warning'); return; }
+        const firstIn = records.filter(r => r.type !== '출고').map(r => String(r.date || '').slice(0, 10)).sort()[0] || '';
+        if (firstIn && paint > firstIn
+            && !confirm(`도장 LOT ${_pwYmd6(paint)}이(가) 입고일 ${firstIn}보다 늦습니다. 입고 후에 도장할 수는 없습니다.\n실물 라벨을 다시 확인하세요. 그래도 저장할까요?`)) return;
+        if (newLot !== normOld && _pwLotRecords(key, newLot).length
+            && !confirm('사출 LOT ' + (newLot || '무표기') + ' 재고가 이미 있습니다. 두 LOT이 하나로 합쳐집니다. 계속할까요?')) return;
+
+        const user = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? AuthModule.getCurrentUser() : null;
+        const by = user ? (user.displayName || user.username || '') : '';
+        const at = new Date().toISOString();
+        let done = 0;
+        try {
+            for (const r of records) {
+                const history = Array.isArray(r.lotEditHistory) ? r.lotEditHistory.slice() : [];
+                history.push({ at, by, reason, from: { paintingDate: r.paintingDate || '', lotNo: r.lotNo || '' } });
+                // 수정 시각(updatedAt)이 입고일·선입선출 순서로 쓰이지 않도록 원래 시각을 stampAt에 남긴다.
+                const stampAt = r.stampAt || (r.lotEditHistory ? r.createdAt : (r.updatedAt || r.createdAt)) || '';
+                await Storage.update(STORE, r.id, { paintingDate: paint, lotNo: newLot, lotEditHistory: history, stampAt });
+                done++;
+            }
+        } catch (e) {
+            console.error('[ProductWarehouse] LOT 수정 실패:', e);
+            UIUtils.toast(`LOT 수정 중 오류 — ${done}/${records.length}건만 반영됐습니다. 이력을 확인하세요.`, 'error');
+            return;
+        }
+        UIUtils.closeModal();
+        UIUtils.toast(`LOT를 수정했습니다. (${done}건)`, 'success');
+        loadData();
+        _showHistory(keyEnc);
+    }
+
     function _openLotAdjust(keyEnc, lotNo, inDate, currentQty) {
         if (!_canWriteProductWarehouse()) {
             UIUtils.toast('제품 창고 입력 권한이 있는 사용자만 수량을 보정할 수 있습니다.', 'warning');
@@ -7783,15 +8005,20 @@ const ProductWarehouseModule = (function() {
         const diff = newQty - currentQty;
         if (diff === 0) { UIUtils.toast('변경된 수량이 없습니다.', 'info'); return; }
 
-        const ref = records.find(r => r.type !== '출고' && String(r.lotNo || '') === String(lotNo)) || {};
+        const sameLot = r => r.type !== '출고' && (String(r.lotNo || '').trim() || '무표기') === (String(lotNo || '').trim() || '무표기');
+        const ref = records.find(r => sameLot(r) && r.paintingDate) || records.find(sameLot) || {};
         const source = reason ? `수량 보정 (${reason})` : '수량 보정';
+        if (diff > 0 && !ref.paintingDate) {
+            UIUtils.toast('이 LOT에는 도장 LOT이 없어 수량을 늘릴 수 없습니다. MES 관리자가 「LOT 수정」으로 도장 LOT을 먼저 넣어야 합니다.', 'warning');
+            return;
+        }
         await Storage.add(STORE, {
             date,
             carModel: car,
             partName: part,
             color: color || ref.color || '',
-            lotNo: lotNo === InvCalc.UNMATCHED ? '' : lotNo,
-            paintingDate: ref.paintingDate || inDate || '',
+            lotNo: (lotNo === InvCalc.UNMATCHED || lotNo === '무표기') ? '' : lotNo,
+            paintingDate: ref.paintingDate || '',
             quantity: Math.abs(diff),
             type: diff > 0 ? '입고' : '출고',
             source
@@ -7973,6 +8200,7 @@ const ProductWarehouseModule = (function() {
                 <td><input class="form-input pw-bulk-cell" value="${_escapeHtml(r.color)}" data-idx="${idx}" data-field="color"></td>
                 <td style="padding:4px 8px;text-align:right;color:var(--text-muted);">${UIUtils.formatNumber(current)}</td>
                 <td><input type="number" min="0" class="form-input pw-bulk-cell" value="${r.quantity}" data-idx="${idx}" data-field="quantity" style="text-align:right;"></td>
+                <td><input type="text" class="form-input pw-bulk-cell" maxlength="10" placeholder="YYMMDD" style="min-width:90px;font-family:monospace;" value="${_escapeHtml(_pwYmd6(r.paintingDate))}" data-idx="${idx}" data-field="paintingDate" title="수량이 있으면 필수"></td>
                 <td style="padding:4px 8px;text-align:right;font-weight:700;color:${diffColor};">${diffLabel}</td>
                 <td style="padding:4px 8px;text-align:center;">
                     ${isDup ? '<span style="display:inline-block;margin-right:4px;padding:1px 5px;border-radius:4px;background:rgba(239,68,68,0.12);color:var(--accent-red);font-size:0.7rem;font-weight:700;">중복</span>' : ''}
@@ -8002,7 +8230,7 @@ const ProductWarehouseModule = (function() {
                             <th style="padding:5px 8px;text-align:left;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">품명</th>
                             <th style="padding:5px 8px;text-align:left;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">컬러</th>
                             <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">현재고</th>
-                            <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">목표수량</th>
+                            <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">목표수량</th><th style="padding:5px 8px;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">도장 LOT *</th>
                             <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">차이</th>
                             <th style="padding:5px 8px;text-align:center;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">작업</th>
                         </tr>
@@ -8063,6 +8291,7 @@ const ProductWarehouseModule = (function() {
                 <td><input class="form-input pw-bulk-cell" value="${_escapeHtml(r.color)}" data-idx="${idx}" data-field="color"></td>
                 <td style="padding:4px 8px;text-align:right;color:var(--text-muted);">${UIUtils.formatNumber(current)}</td>
                 <td><input type="number" min="0" class="form-input pw-bulk-cell" value="${r.quantity}" data-idx="${idx}" data-field="quantity" style="text-align:right;"></td>
+                <td><input type="text" class="form-input pw-bulk-cell" maxlength="10" placeholder="YYMMDD" style="min-width:90px;font-family:monospace;" value="${_escapeHtml(_pwYmd6(r.paintingDate))}" data-idx="${idx}" data-field="paintingDate" title="수량이 있으면 필수"></td>
                 <td style="padding:4px 8px;text-align:right;font-weight:700;color:${diffColor};">${diffLabel}</td>
                 <td style="padding:4px 8px;text-align:center;">
                     ${isDup ? '<span style="display:inline-block;margin-right:4px;padding:1px 5px;border-radius:4px;background:rgba(239,68,68,0.12);color:var(--accent-red);font-size:0.7rem;font-weight:700;">중복</span>' : ''}
@@ -8091,7 +8320,7 @@ const ProductWarehouseModule = (function() {
                             <th style="padding:5px 8px;text-align:left;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">품명</th>
                             <th style="padding:5px 8px;text-align:left;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">컬러</th>
                             <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">현재고</th>
-                            <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">목표수량</th>
+                            <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">목표수량</th><th style="padding:5px 8px;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">도장 LOT *</th>
                             <th style="padding:5px 8px;text-align:right;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">차이</th>
                             <th style="padding:5px 8px;text-align:center;font-size:0.72rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);">작업</th>
                         </tr>
@@ -8222,6 +8451,11 @@ const ProductWarehouseModule = (function() {
             const targetQty = Math.max(0, Math.round(Number(r.quantity) || 0));
             if (!carModel || !partName) continue;
             const currentQty = currentMap[`${carModel}||${partName}||${color}`] || 0;
+            const paintingDate = _pwToIso(r.paintingDate);
+            if (targetQty > 0) {
+                const paintErr = _pwPaintDateError(paintingDate);
+                if (paintErr) { UIUtils.toast(`${carModel} ${partName}: ${paintErr}`, 'warning'); return; }
+            }
 
             newItems.push({
                 id: Storage.generateId ? Storage.generateId() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`,
@@ -8232,6 +8466,7 @@ const ProductWarehouseModule = (function() {
                 partName,
                 color,
                 quantity: targetQty,
+                paintingDate,
                 source: '일괄 등록 및 수정'
             });
             resultRows.push({
@@ -8429,7 +8664,7 @@ const ProductWarehouseModule = (function() {
         const missing = Object.values(groups).filter(g => !used.has(g.key) && g.balance > 0);
 
         let outItems = 0, outQty = 0, inItems = 0, inQty = 0, same = 0, unmatched = 0;
-        const rowsHtml = _auditPlan.map(p => {
+        const rowsHtml = _auditPlan.map((p, planIdx) => {
             const diff = p.target - p.current;
             let action, color;
             if (diff < 0) { action = `출고 ${UIUtils.formatNumber(-diff)}`; color = 'var(--accent-red)'; outItems++; outQty += -diff; }
@@ -8445,6 +8680,9 @@ const ProductWarehouseModule = (function() {
                 <td style="padding:5px 8px;text-align:right;color:var(--text-muted);">${UIUtils.formatNumber(p.current)}</td>
                 <td style="padding:5px 8px;text-align:right;font-weight:700;">${UIUtils.formatNumber(p.target)}</td>
                 <td style="padding:5px 8px;text-align:right;font-weight:700;color:${color};">${action}</td>
+                <td style="padding:3px 8px;">${(diff > 0 && allowIn)
+                    ? `<input type="text" class="form-input" style="height:30px;width:100px;font-family:monospace;" maxlength="6" placeholder="YYMMDD" onchange="ProductWarehouseModule._auditSetPaint(${planIdx}, this.value)">`
+                    : '<span style="color:var(--text-muted);">-</span>'}</td>
             </tr>`;
         }).join('');
 
@@ -8465,11 +8703,15 @@ const ProductWarehouseModule = (function() {
                     <thead style="position:sticky;top:0;background:var(--bg-secondary);z-index:1;"><tr style="text-align:left;color:var(--text-muted);">
                         <th style="padding:5px 8px;">차종</th><th style="padding:5px 8px;">품명</th><th style="padding:5px 8px;">컬러</th>
                         <th style="padding:5px 8px;text-align:right;">시스템 재고</th><th style="padding:5px 8px;text-align:right;">실사 재고</th>
-                        <th style="padding:5px 8px;text-align:right;">조치</th></tr></thead>
+                        <th style="padding:5px 8px;text-align:right;">조치</th><th style="padding:5px 8px;">도장 LOT (입고 필수)</th></tr></thead>
                     <tbody>${rowsHtml}</tbody>
                 </table>
             </div>`;
         if (applyBtn) applyBtn.disabled = !!dupLabels.length || (outItems + inItems === 0);
+    }
+
+    function _auditSetPaint(idx, value) {
+        if (_auditPlan[idx]) _auditPlan[idx].paintingDate = _pwToIso(value);
     }
 
     async function _auditApply() {
@@ -8479,6 +8721,11 @@ const ProductWarehouseModule = (function() {
         const allowIn = !!(document.getElementById('auditAllowIn') || {}).checked;
         const todo = _auditPlan.filter(p => (p.target - p.current) < 0 || ((p.target - p.current) > 0 && allowIn));
         if (!todo.length) { UIUtils.toast('반영할 차이가 없습니다.', 'info'); return; }
+        const noPaint = todo.find(p => p.target > p.current && _pwPaintDateError(p.paintingDate));
+        if (noPaint) {
+            UIUtils.toast(`${noPaint.carModel} ${noPaint.partName}: ${_pwPaintDateError(noPaint.paintingDate)}`, 'warning');
+            return;
+        }
         const outTotal = todo.reduce((s, p) => s + Math.max(0, p.current - p.target), 0);
         const inTotal = todo.reduce((s, p) => s + Math.max(0, p.target - p.current), 0);
         if (!confirm(`기준일 ${date}\n출고 처리 ${UIUtils.formatNumber(outTotal)} EA / 입고 보정 ${UIUtils.formatNumber(inTotal)} EA\n\n실사 재고에 맞춰 반영합니다. (이력에서 되돌릴 수 있습니다)\n계속하시겠습니까?`)) return;
@@ -8509,7 +8756,7 @@ const ProductWarehouseModule = (function() {
                 } else {
                     await Storage.add(STORE, {
                         date, type: '입고', carModel: p.carModel, partName: p.partName, color: p.color || '',
-                        paintingDate: '', lotNo: '', quantity: diff,
+                        paintingDate: p.paintingDate, lotNo: '', quantity: diff,
                         source: AUDIT_SRC_IN, auditBatchId: batchId, createdAt: nowIso
                     });
                     inCount++;
@@ -8646,7 +8893,7 @@ const ProductWarehouseModule = (function() {
                 <td style="padding:6px 8px;">${_escapeHtml(r.date || '-')}</td>
                 <td style="padding:6px 8px;">${_escapeHtml(r.type || '입고')}</td>
                 <td style="padding:6px 8px;"><input class="form-input pw-adjust-row" data-id="${r.id}" data-field="lotNo" value="${_escapeHtml(r.lotNo || '')}" placeholder="LOT"></td>
-                <td style="padding:6px 8px;"><input class="form-input pw-adjust-row" data-id="${r.id}" data-field="paintingDate" value="${_escapeHtml(r.paintingDate || '')}" placeholder="도장 LOT"></td>
+                <td style="padding:6px 8px;"><input class="form-input pw-adjust-row" data-id="${r.id}" data-field="paintingDate" value="${_escapeHtml(_pwYmd6(r.paintingDate))}" placeholder="YYMMDD"></td>
                 <td style="padding:6px 8px;"><input type="number" min="0" class="form-input pw-adjust-row" data-id="${r.id}" data-field="quantity" value="${Number(r.quantity) || 0}" style="text-align:right;"></td>
                 <td style="padding:6px 8px;color:var(--text-muted);font-size:0.78rem;">${_escapeHtml(r.source || '-')}</td>
             </tr>
@@ -8692,7 +8939,7 @@ const ProductWarehouseModule = (function() {
             if (!byId[id]) byId[id] = {};
             byId[id][field] = field === 'quantity'
                 ? Math.max(0, Math.round(Number(input.value) || 0))
-                : _normalizeText(input.value);
+                : (field === 'paintingDate' ? _pwToIso(_normalizeText(input.value)) : _normalizeText(input.value));
         });
 
         const all = Storage.getAll(STORE) || [];
@@ -8764,6 +9011,10 @@ const ProductWarehouseModule = (function() {
         _onManualOutLotChange,
         saveManualOut,
         _openLotAdjust,
+        _openLotEdit,
+        _saveLotEdit,
+        _pickLotCandidate,
+        _auditSetPaint,
         _saveLotAdjust,
         getShippingReadiness,
         openAddModal,
@@ -9316,6 +9567,17 @@ const ShippingBypassModule = (function () {
         const hasLotQtys = Array.isArray(lotQtys) && lotQtys.length > 0;
         const systemQty = Number(fresh.lotSize) || 0;
         const receiptQty = hasLotQtys ? lotQtys.reduce((s, l) => s + (Number(l.qty) || 0), 0) : systemQty;
+        let paintingDate = String(fresh.paintingDate || '').trim();
+        if (!paintingDate && !dup.length) {
+            const v = String(prompt(`${fresh.carModel || ''} / ${fresh.partName || ''} ${fresh.lotSize || ''} EA\n도장 LOT이 없습니다. 실물 확인 후 입력하세요. (YYMMDD)`, '') || '').trim().replace(/^(\d{2})(\d{2})(\d{2})$/, '20$1-$2-$3');
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+            const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : null;
+            if (!d || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3] || +m[1] < 2020 || v > UIUtils.today()) {
+                throw new Error('도장 LOT(도장일자)이 없어 입고할 수 없습니다. 올바른 날짜(YYMMDD)를 입력하세요.');
+            }
+            paintingDate = v;
+            await Storage.update(SI_STORE, fresh.id, { paintingDate: v });
+        }
         if (!dup.length) {
             const added = await Storage.add(PI_STORE, {
                 id: 'pinv_' + fresh.id,
@@ -9323,7 +9585,7 @@ const ShippingBypassModule = (function () {
                 carModel: fresh.carModel || '',
                 partName: fresh.partName || '',
                 color: fresh.color || '',
-                paintingDate: fresh.paintingDate || '',
+                paintingDate,
                 lotNo: fresh.lotNo || '',
                 quantity: receiptQty,
                 type: '입고',
@@ -9422,7 +9684,7 @@ const ShippingBypassModule = (function () {
                     <thead><tr><th style="${th}">도장 LOT</th><th style="${th}">사출 LOT</th><th style="${th}text-align:right;">입고대기 수량 (EA)${expected && expected.estimated ? ' <span style="font-weight:400;color:var(--text-muted);" title="LOT별 수량이 기록에 없어 실적 비율로 배분한 추정값입니다.">추정</span>' : ''}</th><th style="${th}text-align:right;">실수량 (EA)</th></tr></thead>
                     <tbody>${rowsLots.map(lot => `
                         <tr>
-                            <td style="${th}font-family:monospace;">${_esc(r.paintLot || r.paintingDate || '-')}</td>
+                            <td style="${th}font-family:monospace;">${_esc(String(r.paintLot || r.paintingDate || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</td>
                             <td style="${th}font-family:monospace;">${lot ? _esc(lot) : '<span style="color:var(--text-muted);">(LOT 없음)</span>'}</td>
                             <td style="${th}text-align:right;">${expected && expected.map[lot] != null ? UIUtils.formatNumber(expected.map[lot]) : '<span style="color:var(--text-muted);">-</span>'}</td>
                             <td style="${th}text-align:right;">
@@ -9579,7 +9841,7 @@ const ShippingBypassModule = (function () {
                                 <td style="${td}">${_esc(r.carModel || '-')}</td>
                                 <td style="${td}"><strong>${_esc(r.partName || '-')}</strong></td>
                                 <td style="${td}">${_esc(r.color || '-')}</td>
-                                <td style="${td}font-family:monospace;font-size:0.82rem;">${_esc(r.paintLot || r.paintingDate || '-')}</td>
+                                <td style="${td}font-family:monospace;font-size:0.82rem;">${_esc(String(r.paintLot || r.paintingDate || '-').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3'))}</td>
                                 <td style="${td}font-family:monospace;font-size:0.82rem;">${_esc(r.injectionLot || r.lotNo || '-')}</td>
                                 <td style="${td}text-align:right;font-weight:700;">${UIUtils.formatNumber(r.lotSize || 0)}</td>
                                 <td style="${td}font-size:0.85rem;">${_esc(r.inspector || '-')}</td>

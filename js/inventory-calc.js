@@ -64,7 +64,8 @@ var InvCalc = (function () {
         const s = String(rec.date == null ? '' : rec.date).trim();
         const m = s.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2})(?::\d{2})?)?/);
         if (m && m[2] && m[2] !== '00:00') return m[1] + ' ' + m[2];
-        const fromIso = rec.updatedAt || rec.createdAt;
+        // LOT 수정(lotEditHistory)한 기록은 수정 시각이 아니라 원래 입출고 시각을 쓴다.
+        const fromIso = rec.stampAt || (rec.lotEditHistory ? rec.createdAt : rec.updatedAt) || rec.createdAt;
         if (fromIso) {
             const local = _isoToLocalStamp(fromIso);
             if (local) return local;
