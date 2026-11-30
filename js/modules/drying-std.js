@@ -157,7 +157,7 @@ var DryingStdModule = (function () {
     }
 
     // ── 테이블 헤더 HTML ─────────────────────────────────────────────────
-    function _theadHtml() {
+    function _theadHtml(readOnly) {
         const isA = _line === 'A';
         const thBase = `padding:6px 8px;border:1px solid rgba(255,255,255,0.2);`;
         const c1 = isA ? '#92400e' : '#075985';
@@ -173,7 +173,7 @@ var DryingStdModule = (function () {
                     <th colspan="2" style="${thBase}">컨베이어 속도<br><span style="font-size:.68rem;font-weight:400;">허용 하한(-) 30</span></th>
                     <th colspan="3" style="${thBase}">Flash Off Time Setting OVEN</th>
                     <th colspan="5" style="${thBase}">MAIN OVEN</th>
-                    <th rowspan="3" style="${thBase}width:38px;"></th>
+                    ${readOnly ? '' : `<th rowspan="3" style="${thBase}width:38px;"></th>`}
                 </tr>
                 <tr style="background:${c2};color:#fff;text-align:center;">
                     <th rowspan="2" style="${thBase}min-width:58px;">셋팅값</th>
@@ -203,7 +203,7 @@ var DryingStdModule = (function () {
                     <th colspan="4" style="${thBase}">Flash Off Time Setting OVEN</th>
                     <th colspan="5" style="${thBase}">MAIN OVEN</th>
                     <th rowspan="3" style="${thBase}min-width:100px;">비고</th>
-                    <th rowspan="3" style="${thBase}width:38px;"></th>
+                    ${readOnly ? '' : `<th rowspan="3" style="${thBase}width:38px;"></th>`}
                 </tr>
                 <tr style="background:${c2};color:#fff;text-align:center;">
                     <th rowspan="2" style="${thBase}min-width:58px;">셋팅값</th>
@@ -227,7 +227,7 @@ var DryingStdModule = (function () {
     }
 
     // ── 행 HTML ─────────────────────────────────────────────────────────
-    function _rowHtml(r, idx) {
+    function _rowHtml(r, idx, readOnly) {
         const bg  = idx % 2 === 0 ? '#fff' : '#f8fafc';
         const isA = _line === 'A';
 
@@ -256,10 +256,10 @@ var DryingStdModule = (function () {
                 ${td(r.ov6, 'ov6')}
                 ${td(r.ov7, 'ov7')}
                 ${td(r.ov8, 'ov8')}
-                <td style="padding:3px;text-align:center;border:1px solid #e2e8f0;background:${bg};">
+                ${readOnly ? '' : `<td style="padding:3px;text-align:center;border:1px solid #e2e8f0;background:${bg};">
                     <button onclick="DryingStdModule.deleteRow('${_esc(r.id)}')"
                         style="background:none;border:none;cursor:pointer;color:#ef4444;font-size:16px;padding:2px 4px;" title="행 삭제">✕</button>
-                </td>
+                </td>`}
             </tr>`;
         } else {
             return `<tr>
@@ -281,12 +281,54 @@ var DryingStdModule = (function () {
                 <td data-id="${_esc(r.id)}" data-key="ovNote"
                     style="padding:5px 7px;border:1px solid #e2e8f0;font-size:.68rem;color:var(--text-muted);cursor:pointer;background:${bg};"
                     title="클릭하여 편집">${isUV ? '' : _esc(r.ovNote||'')}</td>
-                <td style="padding:3px;text-align:center;border:1px solid #e2e8f0;background:${bg};">
+                ${readOnly ? '' : `<td style="padding:3px;text-align:center;border:1px solid #e2e8f0;background:${bg};">
                     <button onclick="DryingStdModule.deleteRow('${_esc(r.id)}')"
                         style="background:none;border:none;cursor:pointer;color:#ef4444;font-size:16px;padding:2px 4px;" title="행 삭제">✕</button>
-                </td>
+                </td>`}
             </tr>`;
         }
+    }
+
+    // 다른 화면(공정 조건 C/S)에서 해당 라인 기준서를 새 창으로 보기만 한다.
+    async function openViewer(line) {
+        if (typeof Storage.isStoreReady === 'function' && !Storage.isStoreReady(STORE)) {
+            UIUtils.toast('건조 온도 기준서를 불러오는 중입니다. 잠시 후 다시 눌러주세요.', 'warning');
+            return;
+        }
+        // 팝업 차단을 피하려면 await 전에 창을 열어야 한다.
+        const win = window.open('', '_blank', 'width=1400,height=900');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        if (!_data) await _load();
+
+        const isA = line !== 'B';
+        const prevLine = _line;
+        _line = isA ? 'A' : 'B';
+        const thead = _theadHtml(true);
+        const body = _rows().map((r, idx) => _rowHtml(r, idx, true)).join('');
+        _line = prevLine;
+
+        const title = `건조 및 셋팅룸 온도 기준서 (${isA ? 'A' : 'B'}라인)`;
+        const history = (_data.history || []).map(h =>
+            `<tr><td>${_esc(h.no)}</td><td>${_esc(h.date)}</td><td>${_esc(h.content)}</td></tr>`).join('');
+        win.document.open();
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title>
+            <style>
+                @page { size: A3 landscape; margin: 8mm; }
+                * { box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+                body { font-family:'Malgun Gothic',sans-serif; color:#111; margin:16px; font-size:13px; }
+                h1 { font-size:20px; margin:0 0 6px; }
+                table { width:100%; border-collapse:collapse; margin-top:10px; }
+                .doc td { cursor:default !important; }
+                .hist th, .hist td { border:1px solid #cbd5e1; padding:4px 8px; text-align:center; }
+            </style></head><body>
+            <h1>${title}</h1>
+            <div>문서번호: <b>${_esc(isA ? _data.docNoA : _data.docNoB)}</b> | 개정일: <b>${_esc(isA ? _data.revA : _data.revB)}</b></div>
+            <div>${_esc(_data.note || '')}</div>
+            <table class="doc">${thead}<tbody>${body}</tbody></table>
+            <table class="hist"><thead><tr><th>No.</th><th>개정일</th><th>개정 내용</th></tr></thead><tbody>${history}</tbody></table>
+            </body></html>`);
+        win.document.close();
+        win.focus();
     }
 
     // ── 전체 렌더 ────────────────────────────────────────────────────────
@@ -535,5 +577,5 @@ var DryingStdModule = (function () {
         });
     }
 
-    return { init, render, setLine, addRow, deleteRow, editDocInfo, addHistory, deleteHistory };
+    return { init, render, openViewer, setLine, addRow, deleteRow, editDocInfo, addHistory, deleteHistory };
 })();

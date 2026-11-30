@@ -651,15 +651,40 @@ var RobotPgStdModule = (function () {
     // ── 인쇄: 다른 기준서(색차/광택·도막두께)와 같은 양식 ──
     // A3 가로, 위 문서 머리글 + 아래 표가 남은 높이를 채우고, 회사 인쇄 틀(테두리·하단 로고)을 씌운다.
     function printDoc() {
-        const isA = _line === 'A';
-        const prevMerge = _merge;
-        _merge = true;
-        const table = _renderTable(isA ? 6 : 4);
-        _merge = prevMerge;
         const win = window.open('', '_blank');
         if (!win) { alert('팝업이 차단되었습니다. 팝업을 허용해 주세요.'); return; }
+        _writeDocWindow(win, _line);
+        win.focus();
+        setTimeout(() => {
+            try {
+                if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
+            } catch (e) { /* 사용자가 직접 인쇄 */ }
+        }, 700);
+    }
+
+    // 다른 화면(공정 조건 C/S)에서 해당 라인 기준서를 새 창으로 보기만 한다.
+    async function openViewer(line) {
+        if (typeof Storage.isStoreReady === 'function' && !Storage.isStoreReady(STORE)) {
+            UIUtils.toast('로봇 프로그램 기준서를 불러오는 중입니다. 잠시 후 다시 눌러주세요.', 'warning');
+            return;
+        }
+        // 팝업 차단을 피하려면 await 전에 창을 열어야 한다.
+        const win = window.open('', '_blank', 'width=1500,height=1000');
+        if (!win) { UIUtils.toast('팝업이 차단되었습니다. 팝업을 허용해 주세요.', 'warning'); return; }
+        if (!_data) await _load();
+        _writeDocWindow(win, line === 'B' ? 'B' : 'A');
+        win.focus();
+    }
+
+    function _writeDocWindow(win, line) {
+        const prev = { line: _line, edit: _editMode, merge: _merge };
+        _line = line; _editMode = false; _merge = true;
+        const table = _renderTable(line === 'A' ? 6 : 4);
+        const head = _docHeaderHtml(false);
+        const title = `${_esc(_data['title' + line])} - ${_esc(_data['desc' + line])}`;
+        _line = prev.line; _editMode = prev.edit; _merge = prev.merge;
         win.document.open();
-        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${_esc(_data['title' + _line])} - ${_esc(_data['desc' + _line])}</title>
+        win.document.write(`<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${title}</title>
             <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
             <style>
                 @page { size: A3 landscape; margin: 8mm; }
@@ -680,17 +705,11 @@ var RobotPgStdModule = (function () {
                 .rps-tbl tr { break-inside:avoid; page-break-inside:avoid; }
                 .rps-note { margin-top:.8vh; font-size:.8vw; color:#475569; }
             </style></head><body>
-            <div class="rps-head">${_docHeaderHtml(false)}</div>
+            <div class="rps-head">${head}</div>
             <div class="rps-wrap">${table}</div>
             <div class="rps-note">Spindle·Driver 회전수 기준 ± 50 · X = 해당없음 · 출력일 ${new Date().toISOString().slice(0, 10)}</div>
             </body></html>`);
         win.document.close();
-        win.focus();
-        setTimeout(() => {
-            try {
-                if (typeof PrintDesign !== 'undefined' && PrintDesign.print) PrintDesign.print(win); else win.print();
-            } catch (e) { /* 사용자가 직접 인쇄 */ }
-        }, 700);
     }
 
     function toggleMerge() {
@@ -814,6 +833,7 @@ var RobotPgStdModule = (function () {
         toggleMerge,
         toggleEditMode,
         printDoc,
+        openViewer,
         setDocField,
         setSign,
         addRow,
