@@ -70,3 +70,8 @@ node_modules/
 
 # dataconnect generated files
 .dataconnect
+
+# Local repo copies / worktrees (keep out of deploy.ps1 auto-commit)
+mes/
+copilot-worktrees/
+MES_Kcpaint/

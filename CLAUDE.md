@@ -1,91 +1,68 @@
-# CLAUDE.md — 생산 공정 관리 시스템 (MES)
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## 프로젝트 개요
 
-사출부터 출하까지 전체 생산 공정을 관리하는 순수 프론트엔드 MES 시스템.
-서버 없이 브라우저만으로 동작하며, 데이터는 IndexedDB에 저장된다.
-
-## 기술 스택
-
-- **언어**: 바닐라 JavaScript (ES6+, 모듈 패턴 IIFE), HTML5, CSS3
-- **차트**: Chart.js (CDN)
-- **폰트/아이콘**: Google Fonts (Inter), Material Symbols Outlined
-- **저장소**: IndexedDB (`ProductionMES_DB`, 버전 2)
-- **빌드 도구 없음** — 번들러/트랜스파일러 사용 안 함
-
-## 디렉터리 구조
+사출 → 도장 → 레이저 → 출하까지 관리하는 MES. 브라우저 SPA(바닐라 JS, 번들러 없음) + Express API(`api-server/`) + MariaDB. NAS는 사진과 DB 백업 파일 보관용이다. 운영 서버는 Ubuntu `192.168.10.2`(웹 :80, API :3000).
 
 ```
-index.html          # 앱 진입점, 모든 스크립트 로드
-css/
-  style.css         # 전체 스타일
-js/
-  db.js             # IndexedDB 래퍼 (저수준 CRUD)
-  storage.js        # 메모리 캐시 + 비즈니스 CRUD 인터페이스
-  data.js           # 초기/마스터 데이터
-  router.js         # 페이지 라우터 (data-page 기반 SPA)
-  ui.js             # 공통 UI 헬퍼 (모달, 토스트 등)
-  chart.js          # 차트 공통 유틸
-  app.js            # 부트스트랩 (Storage → 모듈 등록 → Router.init)
-  modules/
-    dashboard.js         # 대시보드
-    injection.js         # 사출 수입검사 + 창고
-    painting.js          # 도장 공정 (입고/작업/검사/출고)
-    paint-inventory.js   # 도료 창고
-    production-plan.js   # 생산 계획 지시서
-    settings.js          # 설정
-    shipping.js          # 출하검사 + 제품 창고/출고
+생산계획 → 사출 입고검사 → 사출 창고/사출 작업 → 도장 작업 → 도장 검사 → 도장 출고
+        → 레이저 대기/작업/검사 → 출하검사 대기 → 출하검사 → 제품 창고 → 제품 출고
 ```
 
-## 공정 흐름
+## 명령어
 
+```powershell
+python -m http.server 8080          # 프런트 (start-local.bat)
+cd api-server; npm install; npm start   # API :3000 (start-api-server.bat). DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME(기본 mes_db) 필요
+node --check js/modules/<파일>.js    # 문법 검사
+node scripts/verify-residual-lot-adjust.js   # 레이저 잔량 LOT 보정 검증 (laser-wip.js 로직의 복제본을 검사하므로 원본 수정 시 함께 갱신)
+.\deploy.ps1 -DryRun                # 배포 패키지 생성 (업로드 안 함)
+.\deploy.ps1 [-SkipRestart] [-Message "..."]   # 실제 배포. 프런트만 바꿨으면 -SkipRestart
 ```
-생산계획 → 사출 입고검사 → 사출 창고
-         → 도장 입고 → 도장 작업 → 도장 검사 → 도장 출고
-         → 출하검사 대기 → 출하검사 → 제품 창고 → 제품 출고
-```
 
-## 아키텍처 규칙
+빌드·린트·테스트 프레임워크는 없다. 설치·systemd 설정은 `DEPLOY.md` 참고.
 
-- **모듈 패턴**: 모든 JS 파일은 IIFE `(function() { ... })()`로 감싸 전역 오염 방지
-- **라우터**: `Router.registerModule(pageId, ModuleObject)` 패턴. 각 모듈은 `init()` 메서드 필수
-- **데이터 레이어**: `DB` (IndexedDB 직접) → `Storage` (캐시+인터페이스) → 모듈. 모듈은 `Storage`만 사용
-- **캐시 우선**: `Storage.getAll(storeName)` 은 메모리 캐시 반환. DB 쓰기는 비동기 백그라운드
-- **ID 생성**: `Storage` 내부의 `generateId()` 사용
+**`deploy.ps1`은 `-DryRun`을 포함해 실행 즉시 `git add -A` + 커밋부터 한다.** 작업 트리의 미추적 폴더·임시 파일까지 커밋되므로 `git status`를 먼저 확인한다. 배포는 사용자가 지시할 때만 실행한다. `git push`만으로는 서버에 반영되지 않는다.
 
-## DB 스토어 목록 (`DB.STORES`)
+**로컬 실행 시 어느 DB에 붙는지 확인한다.** API 주소는 `window.__MES_API_BASE__` → `localStorage.__mes_api_base__` → 접속 호스트의 `:3000` 순이고, `file://`로 열면 운영 서버(`192.168.10.2:3000`)에 붙는다. 앱은 시작할 때 마이그레이션·임시계획 해제·재고 스냅샷 업로드로 **데이터를 쓰므로**, 운영 API에 연결한 채 개발 코드를 열지 않는다.
 
-| 스토어 키 | 스토어 이름 | 용도 |
-|---|---|---|
-| PRODUCTS | products | 제품 마스터 |
-| DEFECT_TYPES | defect_types | 불량 유형 마스터 |
-| PAINT_MATERIALS | paint_materials | 도료 마스터 |
-| PRODUCTION_PLANS | production_plans | 생산 계획 지시서 |
-| INJECTION_INSPECTIONS | injection_inspections | 사출 수입검사일지 |
-| INJECTION_INVENTORY | injection_inventory | 사출 창고 재고 |
-| PAINT_INCOMING_INSPECTIONS | paint_incoming_inspections | 도료 수입검사일지 |
-| PAINT_INVENTORY | paint_inventory | 도료 창고 재고 |
-| PAINTING_INCOMING | painting_incoming | 도장 입고 |
-| PAINTING_WORK | painting_work | 도장 작업일지 |
-| PAINTING_INSPECTIONS | painting_inspections | 도장 검사 |
-| PAINTING_OUTGOING | painting_outgoing | 도장품 출고 |
-| SHIPPING_STANDBY | shipping_standby | 출하검사 대기 |
-| SHIPPING_INSPECTIONS | shipping_inspections | 출하검사 일지 |
-| PRODUCT_INVENTORY | product_inventory | 제품 창고 재고 |
-| PRODUCT_OUTGOING | product_outgoing | 제품 출고 |
-| CONFIG | config | 설정 |
+기준 브랜치는 `korea`다 (`main`은 오래전에 멈췄다). 원격 이름은 `sunyoung`.
 
-## 코딩 컨벤션
+## 아키텍처
 
-- ES6 모듈(import/export) 사용 안 함 — 스크립트 태그로 순서대로 로드
-- `async/await` 사용 가능 (IndexedDB 작업)
-- CSS 변수(`--accent-*`, `--bg-*` 등) 활용해 테마 일관성 유지
-- 새 페이지/모듈 추가 시: `modules/` 에 파일 생성 → `index.html` 에 `<script>` 추가 → `app.js`의 `registerModules()`에 등록 → `index.html` 사이드바 nav에 항목 추가
+### 로드와 라우팅
 
-## 주의사항
+- ES 모듈을 쓰지 않는다. `index.html`의 `<script>` 순서가 의존 관계이고, 각 파일은 IIFE로 감싸 전역 상수 하나(또는 몇 개)만 노출한다.
+- `app.js`: `Storage.init` → `registerModules()` → 초기 데이터 대기 → `AuthModule.init` → 1회성 마이그레이션 → `Router.init`.
+- 페이지 모듈 계약은 **`render(container)`** 이다. 다른 창의 저장을 반영할 때 탭 상태를 유지해야 하면 `refreshInPlace(container)`도 구현한다.
+- `production_mgmt_v91.js`는 `Router.registerLazy`로 지연 로드한다. `production_mgmt.js`, `injection.js` 등 `index.html`/`app.js`에서 참조되지 않는 파일은 **죽은 코드**이므로, 수정 전에 실제 로드되는 파일인지 확인한다.
+- 한 영역이 여러 파일로 나뉘어 있다 (예: 사출은 `injection_part1~3.js`, `injection_work.js` 등). 파일 대부분이 수천~수만 줄이므로 검색으로 위치를 찾고 부분만 읽는다.
+- 새 페이지: `js/modules/`에 파일 → `index.html`에 `<script ...?v=1>`와 사이드바 `data-page` → `registerModules()`에 등록.
 
-- DB 버전(`DB_VERSION`) 변경 시 반드시 `onupgradeneeded` 핸들러에서 마이그레이션 처리
-- `Storage.init()` 완료 전에 모듈이 데이터에 접근하면 안 됨 (app.js 부트스트랩 순서 유지)
-- Chart.js 인스턴스는 재렌더링 시 반드시 `.destroy()` 후 재생성
+### 데이터 레이어
 
-- **캐시 갱신은 배포가 자동 처리**: `index.html`/`js/app.js`의 `?v=` 숫자는 수동 관리하지 않는다. `deploy.ps1`이 배포 사본에서 파일 내용 해시로 자동 덮어쓰고(`scripts/stamp-asset-versions.ps1`), `version.json` + `js/version-check.js`가 열려 있는 화면에 새 버전 배너를 띄운다. 새 `<script>`를 추가할 때도 `?v=1` 같은 임시 값만 붙이면 된다.
+모듈 → `Storage`(`storage.js`, 메모리 캐시) → `ApiClient`(`api-client.js`) → `server.js` → MariaDB. 모듈은 `Storage`만 쓴다. IndexedDB는 꺼져 있고(`USE_INDEXEDDB = false`) `db.js`는 **`DB.STORES` 스토어 목록의 원본**으로 남아 있다.
+
+- 서버는 범용 문서 저장소다. 레코드는 `mes_documents(id, store_name, data JSON)`, 설정은 `mes_config(key, value)`. 필드 추가에는 서버 변경이 필요 없다.
+- 읽기(`getAll`, `getById`)는 동기 캐시 조회, 쓰기(`add`/`update`/`remove`)는 async이며 API 성공 후 캐시에 반영한다. 항상 `await`한다. 쓰기가 연결 문제로 실패하면 새로고침 전까지 모든 쓰기가 차단된다.
+- `executeTransaction`은 DB 트랜잭션이 **아니다**. API를 순차 호출하고 실패 시 캐시만 롤백하므로 앞서 성공한 쓰기는 서버에 남는다. `saveAll`(`/bulk`)은 해당 스토어를 전부 지우고 다시 넣는다.
+- 우선순위 스토어 외에는 백그라운드로 로드된다. 빈 배열이 "데이터 없음"을 뜻하지 않을 수 있으므로, 차이 계산이나 자동 보정 전에는 `Storage.isStoreReady` / `areStoresReady`를 확인한다.
+- 설정은 `app_config` 문서 하나에 몰려 있다. 키 하나는 `getConfigValue`/`setConfigValue`로 다루고, 큰 값(이미지 등)은 `getConfigDoc`/`setConfigDoc`로 별도 행에 저장한다.
+- 사진 필드는 목록 조회에서 빠진다(`server.js`의 `PHOTO_FIELDS`). 사진을 쓰는 화면은 `router.js`의 `_photoStoresForPage`에 등록해야 한다.
+- 파생 데이터 동기화는 `storage:changed` 이벤트(수정·삭제 시 발생, 추가는 발생 안 함)를 사용한다.
+- `add`는 내용이 같은 연속 요청을 합친다. 저장 버튼은 `UIUtils.guardClick`으로 감싼다.
+- `defect_types`는 설정 화면 외에서 쓰면 `Storage`가 차단한다.
+
+## 코드 규칙
+
+- 일반 등록·수정 권한은 `AuthModule.canWritePage(pageId)`로 판정한다. 관리자 확인은 삭제, 일괄 초기화, 권한 관리 같은 파괴적 작업에만 둔다.
+- 재고·잔량·LOT 계산을 바꿀 때는 특정 표시 품목만 고치지 말고 모든 제품·컬러·LOT·진입 경로에 적용한다. 요약, LOT 상세, 이력, 선택 대화상자, 저장 검증이 같은 계산 원천과 단위를 써야 한다.
+- LOT를 특정할 수 없는 수동 조정은 "LOT 미지정"으로 드러낸다. 실제 LOT에 임의 배정하지 않는다.
+- CSS 변수(`--accent-*`, `--bg-*`)를 사용한다. Chart.js 인스턴스는 다시 그리기 전에 `.destroy()`한다.
+- 표를 만들거나 고칠 때는 `table-layout` 스킬, 한글 깨짐은 `coding` 스킬을 따른다. 소스는 UTF-8이다 (PowerShell 5.1의 `Set-Content` 기본 인코딩 주의).
+
+## 캐시 갱신
+
+`index.html`/`js/app.js`의 `?v=` 숫자는 수동 관리하지 않는다. `deploy.ps1`이 배포 사본에서 파일 내용 해시로 덮어쓰고(`scripts/stamp-asset-versions.ps1`), `version.json` + `js/version-check.js`가 열려 있는 화면에 새 버전 배너를 띄운다. 새 `<script>`에는 `?v=1` 같은 임시 값만 붙이면 된다.
