@@ -9419,9 +9419,10 @@ const ShippingBypassModule = (function () {
                     <span style="font-size:0.8rem;color:var(--text-muted);">검사일 ${_esc(r.date || '-')} · 시스템 수량 ${UIUtils.formatNumber(sysQty)} EA</span>
                 </div>
                 <table class="data-table" style="width:100%;">
-                    <thead><tr><th style="${th}">사출 LOT</th><th style="${th}text-align:right;">입고대기 수량 (EA)${expected && expected.estimated ? ' <span style="font-weight:400;color:var(--text-muted);" title="LOT별 수량이 기록에 없어 실적 비율로 배분한 추정값입니다.">추정</span>' : ''}</th><th style="${th}text-align:right;">실수량 (EA)</th></tr></thead>
+                    <thead><tr><th style="${th}">도장 LOT</th><th style="${th}">사출 LOT</th><th style="${th}text-align:right;">입고대기 수량 (EA)${expected && expected.estimated ? ' <span style="font-weight:400;color:var(--text-muted);" title="LOT별 수량이 기록에 없어 실적 비율로 배분한 추정값입니다.">추정</span>' : ''}</th><th style="${th}text-align:right;">실수량 (EA)</th></tr></thead>
                     <tbody>${rowsLots.map(lot => `
                         <tr>
+                            <td style="${th}font-family:monospace;">${_esc(r.paintLot || r.paintingDate || '-')}</td>
                             <td style="${th}font-family:monospace;">${lot ? _esc(lot) : '<span style="color:var(--text-muted);">(LOT 없음)</span>'}</td>
                             <td style="${th}text-align:right;">${expected && expected.map[lot] != null ? UIUtils.formatNumber(expected.map[lot]) : '<span style="color:var(--text-muted);">-</span>'}</td>
                             <td style="${th}text-align:right;">
