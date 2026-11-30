@@ -5911,7 +5911,7 @@ var SalesTodayShipmentModule = (function () {
         return `<option value="">${placeholder}</option>` +
             lots.map(l => {
                 const key = _lotKey(l);
-                const label = `${l.paintingDate || '미표기'}${l.lotNo ? ' / ' + l.lotNo : ''}${l.color ? ' / ' + l.color : ''} — ${UIUtils.formatNumber(l.balance)} EA`;
+                const label = `${_paintYmd6(l.paintingDate) || '미표기'}${l.lotNo ? ' / ' + l.lotNo : ''}${l.color ? ' / ' + l.color : ''} — ${UIUtils.formatNumber(l.balance)} EA`;
                 return `<option value="${_esc(key)}" ${key === selectedKey ? 'selected' : ''}>${_esc(label)}</option>`;
             }).join('');
     }
@@ -5921,8 +5921,13 @@ var SalesTodayShipmentModule = (function () {
         return el && el.value ? el.value : UIUtils.today();
     }
 
+    /** 도장 LOT 표시 형식 YYMMDD — 저장값(YYYY-MM-DD)과 LOT 선택 키는 그대로 둔다. */
+    function _paintYmd6(value) {
+        return String(value || '').replace(/\b20(\d{2})-(\d{2})-(\d{2})\b/g, '$1$2$3');
+    }
+
     function _lotLabel(r) {
-        const parts = [r.paintingDate || '', r.lotNo || ''].filter(Boolean);
+        const parts = [_paintYmd6(r.paintingDate), r.lotNo || ''].filter(Boolean);
         return parts.length ? parts.join(' / ') : '-';
     }
 
@@ -6196,7 +6201,7 @@ var SalesTodayShipmentModule = (function () {
             <div style="display:flex;align-items:center;gap:10px;padding:7px 10px;
                         background:${i === 0 ? 'rgba(59,130,246,0.06)' : 'transparent'};
                         border-radius:6px;margin-bottom:3px;border:1px solid ${i === 0 ? 'rgba(59,130,246,0.2)' : 'transparent'};">
-                <span style="font-family:monospace;font-weight:600;font-size:0.85rem;flex:1;">${_esc(l.paintingDate || '미표기')}</span>
+                <span style="font-family:monospace;font-weight:600;font-size:0.85rem;flex:1;">${_esc(_paintYmd6(l.paintingDate) || '미표기')}</span>
                 ${l.lotNo ? `<span style="font-size:0.75rem;color:var(--text-muted);">${_esc(l.lotNo)}</span>` : ''}
                 ${l.color ? `<span style="font-size:0.75rem;color:var(--text-muted);">${_esc(l.color)}</span>` : ''}
                 <span style="font-weight:700;color:var(--accent-blue);font-size:0.88rem;">${UIUtils.formatNumber(l.balance)} EA</span>
