@@ -15854,7 +15854,8 @@ var ProdConditionsModule = (function() {
                 row[2],
                 row[3],
                 row[4],
-                row[5]
+                row[5],
+                row[6]
             ])
         );
         normalized.splice(insertAfter + 1, 0, ...copies);
@@ -15884,6 +15885,7 @@ var ProdConditionsModule = (function() {
                 spec:      row[3],
                 type:      row[4],
                 docs:      row[5],
+                photos:    row[6] || [],
                 value:     prev.value     || '',
                 result:    prev.result    || '',
                 checkTime: prev.checkTime || ''
@@ -16326,6 +16328,64 @@ var ProdConditionsModule = (function() {
         document.querySelectorAll('#csTemplateEditorRows .cs-template-edit-row').forEach(refreshTemplateDocOptions);
     }
 
+    // ── 점검 위치 사진 (게이지·점검 부위) ────────────────────────
+    // 원본과 썸네일을 NAS 작업조건 관리 폴더에 따로 올리고, 양식에는 경로만 저장한다.
+    const CS_PHOTO_SUBDIR = 'work-conditions';
+    let _csPhotoUploading = 0;
+
+    function _csPhotoImg(photo, size) {
+        return `<img src="${_esc(ApiClient.photoUrl(photo.thumb || photo.url))}" alt="점검 위치 사진" loading="lazy" decoding="async"
+                    data-url="${_esc(photo.url)}" onclick="ProdConditionsModule.openCsPhoto(this.dataset.url)"
+                    style="width:${size}px;height:${size}px;object-fit:cover;border:1px solid var(--border-color);border-radius:6px;cursor:zoom-in;flex-shrink:0;">`;
+    }
+
+    function _csPhotoThumbs(photos) {
+        return (photos || []).map(photo => _csPhotoImg(photo, 40)).join('');
+    }
+
+    function _csTplPhotoHtml(photo) {
+        return `<span class="cs-tpl-photo" data-url="${_esc(photo.url)}" data-thumb="${_esc(photo.thumb || '')}"
+                    style="position:relative;display:inline-flex;">${_csPhotoImg(photo, 48)}
+                    <button type="button" title="사진 삭제" onclick="this.parentElement.remove()"
+                        style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border:0;border-radius:50%;background:#dc2626;color:#fff;font-weight:800;line-height:1;cursor:pointer;">×</button>
+                </span>`;
+    }
+
+    function openCsPhoto(url) {
+        UIUtils.openChildModal({
+            title: '점검 위치 사진',
+            body: `<img src="${_esc(ApiClient.photoUrl(url))}" alt="점검 위치 사진" style="display:block;max-width:100%;max-height:75vh;margin:0 auto;">`,
+            size: 'lg'
+        });
+    }
+
+    async function addTemplatePhoto(input) {
+        const files = Array.from(input.files || []);
+        input.value = '';
+        const list = input.closest('td')?.querySelector('.cs-tpl-photo-list');
+        if (!list || !files.length) return;
+        if (!_isAdmin()) {
+            UIUtils.toast('양식 사진 등록은 관리자만 가능합니다.', 'warning');
+            return;
+        }
+        _csPhotoUploading += 1;
+        UIUtils.toast(`사진 업로드 중... (${files.length}장)`, 'info');
+        try {
+            for (const file of files) {
+                try {
+                    const url = await ApiClient.uploadPhoto(file, CS_PHOTO_SUBDIR);
+                    const thumb = await ApiClient.uploadPhoto(file, `${CS_PHOTO_SUBDIR}/thumbs`, { maxSize: 160, quality: 0.7 });
+                    list.insertAdjacentHTML('beforeend', _csTplPhotoHtml({ url, thumb }));
+                } catch (e) {
+                    console.error('[ProdConditions] photo upload failed:', e);
+                    UIUtils.toast(`사진 업로드 실패: ${file.name} — ${e.message || e}`, 'error');
+                }
+            }
+        } finally {
+            _csPhotoUploading -= 1;
+        }
+    }
+
     function openStdDoc(key) {
         if (String(key).startsWith('std|')) {
             const [, kind, target] = String(key).split('|');
@@ -16356,7 +16416,7 @@ var ProdConditionsModule = (function() {
             groups[groups.length - 1].items.push(item);
         });
 
-        const innerGrid = 'grid-template-columns:1.6fr 2fr 1.8fr 72px';
+        const innerGrid = 'grid-template-columns:1.4fr 1.8fr 1.5fr 1.6fr 72px';
         const PROC_W = '86px';
         const BORDER = '1px solid var(--border-color)';
         const HDR_BG = 'background:var(--bg-secondary)';
@@ -16371,6 +16431,7 @@ var ProdConditionsModule = (function() {
                     <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">관리기준
                         ${hasCp ? '<span style="font-size:9px;background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.3);border-radius:3px;padding:1px 4px;margin-left:4px;">CP</span>' : ''}
                     </div>
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">기준서</div>
                     <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">점검사항</div>
                     <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);text-align:center;">점검시간</div>
                 </div>
@@ -16419,12 +16480,15 @@ var ProdConditionsModule = (function() {
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;flex-direction:column;justify-content:center;">
                             <div style="font-size:12px;font-weight:600;line-height:1.4;">${_esc(item.item)}${cpBadge}</div>
                         </div>
-                        <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+                        <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;">
                             <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">${_esc(specText)}</div>
+                        </div>
+                        <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;flex-wrap:wrap;gap:4px;min-width:0;">
                             ${_csStdDocButtons(_csRowStdDocKeys(item.docs, item.item, item.spec, specText))}
                         </div>
-                        <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;">
-                            ${input}
+                        <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;gap:6px;min-width:0;">
+                            ${_csPhotoThumbs(item.photos)}
+                            <div style="flex:1;min-width:0;">${input}</div>
                         </div>
                         <div class="pc-checktime" data-id="${item.id}"
                              style="padding:5px 4px;text-align:center;font-size:10px;font-family:monospace;
@@ -17501,6 +17565,15 @@ var ProdConditionsModule = (function() {
                 <td><input class="data-table-cell-input cs-tpl-item" value="${_esc(row[2] || '')}" placeholder="관리항목"></td>
                 <td><input class="data-table-cell-input cs-tpl-spec" value="${_esc(row[3] || '')}" placeholder="점검사항 또는 기준"></td>
                 <td>
+                    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                        <div class="cs-tpl-photo-list" style="display:flex;flex-wrap:wrap;gap:8px;">${(row[6] || []).map(_csTplPhotoHtml).join('')}</div>
+                        <label class="btn btn-outline btn-sm" style="cursor:pointer;white-space:nowrap;padding:4px 7px;">
+                            ＋ 사진
+                            <input type="file" accept="image/*" multiple style="display:none;" onchange="ProdConditionsModule.addTemplatePhoto(this)">
+                        </label>
+                    </div>
+                </td>
+                <td>
                     <div class="cs-tpl-doc-list" style="display:flex;flex-wrap:wrap;gap:4px;">${linked.map(_csDocChipHtml).join('')}</div>
                     <select class="data-table-cell-input cs-tpl-doc-select" style="margin-top:3px;"
                         onchange="ProdConditionsModule.addTemplateDoc(this)">${_csStdDocOptionsHtml(_csStdCatalog, row[1])}</select>
@@ -17558,14 +17631,15 @@ var ProdConditionsModule = (function() {
                         공정명과 관리항목이 모두 같은 행의 점검기준·입력방식·기준서 연결을 자동 반영합니다.
                     </span>
                 </div>
-                <table class="data-table" style="min-width:1040px;">
+                <table class="data-table" style="min-width:1200px;">
                     <thead><tr>
-                        <th style="width:12%;">공정명</th>
-                        <th style="width:20%;">관리항목</th>
-                        <th style="width:24%;">점검사항(기준)</th>
-                        <th style="width:23%;">기준서</th>
-                        <th style="width:9%;">입력 방식</th>
-                        <th style="width:12%;">행 작업</th>
+                        <th style="width:10%;">공정명</th>
+                        <th style="width:17%;">관리항목</th>
+                        <th style="width:20%;">점검사항(기준)</th>
+                        <th style="width:15%;">점검 위치 사진</th>
+                        <th style="width:19%;">기준서</th>
+                        <th style="width:8%;">입력 방식</th>
+                        <th style="width:11%;">행 작업</th>
                     </tr></thead>
                     <tbody id="csTemplateEditorRows">
                         ${rows.map(_templateEditorRowHtml).join('')}
@@ -17672,7 +17746,8 @@ var ProdConditionsModule = (function() {
                 row.querySelector('.cs-tpl-item')?.value.trim() || '',
                 row.querySelector('.cs-tpl-spec')?.value.trim() || '',
                 row.querySelector('.cs-tpl-type')?.value === 'check' ? 'check' : 'text',
-                [...row.querySelectorAll('.cs-tpl-doc')].map(el => el.dataset.doc)
+                [...row.querySelectorAll('.cs-tpl-doc')].map(el => el.dataset.doc),
+                [...row.querySelectorAll('.cs-tpl-photo')].map(el => ({ url: el.dataset.url, thumb: el.dataset.thumb }))
             ])
             .filter(row => row[2]);
     }
@@ -17680,6 +17755,10 @@ var ProdConditionsModule = (function() {
     async function saveTemplateItems(csType) {
         if (!_isAdmin()) {
             UIUtils.toast('양식 항목 수정은 관리자만 가능합니다.', 'warning');
+            return;
+        }
+        if (_csPhotoUploading) {
+            UIUtils.toast('사진 업로드가 끝난 뒤 저장하세요.', 'warning');
             return;
         }
         const rows = _collectTemplateEditorRows();
@@ -17696,6 +17775,10 @@ var ProdConditionsModule = (function() {
     function saveTemplateItemsAsDefault(csType) {
         if (!_isAdmin()) {
             UIUtils.toast('기본 양식 저장은 관리자만 가능합니다.', 'warning');
+            return;
+        }
+        if (_csPhotoUploading) {
+            UIUtils.toast('사진 업로드가 끝난 뒤 저장하세요.', 'warning');
             return;
         }
         const rows = _collectTemplateEditorRows();
@@ -18064,6 +18147,8 @@ var ProdConditionsModule = (function() {
         onPcDateChange,
         onPcLineChange,
         selectPcPlan,
+        openCsPhoto,
+        addTemplatePhoto,
         addTemplateDoc,
         refreshTemplateDocOptions,
         onPcPartChange,

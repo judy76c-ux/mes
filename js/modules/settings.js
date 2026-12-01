@@ -11207,6 +11207,7 @@ const SettingsModule = (function() {
         'paint-inspections':  '수입검사 › 도료 수입검사 (명판/성적서 사진)',
         'inj-inspections':    '수입검사 › 사출 수입검사',
         'laser':              '레이저 공정 (작업 사진)',
+        'work-conditions':    '제조 관리 › 작업조건 관리 (C/S 양식 점검 위치 사진)',
         'improvement':        '개선활동',
         'MSDS':               '안전관리 › MSDS 등록대장',
         'TDS':                '제조 관리 표준 › 도료 TDS 파일 첨부',
