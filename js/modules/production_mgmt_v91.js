@@ -15888,7 +15888,10 @@ var ProdConditionsModule = (function() {
                 photos:    row[6] || [],
                 value:     prev.value     || '',
                 result:    prev.result    || '',
-                checkTime: prev.checkTime || ''
+                checkTime: prev.checkTime || '',
+                value2:     prev.value2     || '',
+                result2:    prev.result2    || '',
+                checkTime2: prev.checkTime2 || ''
             };
         });
     }
@@ -15970,9 +15973,48 @@ var ProdConditionsModule = (function() {
 
     function _summary(items = []) {
         const total = items.length;
-        const done = items.filter(item => (item.type === 'check' ? item.result : item.value || item.result)).length;
-        const ng = items.filter(item => item.result === 'NG').length;
-        return { total, done, ng };
+        const filled = (item, s) => (item.type === 'check' ? item['result' + s] : item['value' + s] || item['result' + s]);
+        const done = items.filter(item => filled(item, '')).length;
+        const done2 = items.filter(item => filled(item, '2')).length;
+        const ng = items.reduce((n, item) => n + (item.result === 'NG' ? 1 : 0) + (item.result2 === 'NG' ? 1 : 0), 0);
+        return { total, done, done2, ng };
+    }
+
+    // ── 점검 회차와 등록 대상 ────────────────────────────────────
+    // 1회차: 작업(품목) 시작, 2회차: 오후 작업 시작. 점심(12:30~13:30)을 걸쳐 이어지는 작업만 2회차가 필요하다.
+    const PC_AFTERNOON_START = '13:30';
+
+    function _needsAfternoonCheck(plan) {
+        return String(plan.startTime || '') < '12:30' && (!plan.endTime || plan.endTime > PC_AFTERNOON_START);
+    }
+
+    // 시간 순서로 같은 차종·품명·컬러가 이어지면 한 작업으로 묶는다. 품목이 바뀌면 새 작업(새 C/S)이다.
+    function _mergePlanRuns(plans) {
+        return plans.reduce((runs, p) => {
+            const last = runs[runs.length - 1];
+            if (last && last.carModel === p.carModel && last.partName === p.partName && last.color === p.color) {
+                if (p.endTime > last.endTime) last.endTime = p.endTime;
+            } else {
+                runs.push({ ...p });
+            }
+            return runs;
+        }, []);
+    }
+
+    // 해당 작업에 이미 등록된 C/S. 계획 시각이 바뀌었거나 시각이 없는 옛 기록은
+    // 그 품목의 작업이 하나일 때(또는 첫 작업일 때)만 같은 기록으로 본다.
+    function _findCsRecord(rows, planned, target) {
+        if (!target.partName && !target.carModel) return null;
+        const color = r => String(r.planColor || '');
+        const same = rows.filter(r => !r._docKind && r.date === target.date && _lineKey(r.line) === target.line &&
+            (r.carModel || '') === target.carModel && (r.partName || '') === target.partName);
+        const exact = same.find(r => (r.planStartTime || '') === target.planStartTime && color(r) === target.planColor);
+        if (exact) return exact;
+        const runs = planned.filter(p => p.carModel === target.carModel && p.partName === target.partName);
+        const compatible = same.filter(r => !color(r) || color(r) === target.planColor);
+        if (runs.length <= 1) return compatible[0] || null;
+        const isFirst = runs[0].startTime === target.planStartTime;
+        return (isFirst && compatible.find(r => !r.planStartTime)) || null;
     }
 
     function _lineLabel(d = {}) {
@@ -16007,7 +16049,8 @@ var ProdConditionsModule = (function() {
                         : ''}</td>
                     <td>${_esc(d.convSpeed || '-')}</td>
                     <td style="font-size:12px;max-width:300px;">
-                        <span style="font-weight:700;color:var(--accent-blue);">${sum.done}</span> / ${sum.total || 0} 완료
+                        시작 <span style="font-weight:700;color:var(--accent-blue);">${sum.done}</span> / ${sum.total || 0}
+                        <span style="margin-left:8px;">오후 <span style="font-weight:700;color:var(--accent-blue);">${sum.done2}</span> / ${sum.total || 0}</span>
                         ${sum.ng ? `<span style="margin-left:8px;color:var(--accent-red);font-weight:700;">NG ${sum.ng}</span>` : ''}
                     </td>
                     <td>${_esc(d.operator || '-')}</td>
@@ -16034,7 +16077,8 @@ var ProdConditionsModule = (function() {
         return [...bySlot.values()]
             .filter(p => !p.isTest && p.planType !== 'TEST' && (p.carModel || p.partName))
             .map(p => ({ carModel: p.carModel || '', partName: p.partName || '', color: p.color || '', startTime: String(p.startTime || p.slot || ''), endTime: String(p.endTime || '') }))
-            .sort((a, b) => a.startTime.localeCompare(b.startTime));
+            .sort((a, b) => a.startTime.localeCompare(b.startTime))
+            .reduce((runs, p) => _mergePlanRuns([...runs, p]), []);
     }
 
     // 기본으로 채울 계획: 오늘이면 지금 가동 중 → 직전에 시작한 것 → 첫 계획 순.
@@ -16081,13 +16125,25 @@ var ProdConditionsModule = (function() {
 
     // 생산계획을 시간 순서대로 보여주고 하나를 고른다.
     // 저장된 기록의 품목이 계획에서 빠졌어도 값이 사라지지 않게 '계획 외'로 남긴다.
-    function _planButtonsHtml(planned, sel) {
+    function _planStatusText(plan, date, line) {
+        const rec = _findCsRecord(Storage.getAll(STORE) || [], _plannedProducts(date, line), {
+            date, line: _lineKey(line), carModel: plan.carModel, partName: plan.partName,
+            planStartTime: plan.startTime, planColor: plan.color
+        });
+        if (!rec) return '미등록';
+        const sum = _summary(rec.checkItems || []);
+        const round = (label, done) => `${label} ${done >= sum.total && sum.total ? '✓' : `${done}/${sum.total}`}`;
+        return [round('시작', sum.done), _needsAfternoonCheck(plan) ? round('오후', sum.done2) : ''].filter(Boolean).join(' · ');
+    }
+
+    function _planButtonsHtml(planned, sel, date, line) {
         const selected = _planIndex(planned, sel);
         const buttons = planned.map((p, i) => `<button type="button" data-pc-plan="${i}"
                 class="btn btn-sm ${i === selected ? 'btn-primary' : 'btn-outline'}"
                 onclick="ProdConditionsModule.selectPcPlan(${i})"
                 style="font-size:11px;padding:4px 12px;white-space:nowrap;">
-                <strong>${i + 1}. ${_esc(_planTimeText(p.startTime, p.endTime))}</strong>&nbsp;&nbsp;${_esc([p.carModel, p.partName, p.color].filter(Boolean).join(' · '))}</button>`).join('');
+                <strong>${i + 1}. ${_esc(_planTimeText(p.startTime, p.endTime))}</strong>&nbsp;&nbsp;${_esc([p.carModel, p.partName, p.color].filter(Boolean).join(' · '))}
+                <span style="margin-left:6px;opacity:.8;">[${_esc(_planStatusText(p, date, line))}]</span></button>`).join('');
         const inPlan = planned.some(p => p.carModel === (sel.carModel || '') && p.partName === (sel.partName || ''));
         const extra = !inPlan && (sel.carModel || sel.partName)
             ? `<span class="btn btn-sm btn-primary" style="font-size:11px;padding:4px 12px;cursor:default;">${_esc([sel.carModel, sel.partName].filter(Boolean).join(' · '))} (계획 외)</span>`
@@ -16108,7 +16164,9 @@ var ProdConditionsModule = (function() {
             if (el) el.value = values[key];
         });
         const list = document.getElementById('pcPlanList');
-        if (list) list.innerHTML = _planButtonsHtml(planned, values);
+        if (list) list.innerHTML = _planButtonsHtml(planned, values,
+            (document.getElementById('pcDate') || {}).value || '',
+            (document.getElementById('pcLine') || {}).value || 'A-LINE');
     }
 
     function selectPcPlan(index) {
@@ -16117,8 +16175,43 @@ var ProdConditionsModule = (function() {
         const planned = _plannedProducts(date, line);
         const p = planned[index];
         if (!p) return;
-        _applyPlanSelection(planned, { carModel: p.carModel, partName: p.partName, planStartTime: p.startTime });
-        onPcPartChange();
+        const isNew = (document.getElementById('pcFormMode') || {}).value === 'new';
+        const current = _currentPlanSelection();
+        if (isNew && current.carModel === p.carModel && current.partName === p.partName && current.planStartTime === p.startTime) return;
+        const apply = () => {
+            _applyPlanSelection(planned, { carModel: p.carModel, partName: p.partName, planStartTime: p.startTime });
+            onPcPartChange();
+            _loadCsRecordIntoForm();
+        };
+        if (isNew && _csFormDirty) {
+            UIUtils.confirm('저장하지 않은 점검 입력이 있습니다. 다른 작업으로 바꾸면 지워집니다. 바꾸시겠습니까?', apply);
+            return;
+        }
+        apply();
+    }
+
+    let _csFormDirty = false;
+
+    function _formCsRecord() {
+        const sel = _currentPlanSelection();
+        const date = (document.getElementById('pcDate') || {}).value || '';
+        const line = (document.getElementById('pcLine') || {}).value || 'A-LINE';
+        return _findCsRecord(Storage.getAll(STORE) || [], _plannedProducts(date, line),
+            { date, line: _lineKey(line), ...sel });
+    }
+
+    // 새 등록 화면: 선택한 작업에 이미 기록이 있으면 이어서 작성하고, 없으면 빈 점검표를 연다.
+    function _loadCsRecordIntoForm() {
+        if ((document.getElementById('pcFormMode') || {}).value !== 'new') return;
+        const body = document.getElementById('pcCheckItemsBody');
+        const type = (document.getElementById('pcCsType') || {}).value;
+        if (!body || !type) return;
+        const record = _formCsRecord();
+        body.innerHTML = renderLineSpecificFields(type, { checkItems: _templateItems(type, record ? record.checkItems : []) });
+        const operator = document.getElementById('pcOperator');
+        if (operator) operator.value = (record && record.operator) || '';
+        _csFormDirty = false;
+        updateProgress();
     }
 
     function _planNoticeText(date, lineKey, planned) {
@@ -16151,6 +16244,7 @@ var ProdConditionsModule = (function() {
     function onPcDateChange() {
         _refreshPlanSelectors();
         _reloadCheckItemsWithCp();
+        _loadCsRecordIntoForm();
     }
 
     function onPcLineChange(line) {
@@ -16158,6 +16252,7 @@ var ProdConditionsModule = (function() {
         _refreshPlanSelectors();
         toggleLine(line);
         _reloadCheckItemsWithCp();
+        _loadCsRecordIntoForm();
     }
 
     function selectPcLine(line) {
@@ -16174,8 +16269,6 @@ var ProdConditionsModule = (function() {
     function fillForm(d = {}, { titleHtml = '', actionHtml = '' } = {}) {
         const selectedType = _templateKey(d);
         const selectedLine = _lineKey(d.line || (selectedType === 'B-LINE' ? 'B-LINE' : 'A-LINE'));
-        const items = _templateItems(selectedType, d.checkItems || []);
-        const sum = _summary(items);
         const formDate = d.date || UIUtils.today();
         const planned = _plannedProducts(formDate, selectedLine);
         const planNotice = _planNoticeText(formDate, selectedLine, planned);
@@ -16184,6 +16277,13 @@ var ProdConditionsModule = (function() {
             if (auto) d = { ...d, carModel: auto.carModel, partName: auto.partName, planStartTime: auto.startTime };
         }
         const planSel = _planSelection(planned, d);
+        const isNew = !d.id;
+        const record = isNew
+            ? _findCsRecord(Storage.getAll(STORE) || [], planned, { date: formDate, line: selectedLine, ...planSel })
+            : null;
+        if (record) d = { ...d, checkItems: record.checkItems, operator: record.operator };
+        const items = _templateItems(selectedType, d.checkItems || []);
+        _csFormDirty = false;
         // 항목명과 입력칸을 한 줄에 둔다.
         const field = 'margin:0;display:flex;align-items:center;gap:4px;min-width:0;';
         const label = 'font-size:10px;margin:0;white-space:nowrap;';
@@ -16208,7 +16308,8 @@ var ProdConditionsModule = (function() {
                     </div>
                     <div style="${field}flex:1 1 320px;">
                         <span class="form-label" style="${label}">생산계획</span>
-                        <div id="pcPlanList" style="display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0;">${_planButtonsHtml(planned, planSel)}</div>
+                        <div id="pcPlanList" style="display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0;">${_planButtonsHtml(planned, planSel, formDate, selectedLine)}</div>
+                        <input type="hidden" id="pcFormMode" value="${isNew ? 'new' : 'edit'}">
                         ${Object.entries(PLAN_HIDDEN_IDS).map(([key, id]) => `<input type="hidden" id="${id}" value="${_esc(planSel[key])}">`).join('')}
                     </div>
                     <div class="form-group" style="${field}flex:0 0 160px;">
@@ -16359,10 +16460,27 @@ var ProdConditionsModule = (function() {
         });
     }
 
-    async function addTemplatePhoto(input) {
+    function addTemplatePhoto(input) {
         const files = Array.from(input.files || []);
         input.value = '';
-        const list = input.closest('td')?.querySelector('.cs-tpl-photo-list');
+        return _uploadTemplatePhotos(files, input.closest('tr')?.querySelector('.cs-tpl-photo-list'));
+    }
+
+    // 행의 어느 칸에서든 캡처 이미지를 붙여넣으면 그 행의 점검 위치 사진으로 등록한다.
+    // 이미지가 없는 붙여넣기(글자)는 원래대로 둔다.
+    function pasteTemplatePhoto(event, row) {
+        const files = Array.from(event.clipboardData?.items || [])
+            .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+            .map(item => item.getAsFile())
+            .filter(Boolean);
+        // 엑셀처럼 글자와 이미지가 함께 복사된 경우, 입력칸에서는 글자를 붙인다.
+        const typing = event.target?.closest?.('input, textarea');
+        if (!files.length || (typing && event.clipboardData.getData('text/plain'))) return;
+        event.preventDefault();
+        return _uploadTemplatePhotos(files, row.querySelector('.cs-tpl-photo-list'));
+    }
+
+    async function _uploadTemplatePhotos(files, list) {
         if (!list || !files.length) return;
         if (!_isAdmin()) {
             UIUtils.toast('양식 사진 등록은 관리자만 가능합니다.', 'warning');
@@ -16416,7 +16534,7 @@ var ProdConditionsModule = (function() {
             groups[groups.length - 1].items.push(item);
         });
 
-        const innerGrid = 'grid-template-columns:1.4fr 1.8fr 1.5fr 1.6fr 72px';
+        const innerGrid = 'grid-template-columns:1.3fr 1.6fr 1.3fr 1.6fr 1.5fr';
         const PROC_W = '86px';
         const BORDER = '1px solid var(--border-color)';
         const HDR_BG = 'background:var(--bg-secondary)';
@@ -16432,8 +16550,8 @@ var ProdConditionsModule = (function() {
                         ${hasCp ? '<span style="font-size:9px;background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.3);border-radius:3px;padding:1px 4px;margin-left:4px;">CP</span>' : ''}
                     </div>
                     <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">기준서</div>
-                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">점검사항</div>
-                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);text-align:center;">점검시간</div>
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">작업 시작 점검</div>
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);">오후 작업 시작 점검</div>
                 </div>
             </div>`;
 
@@ -16445,27 +16563,32 @@ var ProdConditionsModule = (function() {
                     ? `<span style="font-size:9px;background:rgba(16,185,129,0.1);color:#059669;border:1px solid rgba(16,185,129,0.3);border-radius:3px;padding:1px 4px;margin-left:3px;">CP</span>`
                     : '';
                 const specText = cpSpec || item.spec || '';
-                const checkTimeVal = item.checkTime || '';
-                const ngBg = item.result === 'NG' ? 'background:rgba(239,68,68,0.04);' : '';
+                const ngBg = item.result === 'NG' || item.result2 === 'NG' ? 'background:rgba(239,68,68,0.04);' : '';
                 const topBorder = iIdx > 0 ? `border-top:${BORDER};` : '';
 
-                const input = item.type === 'check'
-                    ? `<div class="pc-check-group" data-id="${item.id}" data-result="${_esc(item.result)}"
-                            style="display:flex;gap:4px;align-items:center;">
-                           <button type="button"
-                                   class="btn btn-sm ${item.result === 'OK' ? 'btn-success' : 'btn-outline'}"
-                                   onclick="ProdConditionsModule.setCheck('${item.id}','OK')"
-                                   style="padding:2px 8px;font-size:10px;">OK</button>
-                           <button type="button"
-                                   class="btn btn-sm ${item.result === 'NG' ? 'btn-danger' : 'btn-outline'}"
-                                   onclick="ProdConditionsModule.setCheck('${item.id}','NG')"
-                                   style="padding:2px 8px;font-size:10px;">NG</button>
-                       </div>`
-                    : `<input type="text" class="form-input pc-value-input" data-id="${item.id}"
-                              value="${_esc(item.value)}"
-                              placeholder="입력"
-                              style="font-size:10px;padding:3px 6px;height:26px;width:100%;"
-                              oninput="ProdConditionsModule._onCsValueInput(this,'${item.id}')">`;
+                // 회차별 입력칸과 점검시간. round 1 은 기존 필드(value/result/checkTime)를 그대로 쓴다.
+                const roundCell = round => {
+                    const s = round === 2 ? '2' : '';
+                    const result = item['result' + s] || '';
+                    const time = item['checkTime' + s] || '';
+                    const input = item.type === 'check'
+                        ? `<div class="pc-check-group" data-id="${item.id}" data-round="${round}" data-result="${_esc(result)}"
+                                style="display:flex;gap:4px;align-items:center;">
+                               ${['OK', 'NG'].map(v => `<button type="button"
+                                       class="btn btn-sm ${result === v ? (v === 'OK' ? 'btn-success' : 'btn-danger') : 'btn-outline'}"
+                                       onclick="ProdConditionsModule.setCheck('${item.id}','${v}',${round})"
+                                       style="padding:2px 8px;font-size:10px;">${v}</button>`).join('')}
+                           </div>`
+                        : `<input type="text" class="form-input pc-value-input" data-id="${item.id}" data-round="${round}"
+                                  value="${_esc(item['value' + s] || '')}"
+                                  placeholder="입력"
+                                  style="font-size:10px;padding:3px 6px;height:26px;width:100%;"
+                                  oninput="ProdConditionsModule._onCsValueInput(this,'${item.id}',${round})">`;
+                    return `<div style="flex:1;min-width:0;">${input}</div>
+                            <div class="pc-checktime" data-id="${item.id}" data-round="${round}"
+                                 style="font-size:10px;font-family:monospace;min-width:34px;text-align:right;
+                                        color:${time ? 'var(--accent-blue)' : 'var(--text-muted)'};">${_esc(time || '—')}</div>`;
+                };
 
                 return `
                     <div class="pc-csheet-row"
@@ -16475,7 +16598,8 @@ var ProdConditionsModule = (function() {
                          data-process="${_esc(item.process)}"
                          data-item="${_esc(item.item)}"
                          data-spec="${_esc(item.spec)}"
-                         data-checktime="${_esc(checkTimeVal)}"
+                         data-checktime="${_esc(item.checkTime || '')}"
+                         data-checktime2="${_esc(item.checkTime2 || '')}"
                          style="display:grid;${innerGrid};align-items:stretch;${topBorder}${ngBg}">
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;flex-direction:column;justify-content:center;">
                             <div style="font-size:12px;font-weight:600;line-height:1.4;">${_esc(item.item)}${cpBadge}</div>
@@ -16488,13 +16612,10 @@ var ProdConditionsModule = (function() {
                         </div>
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;gap:6px;min-width:0;">
                             ${_csPhotoThumbs(item.photos)}
-                            <div style="flex:1;min-width:0;">${input}</div>
+                            ${roundCell(1)}
                         </div>
-                        <div class="pc-checktime" data-id="${item.id}"
-                             style="padding:5px 4px;text-align:center;font-size:10px;font-family:monospace;
-                                    display:flex;align-items:center;justify-content:center;
-                                    color:${checkTimeVal ? 'var(--accent-blue)' : 'var(--text-muted)'};">
-                            ${checkTimeVal || '—'}
+                        <div style="padding:5px 8px;display:flex;align-items:center;gap:6px;min-width:0;">
+                            ${roundCell(2)}
                         </div>
                     </div>`;
             }).join('');
@@ -16932,33 +17053,35 @@ var ProdConditionsModule = (function() {
         updateProgress();
     }
 
-    function setCheck(id, result) {
-        const group = document.querySelector(`.pc-check-group[data-id="${id}"]`);
+    function setCheck(id, result, round = 1) {
+        const group = document.querySelector(`.pc-check-group[data-id="${id}"][data-round="${round}"]`);
         if (!group) return;
         group.dataset.result = result;
         group.querySelectorAll('button').forEach(btn => {
             btn.className = `btn btn-sm ${btn.textContent.trim() === result ? (result === 'OK' ? 'btn-success' : 'btn-danger') : 'btn-outline'}`;
         });
         // 자동 점검시간 기록
-        _stampCheckTime(id);
+        _stampCheckTime(id, round);
+        _csFormDirty = true;
         updateProgress();
     }
 
-    function _onCsValueInput(inputEl, id) {
+    function _onCsValueInput(inputEl, id, round = 1) {
         if (inputEl && inputEl.value.trim()) {
-            _stampCheckTime(id);
+            _stampCheckTime(id, round);
         }
+        _csFormDirty = true;
         updateProgress();
     }
 
-    function _stampCheckTime(id) {
+    function _stampCheckTime(id, round = 1) {
         const now = new Date();
         const timeStr = now.getHours().toString().padStart(2,'0') + ':' + now.getMinutes().toString().padStart(2,'0');
         // data-checktime on row
         const row = document.querySelector(`.pc-csheet-row[data-id="${id}"]`);
-        if (row) row.dataset.checktime = timeStr;
+        if (row) row.dataset[round === 2 ? 'checktime2' : 'checktime'] = timeStr;
         // display cell
-        const cell = document.querySelector(`.pc-checktime[data-id="${id}"]`);
+        const cell = document.querySelector(`.pc-checktime[data-id="${id}"][data-round="${round}"]`);
         if (cell) {
             cell.textContent = timeStr;
             cell.style.color = 'var(--accent-blue)';
@@ -16977,18 +17100,21 @@ var ProdConditionsModule = (function() {
     function _collectCsheetItems() {
         return [...document.querySelectorAll('.pc-csheet-row')].map(row => {
             const id = row.dataset.id;
-            const type = row.dataset.type;
-            const group = row.querySelector('.pc-check-group');
+            const value = round => row.querySelector(`.pc-value-input[data-id="${id}"][data-round="${round}"]`)?.value.trim() || '';
+            const result = round => row.querySelector(`.pc-check-group[data-round="${round}"]`)?.dataset.result || '';
             return {
                 id,
                 section: row.dataset.section || '',
                 process: row.dataset.process || '',
                 item: row.dataset.item || '',
                 spec: row.dataset.spec || '',
-                type,
-                value: row.querySelector(`.pc-value-input[data-id="${id}"]`)?.value.trim() || '',
-                result: group?.dataset.result || '',
-                checkTime: row.dataset.checktime || ''
+                type: row.dataset.type,
+                value: value(1),
+                result: result(1),
+                checkTime: row.dataset.checktime || '',
+                value2: value(2),
+                result2: result(2),
+                checkTime2: row.dataset.checktime2 || ''
             };
         });
     }
@@ -17050,7 +17176,7 @@ var ProdConditionsModule = (function() {
             planStartTime: (document.getElementById('pcPlanStart') || {}).value || '',
             planEndTime: (document.getElementById('pcPlanEnd') || {}).value || '',
             planColor: (document.getElementById('pcPlanColor') || {}).value || '',
-            convSpeed: convItem ? convItem.value : '',
+            convSpeed: convItem ? (convItem.value || convItem.value2) : '',
             operator: document.getElementById('pcOperator').value.trim(),
             checkItems,
             updatedAt: new Date().toISOString()
@@ -17085,10 +17211,20 @@ var ProdConditionsModule = (function() {
         host.style.display = 'none';
     }
 
-    // 같은 일자·라인이라도 품목이 바뀌면 따로 기록할 수 있다.
-    function _isSameCsTarget(row, data) {
-        return row.date === data.date && _lineKey(row.line) === data.line &&
-            (row.carModel || '') === data.carModel && (row.partName || '') === data.partName;
+    // 이어 쓰기: 화면에서 비워 둔 값은 저장돼 있던 값을 지우지 않는다 (지우려면 상세/수정에서).
+    function _mergeCsRecord(saved, data) {
+        const byId = new Map((saved.checkItems || []).map(item => [item.id, item]));
+        const checkItems = data.checkItems.map(item => {
+            const prev = byId.get(item.id) || {};
+            const merged = { ...item };
+            ['', '2'].forEach(s => {
+                if (!item['value' + s] && !item['result' + s]) {
+                    ['value', 'result', 'checkTime'].forEach(k => { merged[k + s] = prev[k + s] || ''; });
+                }
+            });
+            return merged;
+        });
+        return { ...saved, ...data, checkItems, convSpeed: data.convSpeed || saved.convSpeed || '', operator: data.operator || saved.operator || '' };
     }
 
     async function saveNew() {
@@ -17097,14 +17233,12 @@ var ProdConditionsModule = (function() {
             UIUtils.toast('필수 항목을 입력하세요.', 'warning');
             return;
         }
-        const duplicate = (Storage.getAll(STORE) || []).find(row => !row._docKind && _isSameCsTarget(row, data));
-        if (duplicate) {
-            UIUtils.toast(`${data.date} ${PC_LINE_LABELS[data.line]} ${data.partName} 작업조건이 이미 등록되어 있습니다. 기존 기록을 수정하세요.`, 'warning');
-            return;
-        }
+        const existing = _findCsRecord(Storage.getAll(STORE) || [], _plannedProducts(data.date, data.line), data);
         try {
-            await Storage.add(STORE, data);
-            UIUtils.toast('작업조건이 등록되었습니다.', 'success');
+            if (existing) await Storage.update(STORE, existing.id, _mergeCsRecord(existing, data));
+            else await Storage.add(STORE, data);
+            _csFormDirty = false;
+            UIUtils.toast(existing ? '기존 작업조건 기록에 저장했습니다.' : '작업조건이 등록되었습니다.', 'success');
             // 폼 초기화 (날짜는 오늘로 유지, 나머지 리셋)
             const content = document.getElementById('pcTabContent');
             if (content) _renderCsFormView(content);
@@ -17128,7 +17262,9 @@ var ProdConditionsModule = (function() {
     async function saveEdit(id) {
         const data = collectData();
         const duplicate = (Storage.getAll(STORE) || []).find(row =>
-            !row._docKind && row.id !== id && _isSameCsTarget(row, data)
+            !row._docKind && row.id !== id && row.date === data.date && _lineKey(row.line) === data.line &&
+            (row.carModel || '') === data.carModel && (row.partName || '') === data.partName &&
+            (row.planStartTime || '') === data.planStartTime && (row.planColor || '') === data.planColor
         );
         if (duplicate) {
             UIUtils.toast(`${data.date} ${PC_LINE_LABELS[data.line]} ${data.partName} 작업조건이 이미 등록되어 있습니다.`, 'warning');
@@ -17148,10 +17284,10 @@ var ProdConditionsModule = (function() {
 
     function exportData() {
         const data = Storage.getAll(STORE).filter(d => !d._docKind);
-        const headers = ['일자', '양식', '차종', '품명', '컨베이어속도', '완료', '전체', 'NG', '작성자'];
+        const headers = ['일자', '양식', '차종', '품명', '컨베이어속도', '시작 점검', '오후 점검', '전체', 'NG', '작성자'];
         const rows = data.map(d => {
             const sum = _summary(d.checkItems || []);
-            return [d.date, _lineLabel(d), d.carModel, d.partName, d.convSpeed, sum.done, sum.total, sum.ng, d.operator];
+            return [d.date, _lineLabel(d), d.carModel, d.partName, d.convSpeed, sum.done, sum.done2, sum.total, sum.ng, d.operator];
         });
         Storage.exportToCSV(headers, rows, '공정조건기록');
     }
@@ -17559,7 +17695,7 @@ var ProdConditionsModule = (function() {
         const type = row[4] === 'check' ? 'check' : 'text';
         const linked = _csRowStdDocKeys(row[5], row[2], row[3]);
         return `
-            <tr class="cs-template-edit-row" data-section="${_esc(row[0] || '')}">
+            <tr class="cs-template-edit-row" onpaste="ProdConditionsModule.pasteTemplatePhoto(event,this)" data-section="${_esc(row[0] || '')}">
                 <td><input class="data-table-cell-input cs-tpl-process" value="${_esc(row[1] || '')}" placeholder="공정명"
                     onchange="ProdConditionsModule.refreshTemplateDocOptions(this.closest('tr'))"></td>
                 <td><input class="data-table-cell-input cs-tpl-item" value="${_esc(row[2] || '')}" placeholder="관리항목"></td>
@@ -17571,6 +17707,9 @@ var ProdConditionsModule = (function() {
                             ＋ 사진
                             <input type="file" accept="image/*" multiple style="display:none;" onchange="ProdConditionsModule.addTemplatePhoto(this)">
                         </label>
+                        <button type="button" class="btn btn-outline btn-sm" title="누른 뒤 Ctrl+V"
+                            onclick="this.focus();UIUtils.toast('Ctrl+V 로 캡처 이미지를 붙여넣으세요.', 'info')"
+                            style="white-space:nowrap;padding:4px 7px;border-style:dashed;">붙여넣기</button>
                     </div>
                 </td>
                 <td>
@@ -17613,6 +17752,7 @@ var ProdConditionsModule = (function() {
             `<div style="max-height:65vh;overflow:auto;">
                 <p style="margin:0 0 12px;color:var(--text-muted);font-size:0.82rem;">
                     공정 조건 C/S에 표시할 항목과 입력방식을 수정합니다. 위에서부터 입력 순서대로 표시됩니다.
+                    점검 위치 사진은 파일 선택 또는 캡처 후 해당 행에서 Ctrl+V 로 붙여넣습니다.
                 </p>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;
                             padding:10px 12px;border:1px solid rgba(37,99,235,0.25);border-radius:8px;
@@ -18149,6 +18289,7 @@ var ProdConditionsModule = (function() {
         selectPcPlan,
         openCsPhoto,
         addTemplatePhoto,
+        pasteTemplatePhoto,
         addTemplateDoc,
         refreshTemplateDocOptions,
         onPcPartChange,
