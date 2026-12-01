@@ -28586,10 +28586,7 @@ var ProdQualityModule = (function() {
     // 품목별 기준이 발행/기록 이후 바뀌었는지 비교 — 같은 항목(key/label)의 현재 기준과 저장 기준이 다르면 목록으로 돌려준다.
     // 저장 기준이 비어 있는 옛 기록은 표시 단계에서 현재 기준으로 보완되므로 '변경'으로 보지 않는다.
     function _detectSpecChanges(issue, record) {
-        const cur = _productSpecItems(issue.carModel || '', issue.partName || '', issue.color || '', {
-            fallbackToMaster: false,
-            paintProcess: issue.line || ''
-        });
+        const cur = _specItemsForIssue(issue);
         if (!cur.length) return [];
         const norm = v => String(v || '').replace(/\s+/g, ' ').trim();
         const findCur = it => cur.find(c =>
@@ -28608,15 +28605,18 @@ var ProdQualityModule = (function() {
             seen.add(id);
             changes.push({ key: it.key, label: it.label || it.key, oldSpec, newSpec });
         });
-        scan(_measureItemsForIssue(issue), 'issue');
+        scan(issue.items, 'issue');
         scan(record && record.items, 'record');
 
         // 관리항목 구성 변경(추가/삭제) — DATA 입력 대상인 측정 항목(색차·광택·도막)만 비교
         const curMeasure = cur.filter(c => _measureGroupOfItem(c));
-        const issueMeasure = _measureItemsForIssue(issue);
+        const issueMeasure = _normalizeQualityItems(_stripUnspecifiedColorGloss(issue.items || []))
+            .filter(it => _measureGroupOfItem(it));
         const sameItem = (a, b) =>
             (a.key && String(b.key || '').toLowerCase() === String(a.key).toLowerCase()) ||
             (a.label && String(b.label || '').trim() === String(a.label).trim());
+        // 발행 문서에 저장된 항목이 없으면 비교 대상이 없으므로 추가/삭제로 보지 않는다.
+        if (!(issue.items || []).length) return changes;
         curMeasure.forEach(c => {
             if (issueMeasure.some(it => sameItem(it, c))) return;
             changes.push({ key: c.key, label: c.label || c.key, oldSpec: '(없음)', newSpec: '항목 추가 ' + (norm(_composeRangeSpec(c) || c.spec) || '') });
@@ -28629,10 +28629,7 @@ var ProdQualityModule = (function() {
     }
 
     async function _applySpecChanges(issue, record) {
-        const cur = _productSpecItems(issue.carModel || '', issue.partName || '', issue.color || '', {
-            fallbackToMaster: false,
-            paintProcess: issue.line || ''
-        });
+        const cur = _specItemsForIssue(issue);
         const findCur = it => cur.find(c =>
             (it.key && String(c.key || '').toLowerCase() === String(it.key).toLowerCase()) ||
             (it.label && String(c.label || '').trim() === String(it.label).trim()));
@@ -29615,14 +29612,15 @@ var ProdQualityModule = (function() {
         const line = d.line || '';
         if (!car || !part) return [];
         const product = _findProductForQuality(car, part, d.color || '');
-        const resolvedColor = product && line
-            ? (_resolveProductColor(product, line) || _resolveIssueColor(car, part, d.color || ''))
-            : _resolveIssueColor(car, part, d.color || '');
+        // 차수 제품(예: P702 Lens 1차 BK / 2차 CLEAR)은 작업 컬러의 차수 기준만 쓴다.
+        const stageColor = product && line ? _stageColorFor(product, line, d.color || '') : '';
+        const resolvedColor = _issueColorFor(product, line, d.color || '', car, part);
         const fallbackColors = _fallbackColorsForProduct(product, [d.color, resolvedColor]);
         return _stripUnspecifiedColorGloss(_productSpecItems(car, part, resolvedColor, {
             fallbackToMaster: false,
             paintProcess: line,
-            fallbackColors
+            fallbackColors,
+            strictColor: !!stageColor
         }).filter(item => item && item.selected !== false));
     }
 
