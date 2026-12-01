@@ -1340,10 +1340,12 @@ var ProdStandardsModule = (function() {
         });
     }
 
+    let _processStandardMenuLayoutPromise = null;
+
     function _ensureProcessStandardMenuLayout() {
-        if (_processStandardMenuLayoutLoaded) return;
+        if (_processStandardMenuLayoutLoaded) return _processStandardMenuLayoutPromise || Promise.resolve();
         _processStandardMenuLayoutLoaded = true;
-        Promise.all([
+        return _processStandardMenuLayoutPromise = Promise.all([
             Storage.getConfigDoc(PROCESS_STANDARD_MENU_LAYOUT_DOC_KEY),
             Storage.getConfigValue(PROCESS_STANDARD_MENU_LAYOUT_KEY),
             Storage.getConfigValue(CUSTOM_STD_DEFS_KEY),
@@ -2889,6 +2891,53 @@ var ProdStandardsModule = (function() {
             console.error('[ProdStandards] PDF view failed:', e);
             const box = document.getElementById(viewBoxId);
             if (box) box.innerHTML = `<div style="color:#b91c1c;font-size:.85rem;">PDF를 표시하지 못했습니다. (${_esc((e && e.message) || e)})</div>`;
+        }
+    }
+
+    // 다른 화면(공정 조건 C/S)에서 연결할 수 있는 기준서를 해당 라인의 세부공정별로 돌려준다.
+    // 화면을 벗어나지 않고 보여줄 수 있는 것(이미지·WEB·DB 기준서, 건조·로봇 기준서)만 담는다.
+    async function loadViewableStandards(process) {
+        await _ensureProcessStandardMenuLayout();
+        const viewable = std => ['custom-upload', 'custom-web', 'custom-db'].includes(std.linkKind)
+            || (std.linkKind === 'page' && ['drying-std', 'robot-pg-std'].includes(std.linkTarget));
+        const pick = list => (list || []).filter(viewable)
+            .map(std => ({ linkKind: std.linkKind, linkTarget: std.linkTarget, label: std.label }));
+        const group = (_processStandardLayout() || []).find(g => g.process === process);
+        const groups = ((group && group.stations) || []).map(st => ({ station: st.station, items: pick(st.standards) }));
+        groups.push({
+            station: '도장 공통',
+            items: pick(_processStandardCatalog().filter(std => _paintCommonStandards.includes(std.templateId)))
+        });
+        return groups.filter(g => g.items.length);
+    }
+
+    // 입력 중인 창을 닫지 않도록 보조 창(child modal)에 기준서를 보여준다.
+    async function showStandardOverForm(kind, target) {
+        await _ensureProcessStandardMenuLayout();
+        const def = _customStdDefs.find(d => d.id === target);
+        if (!def) { UIUtils.toast('연결한 기준서를 찾을 수 없습니다. 양식에서 다시 연결하세요.', 'error'); return; }
+        const empty = text => `<div style="min-height:200px;display:flex;align-items:center;justify-content:center;color:#94a3b8;">${text}</div>`;
+        const show = body => UIUtils.openChildModal({ title: _esc(def.title), body, size: 'xxl' });
+        try {
+            if (kind === 'custom-web') {
+                const content = await Storage.getConfigValue('custom_std_content_' + target);
+                show(Array.isArray(content) && content.length ? _buildWebStdViewerHtml(content) : empty('아직 내용이 없습니다.'));
+            } else if (kind === 'custom-db') {
+                const q = def.dbQuery || {};
+                const table = _webStdBuildDbTable(q.source, q.fields || [], q.keyword, q.groupBy, q.excludes);
+                show(table && table.rows.length ? _buildDbGroupedTableHtml(table) : empty('조회된 데이터가 없습니다.'));
+            } else {
+                const files = await _loadCustomStdFiles(target);
+                const pages = files.length > 1 || (files.length && _isPdfDataUrl(files[0].dataUrl))
+                    ? await _customStdFilesToPages(files, CUSTOM_STD_VIEW_PX)
+                    : files.map(f => f.dataUrl);
+                show(pages.length
+                    ? pages.map(src => `<img src="${src}" alt="${_esc(def.title)}" style="display:block;width:100%;height:auto;margin:0 auto 10px;">`).join('')
+                    : empty('등록된 이미지가 없습니다.'));
+            }
+        } catch (e) {
+            console.error('[ProdStandards] standard view failed:', e);
+            UIUtils.toast('기준서를 표시하지 못했습니다.', 'error');
         }
     }
 
@@ -15416,6 +15465,8 @@ th, td { border:1px solid #555; padding:3px 4px; vertical-align:middle; word-bre
         _deleteFromStdList,
         _removeProcessStandardByTemplate,
         getProcessStandardCatalog,
+        loadViewableStandards,
+        showStandardOverForm,
         _removeCommonProcessStandardMenuItem,
         _removeProcessStandardMenuItem,
         _resetProcessStandardMenuLayout,
@@ -15802,7 +15853,8 @@ var ProdConditionsModule = (function() {
                 `Robot #${robotNo}`,
                 row[2],
                 row[3],
-                row[4]
+                row[4],
+                row[5]
             ])
         );
         normalized.splice(insertAfter + 1, 0, ...copies);
@@ -15831,6 +15883,7 @@ var ProdConditionsModule = (function() {
                 item:      row[2],
                 spec:      row[3],
                 type:      row[4],
+                docs:      row[5],
                 value:     prev.value     || '',
                 result:    prev.result    || '',
                 checkTime: prev.checkTime || ''
@@ -15947,7 +16000,9 @@ var ProdConditionsModule = (function() {
                     <td>${data.length - i}</td>
                     <td>${_esc(d.date)}</td>
                     <td><span class="badge ${d.line === 'A-LINE' ? 'badge-info' : 'badge-warning'}">${_esc(_lineLabel(d))}</span></td>
-                    <td style="font-weight:600;">${_esc(d.carModel || '-')} / ${_esc(d.partName || '-')}</td>
+                    <td style="font-weight:600;">${_esc(d.carModel || '-')} / ${_esc(d.partName || '-')}${d.planStartTime
+                        ? `<div style="font-size:11px;font-weight:500;color:var(--text-muted);">${_esc(_planTimeText(d.planStartTime, d.planEndTime))}${d.planColor ? ' · ' + _esc(d.planColor) : ''}</div>`
+                        : ''}</td>
                     <td>${_esc(d.convSpeed || '-')}</td>
                     <td style="font-size:12px;max-width:300px;">
                         <span style="font-weight:700;color:var(--accent-blue);">${sum.done}</span> / ${sum.total || 0} 완료
@@ -15976,7 +16031,8 @@ var ProdConditionsModule = (function() {
         });
         return [...bySlot.values()]
             .filter(p => !p.isTest && p.planType !== 'TEST' && (p.carModel || p.partName))
-            .map(p => ({ carModel: p.carModel || '', partName: p.partName || '', startTime: String(p.startTime || p.slot || ''), endTime: String(p.endTime || '') }));
+            .map(p => ({ carModel: p.carModel || '', partName: p.partName || '', color: p.color || '', startTime: String(p.startTime || p.slot || ''), endTime: String(p.endTime || '') }))
+            .sort((a, b) => a.startTime.localeCompare(b.startTime));
     }
 
     // 기본으로 채울 계획: 오늘이면 지금 가동 중 → 직전에 시작한 것 → 첫 계획 순.
@@ -15995,14 +16051,72 @@ var ProdConditionsModule = (function() {
         return running[running.length - 1] || started[started.length - 1] || sorted[0];
     }
 
-    // 저장된 기록을 수정할 때는 계획이 바뀌었어도 기존 값이 사라지지 않게 keep 으로 남긴다.
-    function _planOptionsHtml(values, selected, keep, placeholder) {
-        const list = [...new Set(values.filter(Boolean))].sort();
-        const extra = keep && !list.includes(keep)
-            ? `<option value="${_esc(keep)}" ${selected === keep ? 'selected' : ''}>${_esc(keep)} (계획 외)</option>`
+    function _planTimeText(startTime, endTime) {
+        return endTime ? `${startTime} ~ ${endTime}` : String(startTime || '');
+    }
+
+    // 선택값에 해당하는 계획의 위치. 같은 품목이 여러 번 있으면 시작시각까지 맞아야 하고,
+    // 어느 것인지 특정할 수 없으면 -1.
+    function _planIndex(planned, sel) {
+        const same = planned
+            .map((p, i) => i)
+            .filter(i => planned[i].carModel === (sel.carModel || '') && planned[i].partName === (sel.partName || ''));
+        const timed = same.find(i => planned[i].startTime === sel.planStartTime);
+        if (timed !== undefined) return timed;
+        return same.length === 1 ? same[0] : -1;
+    }
+
+    // 선택 상태를 담는 hidden 값. 계획을 특정하면 그 계획의 최신 시간·컬러를 쓰고,
+    // 특정하지 못하면 저장돼 있던 값을 그대로 둔다.
+    function _planSelection(planned, sel) {
+        const plan = planned[_planIndex(planned, sel)];
+        return plan
+            ? { carModel: plan.carModel, partName: plan.partName, planStartTime: plan.startTime, planEndTime: plan.endTime, planColor: plan.color }
+            : { carModel: sel.carModel || '', partName: sel.partName || '', planStartTime: sel.planStartTime || '', planEndTime: sel.planEndTime || '', planColor: sel.planColor || '' };
+    }
+
+    const PLAN_HIDDEN_IDS = { carModel: 'pcCarModel', partName: 'pcPartName', planStartTime: 'pcPlanStart', planEndTime: 'pcPlanEnd', planColor: 'pcPlanColor' };
+
+    // 생산계획을 시간 순서대로 보여주고 하나를 고른다.
+    // 저장된 기록의 품목이 계획에서 빠졌어도 값이 사라지지 않게 '계획 외'로 남긴다.
+    function _planButtonsHtml(planned, sel) {
+        const selected = _planIndex(planned, sel);
+        const buttons = planned.map((p, i) => `<button type="button" data-pc-plan="${i}"
+                class="btn btn-sm ${i === selected ? 'btn-primary' : 'btn-outline'}"
+                onclick="ProdConditionsModule.selectPcPlan(${i})"
+                style="font-size:11px;padding:4px 12px;white-space:nowrap;">
+                <strong>${i + 1}. ${_esc(_planTimeText(p.startTime, p.endTime))}</strong>&nbsp;&nbsp;${_esc([p.carModel, p.partName, p.color].filter(Boolean).join(' · '))}</button>`).join('');
+        const inPlan = planned.some(p => p.carModel === (sel.carModel || '') && p.partName === (sel.partName || ''));
+        const extra = !inPlan && (sel.carModel || sel.partName)
+            ? `<span class="btn btn-sm btn-primary" style="font-size:11px;padding:4px 12px;cursor:default;">${_esc([sel.carModel, sel.partName].filter(Boolean).join(' · '))} (계획 외)</span>`
             : '';
-        return `<option value="">${placeholder}</option>` + extra +
-            list.map(v => `<option value="${_esc(v)}" ${selected === v ? 'selected' : ''}>${_esc(v)}</option>`).join('');
+        return buttons + extra;
+    }
+
+    function _currentPlanSelection() {
+        const sel = {};
+        Object.entries(PLAN_HIDDEN_IDS).forEach(([key, id]) => { sel[key] = (document.getElementById(id) || {}).value || ''; });
+        return sel;
+    }
+
+    function _applyPlanSelection(planned, sel) {
+        const values = _planSelection(planned, sel);
+        Object.entries(PLAN_HIDDEN_IDS).forEach(([key, id]) => {
+            const el = document.getElementById(id);
+            if (el) el.value = values[key];
+        });
+        const list = document.getElementById('pcPlanList');
+        if (list) list.innerHTML = _planButtonsHtml(planned, values);
+    }
+
+    function selectPcPlan(index) {
+        const date = (document.getElementById('pcDate') || {}).value || '';
+        const line = (document.getElementById('pcLine') || {}).value || 'A-LINE';
+        const planned = _plannedProducts(date, line);
+        const p = planned[index];
+        if (!p) return;
+        _applyPlanSelection(planned, { carModel: p.carModel, partName: p.partName, planStartTime: p.startTime });
+        onPcPartChange();
     }
 
     function _planNoticeText(date, lineKey, planned) {
@@ -16010,23 +16124,21 @@ var ProdConditionsModule = (function() {
         if (typeof Storage.isStoreReady === 'function' && !Storage.isStoreReady(DB.STORES.PRODUCTION_PLANS)) {
             return '생산계획을 불러오는 중입니다. 잠시 후 기록일자를 다시 선택하세요.';
         }
-        return `${date || '선택한 날짜'} ${PC_LINE_LABELS[_lineKey(lineKey)]} 생산계획이 없어 선택할 차종·품명이 없습니다.`;
+        return `${date || '선택한 날짜'} ${PC_LINE_LABELS[_lineKey(lineKey)]} 생산계획이 없어 선택할 작업이 없습니다.`;
     }
 
-    // 기록일자·라인이 바뀌면 차종/품명 목록을 다시 만들고 해당 계획을 채운다. 계획에 없는 선택값은 해제한다.
+    // 기록일자·라인이 바뀌면 계획 목록을 다시 만들고 해당 계획을 채운다. 계획에 없는 선택값은 해제한다.
     function _refreshPlanSelectors() {
-        const carSel = document.getElementById('pcCarModel');
-        const partSel = document.getElementById('pcPartName');
-        if (!carSel || !partSel) return;
+        if (!document.getElementById('pcPlanList')) return;
         const date = (document.getElementById('pcDate') || {}).value || '';
         const line = (document.getElementById('pcLine') || {}).value || 'A-LINE';
         const planned = _plannedProducts(date, line);
         const auto = _currentPlan(date, planned);
-        const car = auto ? auto.carModel : (planned.some(p => p.carModel === carSel.value) ? carSel.value : '');
-        const inCar = planned.filter(p => !car || p.carModel === car);
-        const part = auto ? auto.partName : (inCar.some(p => p.partName === partSel.value) ? partSel.value : '');
-        carSel.innerHTML = _planOptionsHtml(planned.map(p => p.carModel), car, '', '-- 차종 --');
-        partSel.innerHTML = _planOptionsHtml(inCar.map(p => p.partName), part, '', '-- 품명 --');
+        let sel = auto
+            ? { carModel: auto.carModel, partName: auto.partName, planStartTime: auto.startTime }
+            : _currentPlanSelection();
+        if (!planned.some(p => p.carModel === sel.carModel && p.partName === sel.partName)) sel = {};
+        _applyPlanSelection(planned, sel);
         const notice = document.getElementById('pcPlanNotice');
         if (notice) {
             notice.textContent = _planNoticeText(date, line, planned);
@@ -16056,7 +16168,8 @@ var ProdConditionsModule = (function() {
         onPcLineChange(line);
     }
 
-    function fillForm(d = {}) {
+    // titleHtml·actionHtml 은 등록 화면의 제목과 닫기 버튼으로, 입력부와 같은 줄에 놓는다.
+    function fillForm(d = {}, { titleHtml = '', actionHtml = '' } = {}) {
         const selectedType = _templateKey(d);
         const selectedLine = _lineKey(d.line || (selectedType === 'B-LINE' ? 'B-LINE' : 'A-LINE'));
         const items = _templateItems(selectedType, d.checkItems || []);
@@ -16066,8 +16179,9 @@ var ProdConditionsModule = (function() {
         const planNotice = _planNoticeText(formDate, selectedLine, planned);
         if (!d.id && !d.carModel && !d.partName) {
             const auto = _currentPlan(formDate, planned);
-            if (auto) d = { ...d, carModel: auto.carModel, partName: auto.partName };
+            if (auto) d = { ...d, carModel: auto.carModel, partName: auto.partName, planStartTime: auto.startTime };
         }
+        const planSel = _planSelection(planned, d);
         // 항목명과 입력칸을 한 줄에 둔다.
         const field = 'margin:0;display:flex;align-items:center;gap:4px;min-width:0;';
         const label = 'font-size:10px;margin:0;white-space:nowrap;';
@@ -16077,7 +16191,8 @@ var ProdConditionsModule = (function() {
             <div style="max-height: 74vh; overflow-y: auto; padding-right: 10px; font-size:11px;">
                 <input type="hidden" id="pcCsType" value="${_esc(selectedType)}">
                 <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:6px;">
-                    <div class="form-group" style="${field}flex:1 1 150px;">
+                    ${titleHtml}
+                    <div class="form-group" style="${field}flex:0 0 190px;">
                         <label class="form-label" style="${label}">기록일자 <span style="color:var(--accent-red)">*</span></label>
                         <input type="date" class="form-input" id="pcDate" style="${control}" value="${_esc(formDate)}" onchange="ProdConditionsModule.onPcDateChange()">
                     </div>
@@ -16089,19 +16204,12 @@ var ProdConditionsModule = (function() {
                                 onclick="ProdConditionsModule.selectPcLine('${key}')"
                                 style="height:30px;font-size:11px;padding:3px 12px;white-space:nowrap;">${text}</button>`).join('')}
                     </div>
-                    <div class="form-group" style="${field}flex:1 1 150px;">
-                        <label class="form-label" style="${label}">차종</label>
-                        <select class="form-select" id="pcCarModel" style="${control}" onchange="ProdConditionsModule.onPcCarChange()">
-                            ${_planOptionsHtml(planned.map(p => p.carModel), d.carModel || '', d.carModel || '', '-- 차종 --')}
-                        </select>
+                    <div style="${field}flex:1 1 320px;">
+                        <span class="form-label" style="${label}">생산계획</span>
+                        <div id="pcPlanList" style="display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0;">${_planButtonsHtml(planned, planSel)}</div>
+                        ${Object.entries(PLAN_HIDDEN_IDS).map(([key, id]) => `<input type="hidden" id="${id}" value="${_esc(planSel[key])}">`).join('')}
                     </div>
-                    <div class="form-group" style="${field}flex:2 1 220px;">
-                        <label class="form-label" style="${label}">품명</label>
-                        <select class="form-select" id="pcPartName" style="${control}" onchange="ProdConditionsModule.onPcPartChange()">
-                            ${_planOptionsHtml(planned.filter(p => !d.carModel || p.carModel === d.carModel).map(p => p.partName), d.partName || '', d.partName || '', '-- 품명 --')}
-                        </select>
-                    </div>
-                    <div class="form-group" style="${field}flex:1 1 130px;">
+                    <div class="form-group" style="${field}flex:0 0 160px;">
                         <label class="form-label" style="${label}">작성자</label>
                         <select class="form-select" id="pcOperator" style="${control}">
                             <option value="">-- 작성자 --</option>
@@ -16111,6 +16219,7 @@ var ProdConditionsModule = (function() {
                             })()}
                         </select>
                     </div>
+                    ${actionHtml}
                 </div>
                 <div id="pcPlanNotice" style="font-size:10px;font-weight:700;color:var(--accent-red);margin:0 0 4px;${planNotice ? '' : 'display:none;'}">${_esc(planNotice)}</div>
 
@@ -16134,13 +16243,95 @@ var ProdConditionsModule = (function() {
         return Object.keys(CS_STD_DOCS).filter(key => list.some(t => CS_STD_DOCS[key].match.test(t)));
     }
 
+    // 양식에서 직접 연결한 기준서(docs)가 있으면 그것을 쓰고(빈 배열 = 연결 없음),
+    // 아직 지정하지 않은 항목은 문구로 판별한다.
+    function _csRowStdDocKeys(docs, ...texts) {
+        return Array.isArray(docs)
+            ? docs.filter(key => CS_STD_DOCS[key] || String(key).startsWith('std|'))
+            : _csStdDocKeys(...texts);
+    }
+
     function _csStdDocButtons(keys) {
-        return keys.map(key => `<button type="button" class="btn btn-sm btn-outline" title="새 창으로 보기"
-                    onclick="ProdConditionsModule.openStdDoc('${key}')" style="padding:1px 6px;font-size:9px;">
-                    <span class="material-symbols-outlined" style="font-size:11px;vertical-align:middle;">open_in_new</span> ${CS_STD_DOCS[key].label}</button>`).join('');
+        return keys.map(key => `<button type="button" class="btn btn-sm btn-outline" title="기준서 보기"
+                    data-doc="${_esc(key)}" onclick="ProdConditionsModule.openStdDoc(this.dataset.doc)" style="padding:1px 6px;font-size:9px;">
+                    <span class="material-symbols-outlined" style="font-size:11px;vertical-align:middle;">open_in_new</span> ${_esc(_csStdDocLabel(key))}</button>`).join('');
+    }
+
+    // 연결 값: 시스템 기준서는 'conveyor' 등, 제조 관리 표준의 기준서는 'std|종류|대상|이름'.
+    function _csStdDocLabel(key) {
+        return CS_STD_DOCS[key] ? CS_STD_DOCS[key].label : String(key).split('|').slice(3).join('|');
+    }
+
+    function _csStdDocValue(std) {
+        if (std.linkTarget === 'drying-std') return 'drying';
+        if (std.linkTarget === 'robot-pg-std') return 'robot';
+        return `std|${std.linkKind}|${std.linkTarget}|${std.label}`;
+    }
+
+    // C/S 공정명에 대응하는 제조 관리 표준의 세부공정 (이름이 서로 달라 별칭으로 맞춘다)
+    function _csStationMatches(process, station) {
+        const p = String(process || '').replace(/\s+/g, '').toLowerCase();
+        const st = String(station || '').replace(/\s+/g, '');
+        if (!p) return false;
+        const rules = [
+            [/언로|언도/, /언로딩/], [/로딩/, /^로딩/], [/세척|ipa/, /세척/], [/제전|ion/, /제전/],
+            [/배합|mix/, /배합/], [/공급|supply/, /공급/], [/건조|oven|^ir|uv|셋팅|cure|flash/, /건조/],
+            [/robot|booth|스프레이/, /스프레이/]
+        ];
+        const rule = rules.find(([from]) => from.test(p));
+        return rule ? rule[1].test(st) : p === st.toLowerCase();
+    }
+
+    // 공정에 맞는 세부공정을 ★ 로 표시해 맨 위에 둔다. 나머지도 고를 수 있다.
+    function _csStdDocOptionsHtml(catalog, process) {
+        const groups = catalog.map(g => ({ ...g, match: _csStationMatches(process, g.station) }))
+            .sort((a, b) => Number(b.match) - Number(a.match));
+        const option = (value, label) => `<option value="${_esc(value)}">${_esc(label)}</option>`;
+        return '<option value="">＋ 기준서 선택</option>' +
+            groups.map(g => `<optgroup label="${_esc((g.match ? '★ ' : '') + g.station)}">${g.items.map(std => option(_csStdDocValue(std), std.label)).join('')}</optgroup>`).join('') +
+            `<optgroup label="시스템 기준서">${Object.entries(CS_STD_DOCS).map(([key, doc]) => option(key, doc.label)).join('')}</optgroup>`;
+    }
+
+    let _csStdCatalog = [];
+
+    function _csDocChipHtml(key) {
+        return `<span class="cs-tpl-doc" data-doc="${_esc(key)}"
+                    style="display:inline-flex;align-items:center;gap:4px;font-size:0.72rem;background:rgba(37,99,235,.08);border:1px solid rgba(37,99,235,.25);border-radius:10px;padding:1px 4px 1px 8px;">
+                    ${_esc(_csStdDocLabel(key))}
+                    <button type="button" title="연결 해제" onclick="this.parentElement.remove()"
+                        style="border:0;background:none;color:#dc2626;cursor:pointer;font-weight:800;padding:0 3px;">×</button>
+                </span>`;
+    }
+
+    function refreshTemplateDocOptions(row) {
+        const select = row && row.querySelector('.cs-tpl-doc-select');
+        if (select) select.innerHTML = _csStdDocOptionsHtml(_csStdCatalog, row.querySelector('.cs-tpl-process')?.value || '');
+    }
+
+    function addTemplateDoc(select) {
+        const key = select.value;
+        select.value = '';
+        const list = select.closest('td')?.querySelector('.cs-tpl-doc-list');
+        if (!key || !list || [...list.querySelectorAll('.cs-tpl-doc')].some(el => el.dataset.doc === key)) return;
+        list.insertAdjacentHTML('beforeend', _csDocChipHtml(key));
+    }
+
+    async function _loadTemplateDocOptions(csType) {
+        try {
+            _csStdCatalog = await ProdStandardsModule.loadViewableStandards(csType === 'B-LINE' ? '도장(B)' : '도장(A)');
+        } catch (e) {
+            console.error('[ProdConditions] standard list load failed:', e);
+            UIUtils.toast('제조 관리 표준의 기준서 목록을 불러오지 못했습니다.', 'error');
+        }
+        document.querySelectorAll('#csTemplateEditorRows .cs-template-edit-row').forEach(refreshTemplateDocOptions);
     }
 
     function openStdDoc(key) {
+        if (String(key).startsWith('std|')) {
+            const [, kind, target] = String(key).split('|');
+            ProdStandardsModule.showStandardOverForm(kind, target);
+            return;
+        }
         const line = _lineKey((document.getElementById('pcLine') || {}).value) === 'B-LINE' ? 'B' : 'A';
         if (key === 'conveyor') ProdEquipmentModule.openConveyorStdViewer();
         else if (key === 'drying') DryingStdModule.openViewer(line);
@@ -16173,15 +16364,15 @@ var ProdConditionsModule = (function() {
         // 헤더
         const header = `
             <div style="display:flex;${HDR_BG};border:${BORDER};border-radius:6px 6px 0 0;overflow:hidden;margin-bottom:0;">
-                <div style="width:${PROC_W};flex-shrink:0;padding:5px 8px;font-size:10px;font-weight:700;
+                <div style="width:${PROC_W};flex-shrink:0;padding:5px 8px;font-size:13px;font-weight:700;
                             color:var(--text-muted);border-right:${BORDER};display:flex;align-items:center;justify-content:center;">공정명</div>
                 <div style="flex:1;display:grid;${innerGrid};">
-                    <div style="padding:5px 8px;font-size:10px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">관리항목</div>
-                    <div style="padding:5px 8px;font-size:10px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">관리기준
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">관리항목</div>
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">관리기준
                         ${hasCp ? '<span style="font-size:9px;background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.3);border-radius:3px;padding:1px 4px;margin-left:4px;">CP</span>' : ''}
                     </div>
-                    <div style="padding:5px 8px;font-size:10px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">점검사항</div>
-                    <div style="padding:5px 8px;font-size:10px;font-weight:700;color:var(--text-muted);text-align:center;">점검시간</div>
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);border-right:${BORDER};">점검사항</div>
+                    <div style="padding:5px 8px;font-size:13px;font-weight:700;color:var(--text-muted);text-align:center;">점검시간</div>
                 </div>
             </div>`;
 
@@ -16226,11 +16417,11 @@ var ProdConditionsModule = (function() {
                          data-checktime="${_esc(checkTimeVal)}"
                          style="display:grid;${innerGrid};align-items:stretch;${topBorder}${ngBg}">
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;flex-direction:column;justify-content:center;">
-                            <div style="font-size:11px;font-weight:600;line-height:1.4;">${_esc(item.item)}${cpBadge}</div>
+                            <div style="font-size:12px;font-weight:600;line-height:1.4;">${_esc(item.item)}${cpBadge}</div>
                         </div>
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
-                            <div style="font-size:10px;color:var(--text-secondary);line-height:1.4;">${_esc(specText)}</div>
-                            ${_csStdDocButtons(_csStdDocKeys(item.item, item.spec, specText))}
+                            <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">${_esc(specText)}</div>
+                            ${_csStdDocButtons(_csRowStdDocKeys(item.docs, item.item, item.spec, specText))}
                         </div>
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;">
                             ${input}
@@ -16253,7 +16444,7 @@ var ProdConditionsModule = (function() {
                                 background:rgba(37,99,235,0.04);
                                 display:flex;align-items:center;justify-content:center;
                                 padding:6px 4px;text-align:center;">
-                        <span style="font-size:11px;font-weight:700;color:var(--accent-blue);line-height:1.4;
+                        <span style="font-size:12px;font-weight:700;color:var(--accent-blue);line-height:1.4;
                                      writing-mode:horizontal-tb;">${_esc(group.process)}</span>
                     </div>
                     <div style="flex:1;">${innerRows}</div>
@@ -16624,11 +16815,7 @@ var ProdConditionsModule = (function() {
             container.innerHTML = '';
         } else if (prods.length === 1) {
             _fillProduct(prods[0]);
-            onPcCarChange();
-            setTimeout(() => {
-                const partEl = document.getElementById('pcPartName');
-                if (partEl) { partEl.value = prods[0].partName; _reloadCheckItemsWithCp(); }
-            }, 50);
+            _reloadCheckItemsWithCp();
             container.innerHTML = `
                 <span style="font-size:0.78rem;color:#15803d;font-weight:600;">
                     ✓ ${_esc(prods[0].carModel || '')} / ${_esc(prods[0].partName)} 적용됨
@@ -16742,27 +16929,6 @@ var ProdConditionsModule = (function() {
         });
     }
 
-    function onPcCarChange() {
-        const carSel = document.getElementById('pcCarModel');
-        const partSel = document.getElementById('pcPartName');
-        if (!carSel || !partSel) return;
-        const selectedCar = carSel.value;
-        const planned = _plannedProducts(
-            (document.getElementById('pcDate') || {}).value || '',
-            (document.getElementById('pcLine') || {}).value || 'A-LINE'
-        );
-        partSel.innerHTML = _planOptionsHtml(
-            planned.filter(p => !selectedCar || p.carModel === selectedCar).map(p => p.partName),
-            '', '', '-- 품명 선택 --'
-        );
-        const display = document.getElementById('pcCsTypeDisplay');
-        if (display) {
-            display.textContent = '* 품명을 선택하세요';
-            display.style.color = 'var(--text-muted)';
-        }
-        _reloadCheckItemsWithCp();
-    }
-
     function onPcPartChange() {
         const csTypeSel = document.getElementById('pcCsType');
         const prevCsType = csTypeSel?.value || '';
@@ -16817,6 +16983,9 @@ var ProdConditionsModule = (function() {
             csType,
             carModel: document.getElementById('pcCarModel').value.trim(),
             partName: document.getElementById('pcPartName').value.trim(),
+            planStartTime: (document.getElementById('pcPlanStart') || {}).value || '',
+            planEndTime: (document.getElementById('pcPlanEnd') || {}).value || '',
+            planColor: (document.getElementById('pcPlanColor') || {}).value || '',
             convSpeed: convItem ? convItem.value : '',
             operator: document.getElementById('pcOperator').value.trim(),
             checkItems,
@@ -16832,11 +17001,10 @@ var ProdConditionsModule = (function() {
         host.style.display = '';
         host.innerHTML = `
             <div class="card" style="margin-bottom:14px;border:1px solid var(--accent-blue);">
-                <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;">
-                    <div style="font-weight:700;">공정 조건 C/S 등록</div>
-                    <button class="btn btn-sm btn-outline" onclick="ProdConditionsModule.closeInlineForm()">닫기</button>
-                </div>
-                <div class="card-body">${fillForm()}</div>
+                <div class="card-body">${fillForm({}, {
+                    titleHtml: '<div style="font-weight:700;white-space:nowrap;">공정 조건 C/S 등록</div>',
+                    actionHtml: '<button type="button" class="btn btn-sm btn-outline" onclick="ProdConditionsModule.closeInlineForm()">닫기</button>'
+                })}</div>
                 <div class="card-footer" style="display:flex;justify-content:flex-end;gap:8px;">
                     <button class="btn btn-secondary" onclick="ProdConditionsModule.closeInlineForm()">취소</button>
                     <button class="btn btn-primary" onclick="ProdConditionsModule.saveNew()">등록</button>
@@ -17114,13 +17282,10 @@ var ProdConditionsModule = (function() {
     function _renderCsFormView(content) {
         content.innerHTML = `
             <div class="card" style="border:1px solid var(--accent-blue);font-size:11px;">
-                <div class="card-header">
-                    <div style="font-weight:700;display:flex;align-items:center;gap:8px;font-size:11px;">
-                        <span class="material-symbols-outlined" style="font-size:16px;color:var(--accent-blue);">edit_note</span>
-                        공정 조건 C/S 등록
-                    </div>
-                </div>
-                <div class="card-body" id="pcCsFormBody" style="font-size:11px;">${fillForm()}</div>
+                <div class="card-body" id="pcCsFormBody" style="font-size:11px;">${fillForm({}, {
+                    titleHtml: `<div style="font-weight:700;display:flex;align-items:center;gap:6px;white-space:nowrap;">
+                        <span class="material-symbols-outlined" style="font-size:16px;color:var(--accent-blue);">edit_note</span>공정 조건 C/S 등록</div>`
+                })}</div>
                 <div class="card-footer" style="display:flex;justify-content:flex-end;gap:8px;">
                     <button class="btn btn-primary" onclick="ProdConditionsModule.saveNew()">
                         <span class="material-symbols-outlined">save</span> 등록
@@ -17328,11 +17493,18 @@ var ProdConditionsModule = (function() {
 
     function _templateEditorRowHtml(row = ['', '', '', '', 'text']) {
         const type = row[4] === 'check' ? 'check' : 'text';
+        const linked = _csRowStdDocKeys(row[5], row[2], row[3]);
         return `
             <tr class="cs-template-edit-row" data-section="${_esc(row[0] || '')}">
-                <td><input class="data-table-cell-input cs-tpl-process" value="${_esc(row[1] || '')}" placeholder="공정명"></td>
+                <td><input class="data-table-cell-input cs-tpl-process" value="${_esc(row[1] || '')}" placeholder="공정명"
+                    onchange="ProdConditionsModule.refreshTemplateDocOptions(this.closest('tr'))"></td>
                 <td><input class="data-table-cell-input cs-tpl-item" value="${_esc(row[2] || '')}" placeholder="관리항목"></td>
                 <td><input class="data-table-cell-input cs-tpl-spec" value="${_esc(row[3] || '')}" placeholder="점검사항 또는 기준"></td>
+                <td>
+                    <div class="cs-tpl-doc-list" style="display:flex;flex-wrap:wrap;gap:4px;">${linked.map(_csDocChipHtml).join('')}</div>
+                    <select class="data-table-cell-input cs-tpl-doc-select" style="margin-top:3px;"
+                        onchange="ProdConditionsModule.addTemplateDoc(this)">${_csStdDocOptionsHtml(_csStdCatalog, row[1])}</select>
+                </td>
                 <td>
                     <select class="data-table-cell-input cs-tpl-type">
                         <option value="text" ${type === 'text' ? 'selected' : ''}>값 입력</option>
@@ -17383,16 +17555,17 @@ var ProdConditionsModule = (function() {
                         같은 항목 자동 불러오기
                     </button>
                     <span style="font-size:0.74rem;color:var(--text-muted);">
-                        공정명과 관리항목이 모두 같은 행의 점검기준·입력방식을 자동 반영합니다.
+                        공정명과 관리항목이 모두 같은 행의 점검기준·입력방식·기준서 연결을 자동 반영합니다.
                     </span>
                 </div>
-                <table class="data-table" style="min-width:760px;">
+                <table class="data-table" style="min-width:1040px;">
                     <thead><tr>
-                        <th style="width:18%;">공정명</th>
-                        <th style="width:27%;">관리항목</th>
-                        <th style="width:27%;">점검사항(기준)</th>
-                        <th style="width:13%;">입력 방식</th>
-                        <th style="width:15%;">행 작업</th>
+                        <th style="width:12%;">공정명</th>
+                        <th style="width:20%;">관리항목</th>
+                        <th style="width:24%;">점검사항(기준)</th>
+                        <th style="width:23%;">기준서</th>
+                        <th style="width:9%;">입력 방식</th>
+                        <th style="width:12%;">행 작업</th>
                     </tr></thead>
                     <tbody id="csTemplateEditorRows">
                         ${rows.map(_templateEditorRowHtml).join('')}
@@ -17407,8 +17580,9 @@ var ProdConditionsModule = (function() {
              <button class="btn btn-outline" onclick="ProdConditionsModule.saveTemplateItemsAsDefault('${csType}')">현재 항목을 기본 양식으로 저장</button>
              <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
              <button class="btn btn-primary" onclick="ProdConditionsModule.saveTemplateItems('${csType}')">저장</button>`,
-            'xl'
+            'xxl'
         );
+        _loadTemplateDocOptions(csType);
     }
 
     function addTemplateItemRow() {
@@ -17478,6 +17652,8 @@ var ProdConditionsModule = (function() {
             if (!sourceRow) return;
             rowEl.querySelector('.cs-tpl-spec').value = sourceRow[3] || '';
             rowEl.querySelector('.cs-tpl-type').value = sourceRow[4] === 'check' ? 'check' : 'text';
+            const docs = _csRowStdDocKeys(sourceRow[5], sourceRow[2], sourceRow[3]);
+            rowEl.querySelector('.cs-tpl-doc-list').innerHTML = docs.map(_csDocChipHtml).join('');
             matched++;
         });
 
@@ -17495,7 +17671,8 @@ var ProdConditionsModule = (function() {
                 row.querySelector('.cs-tpl-process')?.value.trim() || '',
                 row.querySelector('.cs-tpl-item')?.value.trim() || '',
                 row.querySelector('.cs-tpl-spec')?.value.trim() || '',
-                row.querySelector('.cs-tpl-type')?.value === 'check' ? 'check' : 'text'
+                row.querySelector('.cs-tpl-type')?.value === 'check' ? 'check' : 'text',
+                [...row.querySelectorAll('.cs-tpl-doc')].map(el => el.dataset.doc)
             ])
             .filter(row => row[2]);
     }
@@ -17886,7 +18063,9 @@ var ProdConditionsModule = (function() {
         openStdDoc,
         onPcDateChange,
         onPcLineChange,
-        onPcCarChange,
+        selectPcPlan,
+        addTemplateDoc,
+        refreshTemplateDocOptions,
         onPcPartChange,
         setCheck,
         _onCsValueInput,
