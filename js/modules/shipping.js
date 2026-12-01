@@ -57,6 +57,14 @@ const ShippingStandbyModule = (function() {
         return text ? `<span style="font-family:monospace;font-size:0.78rem;">${_esc(text)}</span>` : '<span style="color:var(--text-muted);">-</span>';
     }
 
+    function _resultCell(d, badge) {
+        const showBypass = d.bypass === true && !String(d.inspector || '').trim();
+        return `
+            ${UIUtils.badge(d.result || '-', badge)}
+            ${showBypass ? '<div style="margin-top:3px;font-size:0.72rem;color:var(--accent-orange);font-weight:600;">자동(바이패스)</div>' : ''}
+        `;
+    }
+
     // ── 페이지 렌더 ───────────────────────────────────────────────────
     function render(container) {
         container.innerHTML = `
@@ -312,11 +320,57 @@ const ShippingStandbyModule = (function() {
                     color:${d.defectQty > 0 ? 'var(--accent-red)' : 'var(--text-muted)'};">
                     ${d.defectQty || 0}
                 </td>
-                <td style="text-align:center;">${UIUtils.badge(d.result || '-', badge)}</td>
+                <td style="text-align:center;">${_resultCell(d, badge)}</td>
                 <td style="font-size:0.85rem;">${d.inspector || '-'}</td>
-                <td></td>
+                <td style="white-space:nowrap;" onclick="event.stopPropagation()">
+                    <button class="btn btn-sm btn-outline"
+                        onclick="ShippingStandbyModule.openInspectorEditor('${_esc(d.id)}')"
+                        style="padding:4px 8px;font-size:0.78rem;">검사자 수정</button>
+                </td>
             </tr>`;
         }).join('');
+    }
+
+    function openInspectorEditor(id) {
+        const record = Storage.getById(SI_STORE, id);
+        if (!record) {
+            UIUtils.toast('검사 이력을 찾을 수 없습니다.', 'error');
+            return;
+        }
+
+        UIUtils.showModal('출하검사 검사자 수정', `
+            <div class="form-group">
+                <label class="form-label" for="ssInspectorEdit">검사자</label>
+                <input type="text" class="form-input" id="ssInspectorEdit"
+                    value="${_esc(record.inspector || '')}" placeholder="검사자명을 입력하세요.">
+            </div>
+            ${record.bypass === true ? `
+                <div style="padding:10px 12px;border-radius:8px;background:rgba(251,146,60,0.1);color:var(--accent-orange);font-size:0.82rem;">
+                    검사자 입력을 저장하면 자동(바이패스) 표시가 해제됩니다.
+                </div>` : ''}
+        `, `
+            <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
+            <button class="btn btn-primary" onclick="ShippingStandbyModule.saveInspector('${_esc(id)}')">저장</button>
+        `);
+    }
+
+    async function saveInspector(id) {
+        const record = Storage.getById(SI_STORE, id);
+        if (!record) {
+            UIUtils.toast('검사 이력을 찾을 수 없습니다.', 'error');
+            return;
+        }
+
+        const inspector = document.getElementById('ssInspectorEdit')?.value.trim() || '';
+        if (!inspector) {
+            UIUtils.toast('검사자를 입력하세요.', 'warning');
+            return;
+        }
+
+        await Storage.update(SI_STORE, id, { inspector, bypass: false });
+        UIUtils.closeModal();
+        UIUtils.toast('검사자가 수정되었습니다.', 'success');
+        loadHistory();
     }
 
     // ── 이력 행 클릭 → 상세 팝업 ─────────────────────────────────────
@@ -753,6 +807,7 @@ const ShippingStandbyModule = (function() {
 
     return {
         render, loadData, loadHistory,
+        openInspectorEditor, saveInspector,
         onHistoryCarChange,
         _showDetail,
         removeStandby, removeHistory, exportHistory,
@@ -1016,6 +1071,7 @@ const ShippingInspectionModule = (function() {
             defectQty,
             result,
             standbyId,
+            bypass           : false,
             note             : document.getElementById('siNote')?.value?.trim() || '',
             certIssued       : document.getElementById('siCertIssued')?.checked || false
         };
