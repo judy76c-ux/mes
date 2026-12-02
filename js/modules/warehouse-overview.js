@@ -376,6 +376,9 @@ var WarehouseOverviewModule = (function () {
                 multiLotItems.push({ carModel, partName, color, lotCount: activeLots.length, qty: netQty });
             }
 
+            // A/S품은 긴급 이슈(장기재고·FIFO 위반) 대상에서 제외 — 재고·다층 LOT 집계는 그대로 둔다. A/S 창고에서 따로 본다.
+            if (_isAsItem(carModel, partName, color)) return;
+
             // 장기재고: 가장 오래된 활성 LOT 입고일이 LONG_STOCK_DAYS 초과
             if (activeLots.length > 0) {
                 const oldestDate = activeLots[0][1].firstDate;
@@ -641,6 +644,9 @@ var WarehouseOverviewModule = (function () {
 
             itemCount++;
             totalStock += netQty;
+
+            // A/S 도료는 유효기간 만료·장기재고·FIFO 이슈 대상에서 제외 (유통기한 지난 도료를 쓰는 것이 전제)
+            if (ItemType.isAs(mat && mat.itemType)) return;
 
             const activeLots = Object.entries(lots)
                 .filter(([, v]) => v.qty > 0)

@@ -6674,6 +6674,8 @@ var LaserStandbyModule = (function() {
     let _notifyRecipientsLoaded = false;
     let _lsbFilterCar = '';
     let _lsbFilterPart = '';
+    let _lsbFilterType = '';    // '' 전체 | 'mass' 양산품 | 'as' A/S품 (화면에서 고르는 구분)
+    let _lsbForceType = '';     // A/S 창고 화면이 'as' 로 고정할 때 사용 (구분 선택 숨김)
     let _lsbFlowStart = '';
     let _lsbFlowEnd = '';
 
@@ -6781,6 +6783,7 @@ var LaserStandbyModule = (function() {
     }
 
     function render(container) {
+        _lsbForceType = '';
         container.innerHTML = `
             <div class="fade-in-up" style="padding:20px;">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;flex-wrap:wrap;gap:8px;">
@@ -8969,8 +8972,33 @@ var LaserStandbyModule = (function() {
         return String(_lsbFilterPart || '').trim().toLowerCase();
     }
 
+    // 품목(차종·품명·컬러)이 A/S품인지 — 제품 기초정보의 품목구분 기준. 컬러까지 맞는 제품을 먼저, 없으면 차종·품명만으로 찾는다.
+    let _lsbAsIndex = null;
+    function _standbyItemIsAs(item) {
+        const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
+        if (!_lsbAsIndex || _lsbAsIndex.src !== products || _lsbAsIndex.len !== products.length) {
+            const exact = {}, loose = {};
+            products.forEach(function(p) {
+                const base = String(p.carModel || '').trim() + '||' + String(p.partName || '').trim();
+                exact[base + '||' + String(p.color || '').trim()] = ItemType.isAs(p.itemType);
+                if (!(base in loose)) loose[base] = ItemType.isAs(p.itemType);
+            });
+            _lsbAsIndex = { src: products, len: products.length, exact: exact, loose: loose };
+        }
+        const base = String(item.carModel || '').trim() + '||' + String(item.partName || '').trim();
+        const k = base + '||' + String(item.color || '').trim();
+        if (k in _lsbAsIndex.exact) return _lsbAsIndex.exact[k];
+        return !!_lsbAsIndex.loose[base];
+    }
+
     function _matchStandbyFilter(item) {
         if (!item) return false;
+        const typeFilter = _lsbForceType || _lsbFilterType;
+        if (typeFilter) {
+            const isAs = _standbyItemIsAs(item);
+            if (typeFilter === 'as' && !isAs) return false;
+            if (typeFilter === 'mass' && isAs) return false;
+        }
         if (_lsbFilterCar && String(item.carModel || '') !== _lsbFilterCar) return false;
         const needle = _standbyFilterPartNeedle();
         if (needle) {
@@ -9011,11 +9039,17 @@ var LaserStandbyModule = (function() {
                 <input id="lsbFilterPart" class="form-input" type="search" style="width:auto;min-width:160px;height:34px;"
                     placeholder="품명·컬러 검색" value="${_escapeAttr(_lsbFilterPart)}"
                     oninput="LaserStandbyModule.applyListFilter()">
+                ${_lsbForceType ? '' : `<select id="lsbFilterType" class="form-select" style="width:auto;min-width:110px;height:34px;"
+                    onchange="LaserStandbyModule.applyListFilter()">
+                    <option value="">구분 전체</option>
+                    <option value="mass"${_lsbFilterType === 'mass' ? ' selected' : ''}>양산품</option>
+                    <option value="as"${_lsbFilterType === 'as' ? ' selected' : ''}>A/S품</option>
+                </select>`}
                 <button type="button" class="btn btn-sm btn-outline" style="height:34px;"
                     onclick="LaserStandbyModule.clearListFilter()">초기화</button>
                 <span id="lsbFilterCount" style="font-size:0.72rem;color:var(--text-muted);margin-left:auto;white-space:nowrap;">
                     이력 ${_filterStandbyItems(allItems).length}/${(allItems || []).length}종 · 재고 ${filteredStock.length}/${(stockItems || []).length}종
-                    ${(_lsbFilterCar || _lsbFilterPart) ? ' · 필터 적용 중' : ''}
+                    ${(_lsbFilterCar || _lsbFilterPart || _lsbFilterType) ? ' · 필터 적용 중' : ''}
                 </span>
             </div>`;
     }
@@ -9025,6 +9059,8 @@ var LaserStandbyModule = (function() {
         const partEl = document.getElementById('lsbFilterPart');
         _lsbFilterCar = carEl ? String(carEl.value || '') : '';
         _lsbFilterPart = partEl ? String(partEl.value || '') : '';
+        const typeEl = document.getElementById('lsbFilterType');
+        if (typeEl) _lsbFilterType = String(typeEl.value || '');
         _readStandbyFlowDatesFromDom();
         const { allItems, stockItems } = _buildInventorySnapshot();
         const filteredStock = _filterStandbyItems(stockItems);
@@ -9032,7 +9068,7 @@ var LaserStandbyModule = (function() {
         const countEl = document.getElementById('lsbFilterCount');
         if (countEl) {
             countEl.textContent = '이력 ' + filteredAll.length + '/' + (allItems || []).length + '종 · 재고 ' + filteredStock.length + '/' + (stockItems || []).length + '종'
-                + ((_lsbFilterCar || _lsbFilterPart) ? ' · 필터 적용 중' : '');
+                + ((_lsbFilterCar || _lsbFilterPart || _lsbFilterType) ? ' · 필터 적용 중' : '');
         }
         renderInventoryBlocks(filteredAll);
         renderDetailTable(filteredAll);
@@ -9041,6 +9077,7 @@ var LaserStandbyModule = (function() {
     function clearListFilter() {
         _lsbFilterCar = '';
         _lsbFilterPart = '';
+        _lsbFilterType = '';
         const { allItems, stockItems } = _buildInventorySnapshot();
         renderStandbyFilterBar(allItems, stockItems);
         renderInventoryBlocks(allItems);
@@ -11564,7 +11601,18 @@ var LaserStandbyModule = (function() {
         );
     }
 
+    // A/S 창고 화면 — 레이져 대기품(도장 완료, 레이져 미작업) 중 A/S품만 같은 화면으로 보여준다.
+    function renderAsOnlyInto(container) {
+        _lsbForceType = 'as';
+        _renderContent(container);
+    }
+
     function renderContentOnly(container) {
+        _lsbForceType = '';
+        _renderContent(container);
+    }
+
+    function _renderContent(container) {
         container.innerHTML = `
             <div id="lsbInboundPending"></div>
             <div id="lsbUnmatchedWarn"></div>
@@ -13177,6 +13225,7 @@ var LaserStandbyModule = (function() {
         init   : render,
         render,
         renderContentOnly,
+        renderAsOnlyInto,
         refresh,
         openLayout,
         openAdjustModal,

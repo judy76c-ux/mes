@@ -1443,6 +1443,13 @@ var SalesDeliveryPlanModule = (function() {
         return _recordsForCell(base, date).reduce((sum, plan) => sum + _num(plan.planQty), 0);
     }
 
+    // 미출고분을 익일로 이월하면 출발일 계획은 실제 납품량으로 줄어든다(월 합계가 늘지 않도록).
+    // 줄이기 전의 원래 계획 수량은 originalPlanQty에 남겨 두고, 이월 재계산·계획 모달은 이 값을 쓴다.
+    function _originalPlanQtyForCell(base, date) {
+        return _recordsForCell(base, date).reduce((sum, plan) =>
+            sum + _num(plan.originalPlanQty != null ? plan.originalPlanQty : plan.planQty), 0);
+    }
+
     async function _upsertPlanCell(base, date, qty, note = '', memo = undefined) {
         const product = base.product || _findProduct(base);
         const records = _recordsForCell(base, date);
@@ -1462,7 +1469,9 @@ var SalesDeliveryPlanModule = (function() {
 
         if (qty > 0) {
             if (records[0]) {
-                await Storage.update(STORE, records[0].id, { ...records[0], ...data });
+                // 계획을 직접 고치면 이월로 줄였던 흔적(originalPlanQty)은 버린다 — 새 값이 기준이다.
+                const { originalPlanQty: _dropOrig, ...keep } = records[0];
+                await Storage.update(STORE, records[0].id, { ...keep, ...data });
                 for (const extra of records.slice(1)) {
                     await Storage.remove(STORE, extra.id);
                 }
@@ -3190,7 +3199,7 @@ var SalesDeliveryPlanModule = (function() {
     function openCellModal(rowKey, date) {
         const row = _lastRows.find(r => r.key === rowKey);
         if (!row) return;
-        const planQty = _planQtyForCell(row, date);
+        const planQty = _originalPlanQtyForCell(row, date);
         const deliveredQty = row.deliveryByDate[date] || 0;
         // 납품 실적 기존 레코드 찾기
         const existingDelivery = (Storage.getAll(DB.STORES.SALES_DELIVERY) || []).find(d =>
@@ -4498,8 +4507,9 @@ var SalesDeliveryPlanModule = (function() {
         };
         if (!base.partName) return { shortfall: 0, nextDate: '' };
 
-        const planQty = _planQtyForCell(base, delivery.date);
+        const planQty = _originalPlanQtyForCell(base, delivery.date);
         const deliveredQty = _num(delivery.qty ?? delivery.quantity);
+        const sourceRecords = _recordsForCell(base, delivery.date);
         const shortfall = Math.max(0, planQty - deliveredQty);
         const nextDate = _addDays(String(delivery.date).slice(0, 10), 1);
         // 수기 출고 화면은 productId를 저장하지 않는 구버전 레코드도 있으므로
@@ -4534,6 +4544,21 @@ var SalesDeliveryPlanModule = (function() {
             }
         } else {
             for (const plan of autoPlans) await Storage.remove(STORE, plan.id);
+        }
+
+        // 출발일 계획을 납품한 만큼으로 줄여 월 계획 합계가 이월분만큼 늘지 않게 한다.
+        // 납품 실적이 0이면 줄이지 않고, 부족분이 없어지면 원래 계획 수량으로 되돌린다.
+        if (sourceRecords[0]) {
+            const first = sourceRecords[0];
+            const extras = sourceRecords.slice(1);
+            if (shortfall > 0 && !noCreate && deliveredQty > 0) {
+                await Storage.update(STORE, first.id, { ...first, planQty: deliveredQty, originalPlanQty: planQty });
+                for (const extra of extras) await Storage.remove(STORE, extra.id);
+            } else if (sourceRecords.some(p => p.originalPlanQty != null)) {
+                const { originalPlanQty: _dropOrig, ...keep } = first;
+                await Storage.update(STORE, first.id, { ...keep, planQty });
+                for (const extra of extras) await Storage.remove(STORE, extra.id);
+            }
         }
 
         return { shortfall, nextDate };
