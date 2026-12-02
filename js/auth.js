@@ -79,6 +79,7 @@ const AuthModule = (function () {
         { id:'inj-incoming-std',          label:'사출 수입검사 기준서', group:'수입검사' },
         { id:'paint-incoming-std',        label:'도료 수입검사 기준서', group:'수입검사' },
         { id:'inj-insp-std-photo',        label:'수입검사 사진 기준',   group:'수입검사' },
+        { id:'sampling-table',            label:'샘플링 테이블',        group:'수입검사' },
         { id:'incoming-delete-log',       label:'수입검사 이력변경 관리', group:'수입검사' },
         { id:'warehouse-overview',        label:'자재 창고 현황',     group:'창고' },
         { id:'long-stock',                label:'장기 재고',          group:'창고' },
@@ -185,7 +186,7 @@ const AuthModule = (function () {
     const PAGE_GROUPS = [
         { key:'sales_menu',       label:'\uc601\uc5c5 \uad00\ub9ac',     pages:['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'] },
         { key:'board',            label:'\uac8c\uc2dc\ud310',            pages:['board'] },
-        { key:'incoming',         label:'\uc218\uc785\uac80\uc0ac',      pages:['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','incoming-delete-log'] },
+        { key:'incoming',         label:'\uc218\uc785\uac80\uc0ac',      pages:['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','sampling-table','incoming-delete-log'] },
         { key:'material_wh',      label:'\uc790\uc7ac \ucc3d\uace0',     pages:['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'] },
         { key:'product_wh',       label:'\uc644\uc81c\ud488 \ucc3d\uace0', pages:['product-warehouse','product-outgoing','injection-layout'] },
         { key:'shipping',         label:'\ucd9c\ud558\uac80\uc0ac',      pages:['shipping-overview','shipping-standby','shipping-inspection','shipping-reliability','shipping-certificate','shipping-standard','shipping-std-photo'] },
@@ -218,7 +219,7 @@ const AuthModule = (function () {
         'sales-delivery-plan': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'sales-planning-materials': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'sales-today-shipment': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
-        'incoming-overview': ['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','incoming-delete-log'],
+        'incoming-overview': ['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','sampling-table','incoming-delete-log'],
         'warehouse-overview': ['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'],
         'product-warehouse': ['product-warehouse','product-outgoing','injection-layout'],
         'injection-process': ['injection-process','injection-work','injection-wip','injection-room-layout'],
@@ -562,6 +563,9 @@ const AuthModule = (function () {
                 const hasIncoming = incomingPages.some(function (id) { return rp[field].indexOf(id) !== -1; });
                 if (hasIncoming && rp[field].indexOf('incoming-delete-log') === -1) {
                     rp[field].push('incoming-delete-log');
+                }
+                if (field === 'access' && rp[field].indexOf('incoming-overview') !== -1 && rp[field].indexOf('sampling-table') === -1) {
+                    rp[field].push('sampling-table');
                 }
             });
         });

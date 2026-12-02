@@ -135,6 +135,7 @@ const Router = (function() {
         'inj-incoming-std': '사출 수입검사 기준서',
         'paint-incoming-std': '도료 수입검사 기준서',
         'inj-insp-std-photo': '수입검사 표준서',
+        'sampling-table': '샘플링 테이블',
         'incoming-delete-log': '수입검사 이력변경 관리',
         'warehouse-overview': '자재 창고',
         'long-stock': '장기 재고',
@@ -240,6 +241,7 @@ const Router = (function() {
         'inj-incoming-std':          { target: 'incoming-overview', label: '수입검사로 돌아가기' },
         'paint-incoming-std':        { target: 'incoming-overview', label: '수입검사로 돌아가기' },
         'inj-insp-std-photo':        { target: 'incoming-overview', label: '수입검사로 돌아가기' },
+        'sampling-table':            { target: 'incoming-overview', label: '수입검사로 돌아가기' },
         'incoming-delete-log':       { target: 'incoming-overview', label: '수입검사로 돌아가기' },
 
         'injection-warehouse': { target: 'warehouse-overview', label: '자재 창고로 돌아가기' },

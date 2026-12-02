@@ -433,6 +433,7 @@ const App = (function() {
         Router.registerModule('inj-incoming-std', InjIncomingStdModule);
         Router.registerModule('paint-incoming-std', PaintIncomingStdModule);
         Router.registerModule('inj-insp-std-photo', InjInspStdPhotoModule);
+        Router.registerModule('sampling-table', SamplingTablePageModule);
         Router.registerModule('warehouse-overview', WarehouseOverviewModule);
         Router.registerModule('long-stock', WarehouseLongStockModule);
         Router.registerModule('work-standard', WorkStandardModule);

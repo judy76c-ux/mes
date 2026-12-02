@@ -13,10 +13,11 @@ var IncomingUI = (function () {
         { id: 'inj-incoming-std',          label: '사출 수입검사 기준서', icon: 'description',     desc: '사출 수입검사 기준서 등록·편집·출력' },
         { id: 'paint-incoming-std',        label: '도료 수입검사 기준서', icon: 'picture_as_pdf',  desc: '입고 도료에 대한 수입검사 기준서 목록' },
         { id: 'inj-insp-std-photo',        label: '수입검사 표준서',  icon: 'photo_library',   desc: '차종·품명별 수입검사 기준 사진 및 표준서 관리' },
+        { id: 'sampling-table',            label: '샘플링 테이블',    icon: 'table_chart',     desc: '수입검사 검사수량 기준표 (KS Q ISO 2859-1, G-II, AQL 0.65)' },
         { id: 'incoming-delete-log',       label: '이력변경 관리',    icon: 'manage_history',  desc: '사출·도료 수입검사 수정·삭제만 기록' },
     ];
     const MAIN_MENU_IDS = ['incoming-overview', 'injection-incoming', 'paint-incoming-inspection', 'incoming-delete-log'];
-    const DOC_MENU_IDS = ['inj-incoming-std', 'paint-incoming-std', 'inj-insp-std-photo'];
+    const DOC_MENU_IDS = ['inj-incoming-std', 'paint-incoming-std', 'inj-insp-std-photo', 'sampling-table'];
 
     function _canSeePage(pageId) {
         if (typeof AuthModule === 'undefined' || !AuthModule.getCurrentUser || !AuthModule.canAccessPage) return true;

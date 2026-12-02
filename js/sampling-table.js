@@ -77,6 +77,18 @@ const SamplingTable = (function() {
         };
     }
 
-    return { getSamplingInfo };
+    /**
+     * 화면 표시용 전체 표 (LOT 구간별 시료코드·검사수량·Ac/Re). 계산에 쓰는 표와 같은 값이다.
+     */
+    function getTables() {
+        return LOT_TO_CODE.map(([min, max, code]) => ({
+            min, max, code,
+            sampleSize: CODE_TO_SAMPLE_SIZE[code],
+            ac: CODE_TO_AQL065[code].ac,
+            re: CODE_TO_AQL065[code].re
+        }));
+    }
+
+    return { getSamplingInfo, getTables };
 
 })();
