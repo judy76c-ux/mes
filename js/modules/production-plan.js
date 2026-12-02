@@ -1638,7 +1638,7 @@ const ProductionPlanModule = (function() {
         try {
             const prods = Storage.getAll(DB.STORES.PRODUCTS) || [];
             const p = prods.find(x => x.carModel === carModel && x.partName === partName);
-            return !!(p && String(p.itemType || '').indexOf('A/S') >= 0);
+            return !!(p && ItemType.isAs(p.itemType));
         } catch (e) { return false; }
     }
     const _AS_PAINT_NOTE = '<span style="color:var(--text-muted);">A/S 제품 — 도료는 도료 창고에 보관하지 않아 창고 현재고 확인을 생략합니다. (배합실 잔량만 표시)</span>';
@@ -2881,7 +2881,7 @@ const ProductionPlanModule = (function() {
         // 차종의 제품이 모두 A/S품이면 차종 옆에 (A/S) 표시
         const _isAsCarModel = (car, list) => {
             const ps = (list || []).filter(p => p.carModel === car);
-            return ps.length > 0 && ps.every(p => String(p.itemType || '').indexOf('A/S') >= 0);
+            return ps.length > 0 && ps.every(p => ItemType.isAs(p.itemType));
         };
 
         // 도장 컬러 우선 선택은 특정 차종이 아니라 모든 도장 계획에 적용한다.
@@ -3008,7 +3008,7 @@ const ProductionPlanModule = (function() {
                     <label class="form-label">차종</label>
                     <select class="form-select" id="sModel" onchange="ProductionPlanModule.updateDropdowns('model', '${line}')" autofocus>
                         <option value="">선택</option>
-                        ${models.map(m => `<option value="${m}" ${m === modelValue ? 'selected' : ''}>${m}${_isAsCarModel(m, lineProducts) ? ' (A/S)' : ''}</option>`).join('')}
+                        ${models.map(m => `<option value="${m}" ${m === modelValue ? 'selected' : ''}>${m}${_isAsCarModel(m, lineProducts) ? ' (A/S품)' : ''}</option>`).join('')}
                         <option value="__TEST__" ${modelValue === '__TEST__' ? 'selected' : ''}>TEST</option>
                     </select>
                 </div>

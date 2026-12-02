@@ -1034,7 +1034,7 @@ const PaintInventoryModule = (function() {
                             <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                                 <label style="display:inline-flex;align-items:center;gap:5px;font-size:0.8rem;color:var(--text-muted);cursor:pointer;white-space:nowrap;">
                                     <input type="checkbox" id="paintShowAsChk" onchange="PaintInventoryModule.toggleAsPaintVisibility(this.checked)" style="width:16px;height:16px;cursor:pointer;">
-                                    A/S용 도료 표시
+                                    A/S품 도료 표시
                                 </label>
                                 <button class="btn btn-sm btn-outline" onclick="PaintInventoryModule.renderSupplierTiles()" title="재고 새로고침">
                                     <span class="material-symbols-outlined" style="font-size:1rem;">refresh</span>
@@ -1065,8 +1065,7 @@ const PaintInventoryModule = (function() {
     }
 
     function _isAsPaintMaterial(material) {
-        const raw = String(material && material.itemType || '').replace(/품$/, '').trim().toUpperCase();
-        return raw === 'A/S' || raw === 'A/S용' || raw === 'AS' || raw === 'AS용';
+        return ItemType.isAs(material && material.itemType);
     }
 
     function toggleAsPaintVisibility(checked) {
@@ -1258,9 +1257,9 @@ const PaintInventoryModule = (function() {
                     : '';
                 const itRaw = String(item.itemType || '').replace(/품$/, '').trim();
                 const itNorm = (itRaw === '개발' || itRaw === '개발용') ? '개발용'
-                    : (itRaw === 'A/S' || itRaw === 'A/S용' || itRaw === 'AS' || itRaw === 'AS용') ? 'A/S용'
+                    : ItemType.isAs(itRaw) ? ItemType.AS
                     : (itRaw === '양산' || itRaw === '양산용') ? '양산' : itRaw;
-                const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S용': '#d97706' };
+                const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S품': '#d97706' };
                 const itColor = itColors[itNorm] || '#9ca3af';
                 const itemTypeBadge = itNorm
                     ? `<span style="font-size:0.65rem;background:${itColor}18;color:${itColor};border:1px solid ${itColor};border-radius:3px;padding:0 5px;margin-right:4px;font-weight:700;">${itNorm}</span>`
@@ -1723,9 +1722,9 @@ const PaintInventoryModule = (function() {
             : '';
         const itRaw = String(mat.itemType || '').replace(/품$/, '').trim();
         const itNorm = (itRaw === '개발' || itRaw === '개발용') ? '개발용'
-            : (itRaw === 'A/S' || itRaw === 'A/S용' || itRaw === 'AS' || itRaw === 'AS용') ? 'A/S용'
+            : ItemType.isAs(itRaw) ? ItemType.AS
             : (itRaw === '양산' || itRaw === '양산용') ? '양산' : itRaw;
-        const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S용': '#d97706' };
+        const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S품': '#d97706' };
         const itColor = itColors[itNorm] || '';
         const itemTypeBadge = itNorm
             ? `<span style="font-size:0.72rem;background:${itColor}18;color:${itColor};border:1px solid ${itColor};border-radius:4px;padding:2px 8px;margin-right:6px;font-weight:700;">${itNorm}</span>`

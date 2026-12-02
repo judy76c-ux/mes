@@ -9,7 +9,8 @@ const App = (function() {
     const MIGRATION_FLAGS = {
         CAR_MODEL_UPPERCASE: 'mig_carModelUppercase_done_v1',
         PAINT_PROCESS_ALIAS: 'mig_paintProcessAlias_done_v1',
-        LASER_RESIDUAL_PREV_BACKFILL: 'mig_laserResidualPrevBackfill_done_v1'
+        LASER_RESIDUAL_PREV_BACKFILL: 'mig_laserResidualPrevBackfill_done_v1',
+        ITEM_TYPE_AS_UNIFY: 'mig_itemTypeAsUnify_done_v1'
     };
 
     function installImeDoneBlurHandler() {
@@ -157,6 +158,9 @@ const App = (function() {
             // 2-3. 레이저 잔량 원장 소급 정리 — prevResidualQty 미저장으로 기존 잔량이
             // 차감되지 않고 계속 누적되던 과거 작업일지를 역산해 한 번만 보정
             await _runOnceMigration(MIGRATION_FLAGS.LASER_RESIDUAL_PREV_BACKFILL, _migrateLaserResidualPrevBackfill);
+
+            // 2-4. 품목구분 A/S 표기 통일 — 'A/S', 'A/S용', 'AS' 등 저장값을 'A/S품'으로 한 번만 교정
+            await _runOnceMigration(MIGRATION_FLAGS.ITEM_TYPE_AS_UNIFY, _migrateItemTypeAs);
 
             // 3. 임시 생산계획(재고 검증 없이 등록) — 생산일이 지난 건은 정식 계획으로 자동 전환
             try {
@@ -328,6 +332,8 @@ const App = (function() {
         });
         Router.registerModule('paint-layout', PaintLayoutModule);
         Router.registerModule('injection-layout', InjectionLayoutModule);
+        Router.registerModule('as-layout', AsLayoutModule);
+        Router.registerModule('as-warehouse', AsWarehouseModule);
         Router.registerModule('injection-wip', InjectionWipModule);
         Router.registerModule('injection-room-layout', InjectionRoomLayoutModule);
         Router.registerModule('painting-process', PaintingProcessModule);
@@ -903,6 +909,32 @@ const App = (function() {
     // ── 제품 마스터 제조공정 '도장(A)'/'도장(B)' → '도장-A'/'도장-B' 자동 교정 ──
     // 도료 자동매핑·재공품 LOT 판정·PFMEA 그룹핑 등 다수 기능이 하이픈 표기('도장-A'/'도장-B')에
     // 의존하고 있어, 공정 마스터 관리에서 실수로 괄호 표기로 바뀐 값을 원복한다.
+    // ── 품목구분 A/S 표기 통일 ───────────────────────────────────────
+    // 제품은 'A/S품', 사출자재는 'A/S', 도료는 'A/S용'처럼 스토어마다 저장값이 달랐다.
+    // 읽는 쪽은 ItemType.isAs 로 모두 받아들이므로, 저장값만 'A/S품'으로 맞춘다.
+    // 스토어가 아직 로드 전이면(빈 배열일 수 있음) 예외를 던져 완료 표시를 남기지 않고 다음에 다시 시도한다.
+    async function _migrateItemTypeAs() {
+        const stores = [
+            DB.STORES.PRODUCTS,
+            DB.STORES.INJECTION_MATERIALS,
+            DB.STORES.PAINT_MATERIALS,
+            DB.STORES.INJ_INCOMING_STD
+        ].filter(Boolean);
+        if (Storage.areStoresReady && !Storage.areStoresReady(stores)) {
+            throw new Error('품목구분 통일: 스토어 로드 전 — 다음 실행에서 재시도');
+        }
+        let updated = 0;
+        for (const store of stores) {
+            for (const rec of (Storage.getAll(store) || [])) {
+                const t = rec && rec.itemType;
+                if (!t || !ItemType.isAs(t) || t === ItemType.AS) continue;
+                await Storage.update(store, rec.id, { ...rec, itemType: ItemType.AS });
+                updated++;
+            }
+        }
+        if (updated > 0) console.log(`[품목구분 통일] ${updated}건을 'A/S품'으로 교정했습니다.`);
+    }
+
     async function _migratePaintProcessAlias() {
         const ALIAS = { '도장(A)': '도장-A', '도장(B)': '도장-B' };
         let updated = 0;

@@ -80,8 +80,7 @@ var WarehouseOverviewModule = (function () {
 
     function _itemTypeLabel(carModel, partName, color) {
         const product = _findProductForItem(carModel, partName, color);
-        const type = _normItemType(product?.itemType || '');
-        return type === 'A/S' || /^A\/S/i.test(type) ? 'A/S' : '양산';
+        return ItemType.isAs(product?.itemType) ? ItemType.AS : '양산';
     }
 
     /** 도금 품 — 재고 없음 집계에서 제외 */
@@ -100,8 +99,7 @@ var WarehouseOverviewModule = (function () {
     function _isAsItem(carModel, partName, color) {
         const prod = _findProductForItem(carModel, partName, color);
         if (!prod) return false;
-        const t = _normItemType(prod.itemType);
-        return t === 'A/S' || /^A\/?S/i.test(t);
+        return ItemType.isAs(prod.itemType);
     }
 
     function _isExcludedFromZeroStock(carModel, partName, color) {
@@ -765,7 +763,7 @@ var WarehouseOverviewModule = (function () {
                 <tr style="background:rgba(220,38,38,0.03);">
                     <td>${d.carModel || '-'}</td>
                     <td>${d.partName || '-'}</td>
-                    <td><span class="badge ${d.itemType === 'A/S' ? 'badge-warning' : 'badge-info'}">${d.itemType || '양산'}</span></td>
+                    <td><span class="badge ${d.itemType === ItemType.AS ? 'badge-warning' : 'badge-info'}">${d.itemType || '양산'}</span></td>
                     <td>${d.color || '-'}</td>
                     <td style="text-align:right;">${UIUtils.formatNumber(d.qty)} EA</td>
                     <td>${d.firstDate || '-'}</td>
@@ -1309,7 +1307,7 @@ var WarehouseLongStockModule = (function () {
             <tr>
                 <td class="nowrap">${_esc(d.carModel || '-')}</td>
                 <td title="${_esc(d.partName || '')}">${_esc(d.partName || '-')}</td>
-                <td class="nowrap"><span class="badge ${d.itemType === 'A/S' ? 'badge-warning' : 'badge-info'}">${_esc(d.itemType || '양산')}</span></td>
+                <td class="nowrap"><span class="badge ${d.itemType === ItemType.AS ? 'badge-warning' : 'badge-info'}">${_esc(d.itemType || '양산')}</span></td>
                 <td class="nowrap">${_esc(d.color || '-')}</td>
                 <td class="num nowrap">${UIUtils.formatNumber(d.qty)} EA</td>
                 <td class="nowrap">${_esc(d.firstDate || '-')}</td>

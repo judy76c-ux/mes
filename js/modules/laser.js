@@ -1270,7 +1270,7 @@ var LaserWorkModule = (function() {
         if (!product || !_hasLaserProcess(product)) return false;
         const type = String(product.itemType || product.productType || product.itemCategory || '')
             .replace(/\s+/g, '').toUpperCase();
-        return type === 'A/S' || type === 'AS' || type === 'A/S품'.toUpperCase() || /A\/?S/.test(type);
+        return ItemType.isAs(type);
     }
 
     function renderAsProductList() {
@@ -1305,7 +1305,7 @@ var LaserWorkModule = (function() {
                 <td style="white-space:nowrap;font-weight:700;">${_esc(_productCarName(product) || '-')}</td>
                 <td style="font-weight:700;">${_esc(_productPartName(product) || '-')}</td>
                 <td style="white-space:nowrap;">${_esc(_productColorName(product) || '-')}</td>
-                <td style="white-space:nowrap;"><span class="badge" style="background:#e2e8f0;color:#475569;">A/S</span></td>
+                <td style="white-space:nowrap;"><span class="badge" style="background:#e2e8f0;color:#475569;">A/S품</span></td>
                 <td style="white-space:nowrap;">${_esc(laserProcessText(product))}</td>
                 <td style="white-space:nowrap;">${_esc(work && work.date || '-')}</td>
                 <td style="white-space:nowrap;font-weight:700;color:${statusColor};">${status}</td>

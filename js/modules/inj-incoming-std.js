@@ -14,10 +14,10 @@ var InjIncomingStdModule = (function () {
         if (!s) return '';
         const n = s.replace(/품$/u, '').replace(/용$/u, '').trim();
         if (n === '양산') return '양산';
-        if (n === 'A/S' || n === 'AS' || /^A\/?S$/i.test(n)) return 'A/S';
+        if (ItemType.isAs(s)) return ItemType.AS;
         if (n === '개발') return '개발';
         if (/양산/.test(s)) return '양산';
-        if (/A\/?S/i.test(s)) return 'A/S';
+        if (/A\/?S/i.test(s)) return ItemType.AS;
         if (/개발/.test(s)) return '개발';
         return '';
     }
@@ -25,7 +25,7 @@ var InjIncomingStdModule = (function () {
     function _stdItemTypeRank(t) {
         const n = _stdNormItemType(t);
         if (n === '양산') return 0;
-        if (n === 'A/S') return 1;
+        if (n === ItemType.AS) return 1;
         if (n === '개발') return 2;
         return 3;
     }
@@ -35,8 +35,8 @@ var InjIncomingStdModule = (function () {
         if (n === '양산') {
             return '<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(5,150,105,.12);color:#059669;border:1px solid #6ee7b7;white-space:nowrap;">양산</span>';
         }
-        if (n === 'A/S') {
-            return '<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(217,119,6,.12);color:#d97706;border:1px solid #fcd34d;white-space:nowrap;">A/S</span>';
+        if (n === ItemType.AS) {
+            return '<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(217,119,6,.12);color:#d97706;border:1px solid #fcd34d;white-space:nowrap;">A/S품</span>';
         }
         if (n === '개발') {
             return '<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(124,58,237,.12);color:#7c3aed;border:1px solid #c4b5fd;white-space:nowrap;">개발</span>';

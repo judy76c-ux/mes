@@ -2781,17 +2781,16 @@ var JigModule = (function () {
     }
 
     /* 제품 구분(양산/개발/A·S) 배지 색상 — 안전관리 MSDS 화면과 동일 컨벤션 */
-    const PROD_COLORS = { '양산': '#059669', 'A/S': '#2563eb', '개발': '#7c3aed' };
+    const PROD_COLORS = { '양산': '#059669', 'A/S품': '#2563eb', '개발': '#7c3aed' };
 
-    /* itemType 정규화: '양산품'→'양산', 'A/S품'→'A/S' */
+    /* itemType 정규화: '양산품'→'양산', 'A/S계열'→'A/S품' */
     function _normItemType(raw) {
         if (!raw) return '';
-        return String(raw).replace(/품$/, '').trim();
+        return ItemType.isAs(raw) ? ItemType.AS : String(raw).replace(/품$/, '').trim();
     }
 
     function _isAsItemType(pt) {
-        const t = _normItemType(pt).toUpperCase().replace(/\s+/g, '');
-        return t === 'A/S' || t === 'AS' || t.indexOf('A/S') >= 0;
+        return ItemType.isAs(pt);
     }
 
     function _asShowCheckboxHtml() {
@@ -2837,7 +2836,7 @@ var JigModule = (function () {
 
     /* A/S는 목록·필터 결과에서 항상 하단 */
     function _itemTypeSortRank(pt) {
-        return _normItemType(pt) === 'A/S' ? 1 : 0;
+        return ItemType.isAs(pt) ? 1 : 0;
     }
 
     function _jigItemType(j, itemTypeMap) {

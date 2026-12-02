@@ -1562,7 +1562,7 @@ var ProdStandardsModule = (function() {
         const itemTypeBadge = (itemType) => {
             if (itemType === '양산품') return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(52,211,153,0.15);color:#059669;border:1px solid #6ee7b7;">양산</span>`;
             if (itemType === '개발품') return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(59,130,246,0.15);color:#2563eb;border:1px solid #93c5fd;">개발</span>`;
-            if (itemType && itemType.startsWith('A')) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S</span>`;
+            if (ItemType.isAs(itemType)) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S품</span>`;
             return '';
         };
         const carGroups = {};
@@ -3804,7 +3804,7 @@ var ProdStandardsModule = (function() {
         // 표 정렬 우선순위: 양산품 → A/S품 → 개발품(그 외는 맨 뒤)
         const _itemTypeRank = itemType => {
             if (itemType === '양산품') return 0;
-            if (itemType === 'A/S품') return 1;
+            if (ItemType.isAs(itemType)) return 1;
             if (itemType === '개발품') return 2;
             return 3;
         };
@@ -5378,7 +5378,7 @@ var ProdStandardsModule = (function() {
             return `<div style="padding:32px;text-align:center;color:var(--text-muted);">등록된 제품이 없습니다.</div>`;
         }
 
-        const _typeOrder = t => t === '양산품' ? 0 : t === '개발품' ? 1 : (t && String(t).startsWith('A')) ? 2 : 3;
+        const _typeOrder = t => t === '양산품' ? 0 : t === '개발품' ? 1 : ItemType.isAs(t) ? 2 : 3;
         const sortedProducts = [...allProducts].sort((a, b) => {
             const td = _typeOrder(a.itemType) - _typeOrder(b.itemType);
             if (td !== 0) return td;
@@ -5418,8 +5418,8 @@ var ProdStandardsModule = (function() {
                 ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:6px;background:rgba(52,211,153,0.15);color:#059669;border:1px solid #6ee7b7;white-space:nowrap;">양산</span>`
                 : itype === '개발품'
                     ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:6px;background:rgba(59,130,246,0.15);color:#2563eb;border:1px solid #93c5fd;white-space:nowrap;">개발</span>`
-                    : (itype && String(itype).startsWith('A'))
-                        ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:6px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;white-space:nowrap;">A/S</span>`
+                    : ItemType.isAs(itype)
+                        ? `<span style="font-size:10px;font-weight:700;padding:1px 5px;border-radius:6px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;white-space:nowrap;">A/S품</span>`
                         : '';
 
             return `<tr class="cp-status-row" data-search="${_esc((car+' '+part+' '+code+' '+itype).toLowerCase())}">
@@ -6482,7 +6482,7 @@ var ProdStandardsModule = (function() {
         const groups = (window.ProdQualityModule && typeof ProdQualityModule.getColorGlossStandardRows === 'function')
             ? ProdQualityModule.getColorGlossStandardRows() : [];
 
-        const typeOrder = (t) => t === '양산품' ? 0 : (t && String(t).startsWith('A')) ? 1 : t === '개발품' ? 2 : 3;
+        const typeOrder = (t) => t === '양산품' ? 0 : ItemType.isAs(t) ? 1 : t === '개발품' ? 2 : 3;
         const productsByCar = {};
         products.forEach(p => {
             const c = _normText(p.carModel || '');
@@ -6505,7 +6505,7 @@ var ProdStandardsModule = (function() {
         const itemTypeBadge = (itemType) => {
             if (itemType === '양산품') return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(52,211,153,0.15);color:#059669;border:1px solid #6ee7b7;">양산</span>`;
             if (itemType === '개발품') return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(59,130,246,0.15);color:#2563eb;border:1px solid #93c5fd;">개발</span>`;
-            if (itemType && itemType.startsWith('A')) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S</span>`;
+            if (ItemType.isAs(itemType)) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S품</span>`;
             return '';
         };
         const itemTypeBadges = (types) => [...new Set(types || [])].map(itemTypeBadge).join('');
@@ -6566,7 +6566,7 @@ var ProdStandardsModule = (function() {
             return carRows.map((r, idx) => {
                 const carCell = idx === 0
                     ? `<td rowspan="${carRows.length}" style="${carCellStyle}"><span>${_esc(car)}</span>${typeBadge}</td>` : '';
-                const partNames = [...new Set(r.parts.map(p => p.partName + (String(p.itemType || '').startsWith('A') ? ' [A/S]' : '')))];
+                const partNames = [...new Set(r.parts.map(p => p.partName + (ItemType.isAs(p.itemType) ? ' [A/S품]' : '')))];
                 const partsText = partNames.join(', ');
                 return `<tr>
                     ${carCell}
@@ -6582,7 +6582,7 @@ var ProdStandardsModule = (function() {
         _cgPrintTableHtml = `<table class="cg-tbl"><thead><tr>
             <th>차종</th><th>컬러</th>${FIELDS.map(f => `<th>${f.id === 'gloss' ? '광택' : '색차 ' + f.label}</th>`).join('')}<th style="width:22%">비고</th>
         </tr></thead><tbody>${carGroupsOrdered.map(({ car, rows: carRows }) => carRows.map((r, idx) => {
-                        return `<tr>${idx === 0 ? `<td class="car" rowspan="${carRows.length}">${_esc(car)}${(() => { const ts = new Set(carRows.flatMap(x => x.itemTypes || [])); const as = [...ts].some(t => String(t).startsWith('A')); const mp = ts.has('양산품'); return as ? `<span style="font-weight:700;font-size:.85em;"> (${mp ? '양산·A/S' : 'A/S'})</span>` : ''; })()}</td>` : ''}
+                        return `<tr>${idx === 0 ? `<td class="car" rowspan="${carRows.length}">${_esc(car)}${(() => { const ts = new Set(carRows.flatMap(x => x.itemTypes || [])); const as = [...ts].some(t => ItemType.isAs(t)); const mp = ts.has('양산품'); return as ? `<span style="font-weight:700;font-size:.85em;"> (${mp ? '양산·A/S품' : 'A/S품'})</span>` : ''; })()}</td>` : ''}
                 <td class="l"><b>${_esc(r.color)}</b></td>
                 ${FIELDS.map(f => `<td>${r.values[f.id] ? _esc(r.values[f.id]) : '-'}</td>`).join('')}
                 <td class="l parts"></td></tr>`;
@@ -6662,9 +6662,9 @@ var ProdStandardsModule = (function() {
         const rows = (window.ProdQualityModule && typeof ProdQualityModule.getFilmThicknessStandardRows === 'function')
             ? ProdQualityModule.getFilmThicknessStandardRows() : [];
         const badge = type => type === '양산품' ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #6ee7b7;border-radius:9px;background:#ecfdf5;color:#059669;font-size:.68rem;">양산</span>'
-            : String(type || '').startsWith('A') ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #fcd34d;border-radius:9px;background:#fffbeb;color:#b45309;font-size:.68rem;">A/S</span>'
+            : ItemType.isAs(type) ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #fcd34d;border-radius:9px;background:#fffbeb;color:#b45309;font-size:.68rem;">A/S품</span>'
             : type === '개발품' ? '<span style="margin-left:5px;padding:1px 6px;border:1px solid #93c5fd;border-radius:9px;background:#eff6ff;color:#2563eb;font-size:.68rem;">개발</span>' : '';
-        const typeOrder = types => (types || []).some(t => t === '양산품') ? 0 : (types || []).some(t => String(t).startsWith('A')) ? 1 : 2;
+        const typeOrder = types => (types || []).some(t => t === '양산품') ? 0 : (types || []).some(t => ItemType.isAs(t)) ? 1 : 2;
         rows.sort((a,b) => typeOrder(a.itemTypes) - typeOrder(b.itemTypes) || a.carModel.localeCompare(b.carModel, 'ko') || a.color.localeCompare(b.color, 'ko'));
         if (!rows.length) {
             el.innerHTML = `<div style="text-align:center;padding:48px 20px;color:#94a3b8;border:2px dashed #e2e8f0;border-radius:8px;"><span class="material-symbols-outlined" style="font-size:36px;display:block;margin-bottom:8px;">format_paint</span><div style="font-size:.85rem;">초중종물 관리 &gt; 품목별 기준에 도막두께(하도/상도) 항목이 설정된 제품이 없습니다.</div></div>`;
@@ -6673,7 +6673,7 @@ var ProdStandardsModule = (function() {
         const cars = [];
         rows.forEach(r => {
             // 같은 차종에 양산과 A/S 품목이 함께 있으면 표에서도 별도 묶음으로 표시한다.
-            const typeGroup = (r.itemTypes || []).some(t => String(t).startsWith('A')) ? 'A/S'
+            const typeGroup = (r.itemTypes || []).some(t => ItemType.isAs(t)) ? 'A/S품'
                 : (r.itemTypes || []).some(t => t === '양산품') ? '양산품' : '기타';
             const last = cars[cars.length - 1];
             if (last && last.carModel === r.carModel && last.typeGroup === typeGroup) last.rows.push(r);
@@ -6686,7 +6686,7 @@ var ProdStandardsModule = (function() {
             <tbody>${groups.map(g => g.rows.map((r,i) => {
                 const types = [...new Set(r.itemTypes || [])].map(badge).join('');
                 const state = Object.keys(r.conflicts || {}).length ? '<span style="padding:1px 6px;border-radius:6px;background:#fee2e2;color:#b91c1c;font-size:.7rem;font-weight:800;">불일치</span>' : (r.values.under || r.values.top) ? '<span style="padding:1px 6px;border-radius:6px;background:#dcfce7;color:#15803d;font-size:.7rem;font-weight:800;">완료</span>' : '-';
-                const groupBadge = g.typeGroup === 'A/S' ? badge('A/S') : g.typeGroup === '양산품' ? badge('양산') : '';
+                const groupBadge = g.typeGroup === 'A/S품' ? badge('A/S품') : g.typeGroup === '양산품' ? badge('양산') : '';
                 return `<tr>${i === 0 ? `<td rowspan="${g.rows.length}" style="padding:7px 8px;border:1px solid #e2e8f0;background:#f1f5f9;font-weight:800;vertical-align:middle;white-space:nowrap;">${_esc(g.carModel)}${groupBadge || types}</td>` : ''}<td style="padding:7px 8px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">${_esc(r.color)}</td>${cell(r.values.under, r.conflicts.under)}${cell(r.values.top, r.conflicts.top)}${cell(r.values.total, null)}<td style="padding:7px 8px;border:1px solid #e2e8f0;text-align:center;">${state}</td></tr>`;
             }).join('')).join('')}</tbody>
         </table>`;
@@ -6760,7 +6760,7 @@ var ProdStandardsModule = (function() {
         const itemTypeBadge = (itemType) => {
             if (itemType === '양산품') return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(52,211,153,0.15);color:#059669;border:1px solid #6ee7b7;">양산</span>`;
             if (itemType === '개발품') return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(59,130,246,0.15);color:#2563eb;border:1px solid #93c5fd;">개발</span>`;
-            if (itemType && itemType.startsWith('A')) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S</span>`;
+            if (ItemType.isAs(itemType)) return `<span style="margin-left:6px;font-size:.7rem;font-weight:700;padding:1px 6px;border-radius:9px;background:rgba(251,191,36,0.15);color:#b45309;border:1px solid #fcd34d;">A/S품</span>`;
             return '';
         };
 
@@ -6959,7 +6959,7 @@ var ProdStandardsModule = (function() {
                 </div>
             </div>` : '';
 
-        const typeOrder = (t) => t === '양산품' ? 0 : (t && String(t).startsWith('A')) ? 1 : t === '개발품' ? 2 : 3;
+        const typeOrder = (t) => t === '양산품' ? 0 : ItemType.isAs(t) ? 1 : t === '개발품' ? 2 : 3;
         // 차종 대표 itemType: 차종 내 제품 마스터 전체에서 가장 많은 itemType (templates productId가 없어도 동작)
         const productsByCar = {};
         products.forEach(p => {
@@ -22133,10 +22133,10 @@ var PaintMixModule = (function() {
     function _isAsWork(work) {
         if (!work) return false;
         const type = String(work.itemType || '').trim();
-        if (type) return type.indexOf('A/S') >= 0 || type.charAt(0) === 'A';
+        if (type) return ItemType.isAs(type);
         const product = _findProduct(work);
         const t = String((product && product.itemType) || '').trim();
-        return !!t && (t.indexOf('A/S') >= 0 || t.charAt(0) === 'A');
+        return ItemType.isAs(t);
     }
 
     // processTag 정규화: '도장-A' / '도장-B' 반환, 인식 불가 시 ''
@@ -25522,7 +25522,7 @@ var ProdQualityModule = (function() {
 
         const _itemTypeOrder = (t) => {
             if (t === '양산품') return 0;
-            if (t && String(t).startsWith('A')) return 1;
+            if (ItemType.isAs(t)) return 1;
             if (t === '개발품') return 2;
             return 3;
         };
@@ -29508,7 +29508,7 @@ var ProdQualityModule = (function() {
             const top = value(pick(items, FIELDS[1]));
             if (!under.text && !top.text) return;
             // 같은 차종·컬러라도 양산과 A/S 기준은 화면에서 별도 묶음으로 관리한다.
-            const typeGroup = String(p.itemType || '').startsWith('A') ? 'A/S'
+            const typeGroup = ItemType.isAs(p.itemType) ? 'A/S품'
                 : p.itemType === '양산품' ? '양산품' : '기타';
             const key = `${p.carModel}||${p.color}||${typeGroup}`;
             if (!groups.has(key)) groups.set(key, { carModel:p.carModel, color:p.color, typeGroup, itemTypes:new Set(), parts:[] });

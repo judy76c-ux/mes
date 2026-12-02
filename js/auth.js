@@ -117,6 +117,8 @@ const AuthModule = (function () {
         { id:'shipping-standard',         label:'출하검사 기준서',    group:'출하/제품' },
         { id:'shipping-std-photo',        label:'출하검사 표준서',    group:'출하/제품' },
         { id:'product-warehouse',         label:'제품 창고',          group:'출하/제품' },
+        { id:'as-warehouse',              label:'A/S 창고',           group:'출하/제품' },
+        { id:'as-layout',                 label:'A/S 창고 레이아웃', group:'출하/제품' },
         { id:'product-outgoing',          label:'제품 출고',          group:'출하/제품' },
         { id:'sales-delivery-plan',       label:'영업 계획',          group:'영업' },
         { id:'sales-planning-materials',  label:'생산계획 자료',       group:'영업' },
@@ -188,7 +190,7 @@ const AuthModule = (function () {
         { key:'board',            label:'\uac8c\uc2dc\ud310',            pages:['board'] },
         { key:'incoming',         label:'\uc218\uc785\uac80\uc0ac',      pages:['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','sampling-table','incoming-delete-log'] },
         { key:'material_wh',      label:'\uc790\uc7ac \ucc3d\uace0',     pages:['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'] },
-        { key:'product_wh',       label:'\uc644\uc81c\ud488 \ucc3d\uace0', pages:['product-warehouse','product-outgoing','injection-layout'] },
+        { key:'product_wh',       label:'\uc644\uc81c\ud488 \ucc3d\uace0', pages:['product-warehouse','product-outgoing','injection-layout','as-warehouse','as-layout'] },
         { key:'shipping',         label:'\ucd9c\ud558\uac80\uc0ac',      pages:['shipping-overview','shipping-standby','shipping-inspection','shipping-reliability','shipping-certificate','shipping-standard','shipping-std-photo'] },
         { key:'injection',        label:'\uc0ac\ucd9c \uacf5\uc815',     pages:['injection-process','injection-work','injection-wip','injection-room-layout'] },
         { key:'production_plan',  label:'\uc0dd\uc0b0 \uacc4\ud68d \uc9c0\uc2dc\uc11c', pages:['production-plan'] },
@@ -221,7 +223,7 @@ const AuthModule = (function () {
         'sales-today-shipment': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'incoming-overview': ['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','sampling-table','incoming-delete-log'],
         'warehouse-overview': ['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'],
-        'product-warehouse': ['product-warehouse','product-outgoing','injection-layout'],
+        'product-warehouse': ['product-warehouse','product-outgoing','injection-layout','as-warehouse','as-layout'],
         'injection-process': ['injection-process','injection-work','injection-wip','injection-room-layout'],
         'laser-process': ['laser-process','laser-standby','laser-wip','laser-work','laser-inspection','laser-layout','laser-jig-master','laser-jig-disposal','laser-jig-cleaning','laser-equipment-history'],
         'shipping-overview': ['shipping-overview','shipping-standby','shipping-inspection','shipping-reliability','shipping-certificate','shipping-standard','shipping-std-photo'],
@@ -529,7 +531,7 @@ const AuthModule = (function () {
                 result[key] = { access: [], write: [] };
             }
         });
-        return _backfillAdjustPerms(_syncPageWritePolicies(_syncMenuAccessPages(_expandIncomingDeleteLogPage(_expandLegacyPaintingWorkPages(result)))));
+        return _backfillAdjustPerms(_syncPageWritePolicies(_syncMenuAccessPages(_expandAsWarehousePages(_expandIncomingDeleteLogPage(_expandLegacyPaintingWorkPages(result))))));
     }
 
     /* "수량 보정" 3단계 권한 도입 — 기존에 저장된 권한엔 adjust 배열이 없으므로, write를
@@ -542,6 +544,27 @@ const AuthModule = (function () {
             if (!Array.isArray(rp.adjust)) {
                 rp.adjust = Array.isArray(rp.write) ? [...rp.write] : [];
             }
+        });
+        return perms;
+    }
+
+    /* A/S 창고(as-warehouse, as-layout)는 나중에 추가된 페이지라 저장된 권한에 없다.
+       완제품 창고를 볼 수 있는 역할은 A/S 창고를, 완제품 창고·보관창고 레이아웃을 입력할 수 있는 역할은
+       A/S 창고 입력을 함께 갖게 한다. */
+    function _expandAsWarehousePages(perms) {
+        Object.keys(perms || {}).forEach(function (roleKey) {
+            if (roleKey === 'admin') return;
+            const rp = perms[roleKey];
+            if (!rp || rp === null || Array.isArray(rp)) return;
+            [['access', ['product-warehouse']], ['write', ['product-warehouse']]].forEach(function (pair) {
+                const field = pair[0];
+                if (!Array.isArray(rp[field])) return;
+                const has = pair[1].some(function (id) { return rp[field].indexOf(id) !== -1; });
+                if (!has) return;
+                ['as-warehouse', 'as-layout'].forEach(function (id) {
+                    if (rp[field].indexOf(id) === -1) rp[field].push(id);
+                });
+            });
         });
         return perms;
     }

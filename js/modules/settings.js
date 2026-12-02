@@ -847,9 +847,9 @@ const SettingsModule = (function() {
     }
 
     /* 제품 구분 정렬 순서: 양산 → 개발 → A/S (그 외/미지정은 맨 뒤) */
-    const _PRODUCT_TYPE_ORDER = ['양산', '개발', 'A/S'];
+    const _PRODUCT_TYPE_ORDER = ['양산', '개발', ItemType.AS];
     function _productTypeRank(itemType) {
-        const norm = String(itemType || '').replace(/품$/, '').trim();
+        const norm = ItemType.isAs(itemType) ? ItemType.AS : String(itemType || '').replace(/품$/, '').trim();
         const idx = _PRODUCT_TYPE_ORDER.indexOf(norm);
         return idx < 0 ? _PRODUCT_TYPE_ORDER.length : idx;
     }
@@ -1029,8 +1029,8 @@ const SettingsModule = (function() {
                         ? '<span class="badge" style="background:rgba(52,211,153,0.15);color:var(--accent-green);border:1px solid var(--accent-green);font-size:.68rem;">양산</span>'
                         : p.itemType === '개발품'
                         ? '<span class="badge" style="background:rgba(59,130,246,0.15);color:var(--accent-blue);border:1px solid var(--accent-blue);font-size:.68rem;">개발</span>'
-                        : p.itemType === 'A/S품'
-                        ? '<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;font-size:.68rem;">A/S</span>'
+                        : ItemType.isAs(p.itemType)
+                        ? '<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;font-size:.68rem;">A/S품</span>'
                         : '<span style="color:var(--text-muted);font-size:0.75rem;">-</span>';
 
                     return `
@@ -1522,7 +1522,7 @@ const SettingsModule = (function() {
                         <option value="" ${!v('itemType') ? 'selected' : ''}>-- 선택 --</option>
                         <option value="양산품" ${v('itemType') === '양산품' ? 'selected' : ''}>양산품</option>
                         <option value="개발품" ${v('itemType') === '개발품' ? 'selected' : ''}>개발품</option>
-                        <option value="A/S품" ${v('itemType') === 'A/S품' ? 'selected' : ''}>A/S품</option>
+                        <option value="A/S품" ${ItemType.isAs(v('itemType')) ? 'selected' : ''}>A/S품</option>
                     </select>
                 </div>
                 <div class="form-group">
@@ -3440,8 +3440,8 @@ const SettingsModule = (function() {
             ? '<span class="badge" style="background:rgba(52,211,153,0.15);color:var(--accent-green);">양산</span>'
             : p.itemType === '개발품'
             ? '<span class="badge" style="background:rgba(59,130,246,0.15);color:var(--accent-blue);">개발</span>'
-            : p.itemType === 'A/S품'
-            ? '<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;">A/S</span>'
+            : ItemType.isAs(p.itemType)
+            ? '<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;">A/S품</span>'
             : esc(p.itemType);
 
         const editJs = returnToValidation
@@ -3960,10 +3960,10 @@ const SettingsModule = (function() {
         if (!s) return '';
         const n = s.replace(/품$/u, '').replace(/용$/u, '').trim();
         if (n === '양산') return '양산';
-        if (n === 'A/S' || n === 'AS' || /^A\/?S$/i.test(n)) return 'A/S';
+        if (ItemType.isAs(s)) return ItemType.AS;
         if (n === '개발') return '개발';
         if (/양산/.test(s)) return '양산';
-        if (/A\/?S/i.test(s)) return 'A/S';
+        if (/A\/?S/i.test(s)) return ItemType.AS;
         if (/개발/.test(s)) return '개발';
         return '';
     }
@@ -3971,7 +3971,7 @@ const SettingsModule = (function() {
     function _injMatItemTypeRank(t) {
         const n = _normInjMatItemType(t);
         if (n === '양산') return 0;
-        if (n === 'A/S') return 1;
+        if (n === ItemType.AS) return 1;
         if (n === '개발') return 2;
         return 3;
     }
@@ -3981,8 +3981,8 @@ const SettingsModule = (function() {
         if (n === '양산') {
             return '<span class="badge" style="background:rgba(52,211,153,0.15);color:var(--accent-green);border:1px solid var(--accent-green);font-size:.68rem;">양산</span>';
         }
-        if (n === 'A/S') {
-            return '<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;font-size:.68rem;">A/S</span>';
+        if (n === ItemType.AS) {
+            return '<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;font-size:.68rem;">A/S품</span>';
         }
         if (n === '개발') {
             return '<span class="badge" style="background:rgba(59,130,246,0.15);color:var(--accent-blue);border:1px solid var(--accent-blue);font-size:.68rem;">개발</span>';
@@ -4126,7 +4126,7 @@ const SettingsModule = (function() {
                         <select id="injectMatItemTypeFilter" class="form-input" style="width: 110px; padding: 4px 8px;" onchange="SettingsModule.filterInjectMatList()">
                             <option value="">전체 구분</option>
                             <option value="양산">양산</option>
-                            <option value="A/S">A/S</option>
+                            <option value="A/S품">A/S품</option>
                             <option value="개발">개발</option>
                             <option value="__unset__">미지정</option>
                         </select>
@@ -4329,7 +4329,7 @@ const SettingsModule = (function() {
                     <select class="form-select" id="imItemType">
                         <option value="" ${!_normInjMatItemType(v('itemType')) ? 'selected' : ''}>-- 선택 --</option>
                         <option value="양산" ${_normInjMatItemType(v('itemType')) === '양산' ? 'selected' : ''}>양산</option>
-                        <option value="A/S" ${_normInjMatItemType(v('itemType')) === 'A/S' ? 'selected' : ''}>A/S</option>
+                        <option value="A/S품" ${_normInjMatItemType(v('itemType')) === ItemType.AS ? 'selected' : ''}>A/S품</option>
                         <option value="개발" ${_normInjMatItemType(v('itemType')) === '개발' ? 'selected' : ''}>개발</option>
                     </select>
                 </div>
@@ -7711,20 +7711,20 @@ const SettingsModule = (function() {
     }
 
     /** 도료 구분: 양산 / 개발용 / A/S용 (저장값 정규화) */
-    const PAINT_ITEM_TYPES = ['양산', '개발용', 'A/S용'];
+    const PAINT_ITEM_TYPES = ['양산', '개발용', ItemType.AS];
     function _normPaintItemType(raw) {
         const s = String(raw || '').replace(/품$/, '').trim();
         if (!s) return '';
         if (s === '양산' || s === '양산용') return '양산';
         if (s === '개발' || s === '개발용') return '개발용';
-        if (s === 'A/S' || s === 'A/S용' || s === 'AS' || s === 'AS용') return 'A/S용';
+        if (ItemType.isAs(s)) return ItemType.AS;
         return s;
     }
     function paintItemTypeBadge(raw) {
         const t = _normPaintItemType(raw);
         if (t === '양산') return UIUtils.badge('양산', 'success');
         if (t === '개발용') return UIUtils.badge('개발용', 'info');
-        if (t === 'A/S용') return `<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;">A/S용</span>`;
+        if (t === ItemType.AS) return `<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;">A/S품</span>`;
         return t ? UIUtils.badge(t, 'secondary') : '<span class="badge" style="background:rgba(239,68,68,0.1);color:#dc2626;border:1px solid #fca5a5;">미지정</span>';
     }
     function _paintItemTypeOptions(selected) {

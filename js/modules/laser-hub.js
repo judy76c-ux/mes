@@ -614,9 +614,10 @@ var LaserJigMasterModule = (function () {
     function _itemTypeBadge(type) {
         const map = {
             '양산품': { bg: '#dcfce7', color: '#15803d', border: '#86efac' },
-            'A/S':   { bg: '#dbeafe', color: '#1d4ed8', border: '#93c5fd' },
+            'A/S품': { bg: '#dbeafe', color: '#1d4ed8', border: '#93c5fd' },
             '개발품': { bg: '#fff7ed', color: '#c2410c', border: '#fdba74' }
         };
+        type = ItemType.norm(type);
         const s = map[type] || { bg: 'var(--bg-secondary)', color: 'var(--text-muted)', border: 'var(--border-color)' };
         return type
             ? `<span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:0.76rem;font-weight:700;background:${s.bg};color:${s.color};border:1px solid ${s.border};">${_esc(type)}</span>`
@@ -778,8 +779,8 @@ var LaserJigMasterModule = (function () {
                     <div class="form-group"><label class="form-label">수량</label><input class="form-input" id="ljmQty" type="number" min="0" value="${_esc(_numValue(row && row.qty || 0))}"></div>
                     <div class="form-group"><label class="form-label">품목구분</label>
                         <select class="form-select" id="ljmItemType">
-                            ${['', '양산품', 'A/S', '개발품'].map(function (t) {
-                                const sel = ((row && row.itemType) || '') === t ? 'selected' : '';
+                            ${['', '양산품', ItemType.AS, '개발품'].map(function (t) {
+                                const sel = ItemType.norm((row && row.itemType) || '') === t ? 'selected' : '';
                                 return `<option value="${t}" ${sel}>${t || '— 선택 —'}</option>`;
                             }).join('')}
                         </select>

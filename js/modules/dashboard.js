@@ -2026,7 +2026,7 @@ const DashboardModule = (function() {
             const p = direct ? null : (_prodList.find(x => x.carModel === w.carModel && x.partName === w.partName && (!w.color || !x.color || x.color === w.color))
                 || _prodList.find(x => x.carModel === w.carModel && x.partName === w.partName));
             const t = direct || String((p && p.itemType) || '').trim();
-            return !!t && (t.indexOf('A/S') >= 0 || t.charAt(0) === 'A');
+            return ItemType.isAs(t);
         };
         let paintMissing = works
             .filter(w => w.date && w.date < today && !mixedWorkIds.has(w.id) && !_isAsPaintWork(w))

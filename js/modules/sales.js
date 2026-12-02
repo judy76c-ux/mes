@@ -1778,7 +1778,7 @@ var SalesDeliveryPlanModule = (function() {
         const allow = new Set();
         _products().forEach(p => {
             const type = p.itemType || '';
-            if (type !== '양산품' && !(includeAs && type === 'A/S품')) return;
+            if (type !== '양산품' && !(includeAs && ItemType.isAs(type))) return;
             const car = String(p.carModel || '').trim();
             if (car) allow.add(_carKey(car));
         });
@@ -2663,7 +2663,7 @@ var SalesDeliveryPlanModule = (function() {
         const includeAs = !!document.getElementById('sdpGridIncludeAs')?.checked;
         const products = _productsByCustomer(customer)
             .filter(p => p.partName || p.name)
-            .filter(p => includeAs || (p.itemType || '') !== 'A/S품')
+            .filter(p => includeAs || !ItemType.isAs(p.itemType))
             .filter(p => !car || _norm(p.carModel) === _norm(car))
             // 순번(deliverySortOrder)이 1순위다. 예전에는 납품처·차종이 앞에 있어서, 순번을
             // 바꿔도 다시 그리면 납품처 순으로 되돌아갔다(드래그로 옮겨놓고 '순서 저장'을

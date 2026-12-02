@@ -639,7 +639,7 @@ const ShippingStandbyModule = (function() {
     function _sstdItemTypeRank(itemType) {
         const t = String(itemType || '').replace(/품$/, '').trim();
         if (t === '양산') return 0;
-        if (t === 'A/S' || /A\/?S/i.test(t)) return 1;
+        if (ItemType.isAs(t)) return 1;
         if (t === '개발') return 2;
         return 0;
     }
@@ -4900,6 +4900,7 @@ const ProductWarehouseModule = (function() {
     const PW_STOCK_ORDER_KEY = 'pw_stock_car_order_v1';
     const PW_STOCK_SNAP_PX = 56;
     let _pwStockFitBound = false;
+    let _pwSectionFilter = 'noAs';   // 'noAs'(완제품 창고) | 'as'(A/S 창고) | ''(전체)
     let _pwStockFitRaf = 0;
     let _pwStockOrder = _readPwStockOrder();
     let _pwStockSaveChain = Promise.resolve();
@@ -4962,6 +4963,7 @@ const ProductWarehouseModule = (function() {
     }
 
     function render(container) {
+        _pwSectionFilter = 'noAs';
         const actionCards = `
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-left:auto;">
                 ${ProdAppleMenu.card({ label: '보관창고 레이아웃', subtitle: '완제품·소재 배치도', icon: 'map', accent: '#06b6d4', onClick: 'ProductWarehouseModule.openLayout()' })}
@@ -5460,6 +5462,63 @@ const ProductWarehouseModule = (function() {
             });
             items = out;
         })();
+        const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
+
+        const _normItemType = raw => {
+            const t = String(raw || '').trim();
+            if (!t) return '';
+            if (t === '양산품' || t === '양산') return '양산품';
+            if (ItemType.isAs(t)) return ItemType.AS;
+            if (t === '개발품' || t === '개발') return '개발품';
+            if (/A\/?S/i.test(t)) return ItemType.AS;
+            if (/개발/.test(t)) return '개발품';
+            if (/양산/.test(t)) return '양산품';
+            return t;
+        };
+        const _itemTypeRank = t => {
+            if (t === '양산품') return 0;
+            if (t === ItemType.AS) return 1;
+            if (t === '개발품') return 2;
+            return 3;
+        };
+        const { normKey: _normKey, findProduct: _findProduct } = _pwProductResolver();
+        // 제품마스터에 품명이 없을 때(재고실사 붙여넣기 등으로 마스터와 다른 품명이 들어온 경우)
+        // 같은 차종의 마스터 품목구분이 한 가지뿐이면 그 구분을 따른다. (예: A3 은 전부 A/S품)
+        const _carOnlyType = {};
+        (() => {
+            const seen = {};
+            products.forEach(p => {
+                const car = _normKey(p.carModel);
+                const t = _normItemType(p.itemType);
+                if (!car || !t) return;
+                (seen[car] = seen[car] || new Set()).add(t);
+            });
+            Object.keys(seen).forEach(car => { if (seen[car].size === 1) _carOnlyType[car] = [...seen[car]][0]; });
+        })();
+        const resolveItemType = i => {
+            const prod = i.masterProduct || _findProduct(i);
+            if (prod && prod.itemType) return _normItemType(prod.itemType);
+            const text = `${i.car || ''} ${i.part || ''} ${i.color || ''}`;
+            if (/(^|[^A-Z0-9])A\/?S([^A-Z0-9]|$)/i.test(text) || /애프터|서비스/.test(text)) return ItemType.AS;
+            const carType = _carOnlyType[_normKey(i.car)];
+            if (carType) return carType;
+            return '양산품';
+        };
+        items.forEach(i => {
+            i.masterProduct = _findProduct(i);
+            i.itemType = resolveItemType(i);
+            // 창고 원본 품명은 이력 검색용으로 유지하고, 목록에는 제품 기초정보의 정식 품명을 표시한다.
+            i.displayPart = i.masterProduct && i.masterProduct.partName
+                ? i.masterProduct.partName
+                : i.part;
+            // 제품 기초정보(제품 마스터)에 차종+품명이 없는 재고 — 품명 오기·미등록 확인용 표시
+            i.noMaster = !i.masterProduct;
+        });
+
+        // 구분 필터 — 완제품 창고는 A/S품을 빼고, A/S 창고 화면은 A/S품만 보여준다(같은 계산·같은 화면을 재사용).
+        if (_pwSectionFilter === 'as') items = items.filter(i => i.itemType === ItemType.AS);
+        else if (_pwSectionFilter === 'noAs') items = items.filter(i => i.itemType !== ItemType.AS);
+
         const totalIn  = items.reduce((s, i) => s + i.inQty,  0);
         const totalOut = items.reduce((s, i) => s + i.outQty, 0);
         const totalStock = totalIn - totalOut;
@@ -5496,63 +5555,11 @@ const ProductWarehouseModule = (function() {
             return;
         }
 
-        const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
-
-        const _normItemType = raw => {
-            const t = String(raw || '').trim();
-            if (!t) return '';
-            if (t === '양산품' || t === '양산') return '양산품';
-            if (t === 'A/S품' || t === 'A/S') return 'A/S';
-            if (t === '개발품' || t === '개발') return '개발품';
-            if (/A\/?S/i.test(t)) return 'A/S';
-            if (/개발/.test(t)) return '개발품';
-            if (/양산/.test(t)) return '양산품';
-            return t;
-        };
-        const _itemTypeRank = t => {
-            if (t === '양산품') return 0;
-            if (t === 'A/S') return 1;
-            if (t === '개발품') return 2;
-            return 3;
-        };
-        const { normKey: _normKey, findProduct: _findProduct } = _pwProductResolver();
-        // 제품마스터에 품명이 없을 때(재고실사 붙여넣기 등으로 마스터와 다른 품명이 들어온 경우)
-        // 같은 차종의 마스터 품목구분이 한 가지뿐이면 그 구분을 따른다. (예: A3 은 전부 A/S품)
-        const _carOnlyType = {};
-        (() => {
-            const seen = {};
-            products.forEach(p => {
-                const car = _normKey(p.carModel);
-                const t = _normItemType(p.itemType);
-                if (!car || !t) return;
-                (seen[car] = seen[car] || new Set()).add(t);
-            });
-            Object.keys(seen).forEach(car => { if (seen[car].size === 1) _carOnlyType[car] = [...seen[car]][0]; });
-        })();
-        const resolveItemType = i => {
-            const prod = i.masterProduct || _findProduct(i);
-            if (prod && prod.itemType) return _normItemType(prod.itemType);
-            const text = `${i.car || ''} ${i.part || ''} ${i.color || ''}`;
-            if (/(^|[^A-Z0-9])A\/?S([^A-Z0-9]|$)/i.test(text) || /애프터|서비스/.test(text)) return 'A/S';
-            const carType = _carOnlyType[_normKey(i.car)];
-            if (carType) return carType;
-            return '양산품';
-        };
-        items.forEach(i => {
-            i.masterProduct = _findProduct(i);
-            i.itemType = resolveItemType(i);
-            // 창고 원본 품명은 이력 검색용으로 유지하고, 목록에는 제품 기초정보의 정식 품명을 표시한다.
-            i.displayPart = i.masterProduct && i.masterProduct.partName
-                ? i.masterProduct.partName
-                : i.part;
-            // 제품 기초정보(제품 마스터)에 차종+품명이 없는 재고 — 품명 오기·미등록 확인용 표시
-            i.noMaster = !i.masterProduct;
-        });
 
         // 품목 단위로 양산품 / A/S / 개발품 구역을 나눈다.
         // 예전엔 차종 단위(A/S 품목만 있는 차종만 A/S 구역)라, 양산·A/S가 섞인 차종(A3, A8 등)은
         // A/S 품목까지 양산품 구역에 같이 보였다. 이제 같은 차종이 양산·A/S 구역에 각각 나뉘어 나온다.
-        const _itemSection = i => i.itemType === 'A/S' ? 'as' : (i.itemType === '개발품' ? 'dev' : 'mass');
+        const _itemSection = i => i.itemType === ItemType.AS ? 'as' : (i.itemType === '개발품' ? 'dev' : 'mass');
         const bySection = { mass: {}, as: {}, dev: {} };
         items.forEach(i => {
             const sec = _itemSection(i);
@@ -5608,8 +5615,8 @@ const ProductWarehouseModule = (function() {
                     ? 'var(--accent-orange)'
                     : 'var(--accent-green)';
                 const keyEnc = encodeURIComponent(`${i.car}||${i.part}||${i.color}`);
-                const typeTag = i.itemType === 'A/S'
-                    ? '<span style="font-size:0.72em;background:#e2e8f0;color:#64748b;border-radius:3px;padding:0 0.25em;margin-left:0.25em;vertical-align:middle;">A/S</span>'
+                const typeTag = i.itemType === ItemType.AS
+                    ? '<span style="font-size:0.72em;background:#e2e8f0;color:#64748b;border-radius:3px;padding:0 0.25em;margin-left:0.25em;vertical-align:middle;">A/S품</span>'
                     : i.itemType === '개발품'
                     ? '<span style="font-size:0.72em;background:#ede9fe;color:#7c3aed;border-radius:3px;padding:0 0.25em;margin-left:0.25em;vertical-align:middle;">개발</span>'
                     : '';
@@ -8985,10 +8992,14 @@ const ProductWarehouseModule = (function() {
         UIUtils.toast('내보내기 완료', 'success');
     }
 
+    // A/S 창고 화면이 같은 재고 화면을 A/S품만으로 띄울 때 쓴다. render() 가 다시 'noAs'로 되돌린다.
+    function setSectionFilter(mode) { _pwSectionFilter = mode || ''; }
+
     return {
         render,
         loadData,
         getStockItems,
+        setSectionFilter,
         _switchTab,
         _switchTabOutside,
         _setHistFilter,

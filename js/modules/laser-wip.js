@@ -179,7 +179,7 @@ var LaserWipModule = (function() {
             return String(p.carModel || '').trim() === car
                 && String(p.partName || '').trim() === part;
         });
-        return String(product && product.itemType || '').trim() === 'A/S품';
+        return ItemType.isAs(product && product.itemType);
     }
 
     function _matchResidualType(row) {

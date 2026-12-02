@@ -53,8 +53,7 @@ var WarehouseHubModule = (function () {
     function _isAsItem(carModel, partName, color) {
         const prod = _findProductForItem(carModel, partName, color);
         if (!prod) return false;
-        const t = _normItemType(prod.itemType);
-        return t === 'A/S' || /^A\/?S/i.test(t);
+        return ItemType.isAs(prod.itemType);
     }
     function _isExcludedFromZeroStock(carModel, partName, color) {
         return _isPlatingItem(carModel, partName, color) || _isAsItem(carModel, partName, color);

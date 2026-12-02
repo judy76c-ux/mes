@@ -18,6 +18,7 @@ python -m http.server 8080          # 프런트 (start-local.bat)
 cd api-server; npm install; npm start   # API :3000 (start-api-server.bat). DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME(기본 mes_db) 필요
 node --check js/modules/<파일>.js    # 문법 검사
 node scripts/verify-residual-lot-adjust.js   # 레이저 잔량 LOT 보정 검증 (laser-wip.js 로직의 복제본을 검사하므로 원본 수정 시 함께 갱신)
+node scripts/verify-as-labels.js   # A/S 표기 회귀 검사 (위반 시 종료 코드 1). A/S 관련 코드를 고쳤으면 실행
 .\deploy.ps1 -DryRun                # 배포 패키지 생성 (업로드 안 함)
 .\deploy.ps1 [-SkipRestart] [-Message "..."]   # 실제 배포. 프런트만 바꿨으면 -SkipRestart
 ```
@@ -59,6 +60,7 @@ node scripts/verify-residual-lot-adjust.js   # 레이저 잔량 LOT 보정 검�
 
 - 일반 등록·수정 권한은 `AuthModule.canWritePage(pageId)`로 판정한다. 관리자 확인은 삭제, 일괄 초기화, 권한 관리 같은 파괴적 작업에만 둔다.
 - 재고·잔량·LOT 계산을 바꿀 때는 특정 표시 품목만 고치지 말고 모든 제품·컬러·LOT·진입 경로에 적용한다. 요약, LOT 상세, 이력, 선택 대화상자, 저장 검증이 같은 계산 원천과 단위를 써야 한다.
+- **A/S 품목구분은 `'A/S품'` 하나로만 저장·표시하고, 판정은 `ItemType.isAs(값)`(`js/item-type.js`)으로만 한다.** `'A/S'`, `'A/S용'`, `'AS'` 문자열 비교나 `startsWith('A')` 판정을 새로 쓰지 않는다. 예전 표기는 읽을 때만 `isAs`/`norm`이 받아 준다. A/S품은 `as-warehouse`(A/S 창고) 화면에서 모아 보고, 완제품 창고·사출 창고에서는 뺀다(재고 계산은 같은 모듈을 필터로 재사용).
 - LOT를 특정할 수 없는 수동 조정은 "LOT 미지정"으로 드러낸다. 실제 LOT에 임의 배정하지 않는다.
 - CSS 변수(`--accent-*`, `--bg-*`)를 사용한다. Chart.js 인스턴스는 다시 그리기 전에 `.destroy()`한다.
 - 표를 만들거나 고칠 때는 `table-layout` 스킬, 한글 깨짐은 `coding` 스킬을 따른다. 소스는 UTF-8이다 (PowerShell 5.1의 `Set-Content` 기본 인코딩 주의).

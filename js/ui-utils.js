@@ -801,7 +801,7 @@ const UIUtils = (function () {
                 // 같은 차종으로 묶어 A/S 전용 차종 판정이 누락되지 않게 한다.
                 const c = normCarModel((p && p.carModel) || '');
                 if (!c) return;
-                const as = String((p && p.itemType) || '').indexOf('A/S') >= 0;
+                const as = ItemType.isAs(p && p.itemType);
                 by[c] = (by[c] === undefined) ? as : (by[c] && as);
             });
             const set = new Set(Object.keys(by).filter(function (c) { return by[c]; }));
@@ -816,7 +816,7 @@ const UIUtils = (function () {
     function carModelLabel(carModel) {
         const c = String(carModel == null ? '' : carModel).trim();
         if (!c) return '';
-        return _asCarSet().has(normCarModel(c)) ? c + ' (A/S)' : c;
+        return _asCarSet().has(normCarModel(c)) ? c + ' (A/S품)' : c;
     }
 
     function sortCarModels(values, sourceRows) {

@@ -2,6 +2,7 @@
 // 사출 창고 (자재 재고관리)
 // ===================================================================
 var InjectionWarehouseModule = (function() {
+    let _asOnlyView = false;   // A/S 창고 화면에서 재사용할 때 true — render() 가 false 로 되돌린다
     const STORE = DB.STORES.INJECTION_INVENTORY;
     /** 차종 필터의 특수값 — 기초정보에 없는 차종으로 쌓인 재고만 모아 본다. */
     const UNKNOWN_CAR_FILTER = '__UNKNOWN_CAR__';
@@ -2783,6 +2784,7 @@ var InjectionWarehouseModule = (function() {
     }
 
     function render(container) {
+        _asOnlyView = false;
         const actionCards = `
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-left:auto;">
                 ${ProdAppleMenu.card({ label: '레이아웃', subtitle: '보관창고 배치도', icon: 'map', accent: '#06b6d4', onClick: "sessionStorage.setItem('mes_layout_back','injection-warehouse');Router.navigate('injection-layout')" })}
@@ -2908,10 +2910,11 @@ var InjectionWarehouseModule = (function() {
                             <h4><span class="material-symbols-outlined">grid_view</span> 차종별 재고 현황</h4>
                             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto;">
                                 <div id="injStockErrorAdminBar"></div>
-                                <label style="display:flex;align-items:center;gap:4px;font-size:0.84rem;white-space:nowrap;cursor:pointer;">
-                                    <input type="checkbox" id="injShowAsTiles" onchange="InjectionWarehouseModule.renderCarTiles()">
-                                    A/S품 표시 <span id="injShowAsCount" style="color:var(--text-muted);"></span>
-                                </label>
+                                <a href="#" onclick="Router.navigate('as-warehouse');return false;" title="A/S품은 A/S 창고에서 모아 관리합니다."
+                                   style="display:flex;align-items:center;gap:4px;font-size:0.84rem;white-space:nowrap;color:#b45309;text-decoration:none;font-weight:600;">
+                                    <span class="material-symbols-outlined" style="font-size:18px;">build</span>
+                                    A/S품은 A/S 창고에서 <span id="injShowAsCount" style="color:var(--text-muted);"></span>
+                                </a>
                                 <select id="injTileCarFilter" class="form-select" style="width:140px;"
                                     onchange="InjectionWarehouseModule.renderCarTiles()">
                                     <option value="">전체 차종</option>
@@ -3332,7 +3335,7 @@ var InjectionWarehouseModule = (function() {
     function _shortItemType(type) {
         const t = String(type || '').trim();
         if (!t) return '';
-        if (t === 'A/S품') return 'A/S';
+        if (ItemType.isAs(t)) return ItemType.AS;
         if (t === '양산품') return '양산';
         if (t === '개발품') return '개발';
         return t.replace(/품$/, '');
@@ -3443,13 +3446,13 @@ var InjectionWarehouseModule = (function() {
         const _products = Storage.getAll(DB.STORES.PRODUCTS) || [];
         const _isAsOnly = (carModel, items) => {
             const set = _getCarItemTypeSet(carModel, items, materials, _products);
-            return set.size > 0 && [...set].every(t => t === 'A/S');
+            return set.size > 0 && [...set].every(t => t === ItemType.AS);
         };
         const _byCount = ([carA, a], [carB, b]) => (b.length - a.length) || carA.localeCompare(carB, 'ko');
         const mainEntries = entries.filter(([car, items]) => !_isAsOnly(car, items)).sort(_byCount);
         const asEntries   = entries.filter(([car, items]) => _isAsOnly(car, items)).sort(_byCount);
 
-        const showAs = !!((document.getElementById('injShowAsTiles') || {}).checked);
+        const showAs = _asOnlyView || !!((document.getElementById('injShowAsTiles') || {}).checked);
         const asCountEl = document.getElementById('injShowAsCount');
         if (asCountEl) asCountEl.textContent = asEntries.length ? `(${asEntries.length})` : '';
 
@@ -3479,7 +3482,12 @@ var InjectionWarehouseModule = (function() {
         if (!mainEntries.length) {
             html = `<p style="color:var(--text-muted); padding:20px;">양산품 재고 데이터가 없습니다.</p>`;
         }
-        if (showAs && asEntries.length) {
+        if (_asOnlyView) {
+            // A/S 창고 화면 — A/S품 차종만 보여준다(같은 재고 계산·카드를 그대로 사용).
+            html = asEntries.length
+                ? _renderCols(asEntries)
+                : `<p style="color:var(--text-muted); padding:20px;">A/S품 사출 재고 데이터가 없습니다.</p>`;
+        } else if (showAs && asEntries.length) {
             html += `<div style="margin-top:18px;padding-top:12px;border-top:1px dashed var(--border-color);">
                 <div style="font-weight:700;font-size:0.9rem;margin-bottom:10px;color:#b45309;">A/S품 (${asEntries.length}개 차종)</div>
                 ${_renderCols(asEntries)}
@@ -10884,8 +10892,8 @@ var InjectionWarehouseModule = (function() {
         products.filter(function (p) { return UIUtils.sameCarModel(p.carModel, carModel); }).forEach(function (p) { if (p.itemType) types.add(p.itemType); });
         materials.filter(function (m) { return UIUtils.sameCarModel(m.carModel, carModel); }).forEach(function (m) { if (m.itemType) types.add(m.itemType); });
         if (!types.size) return 0; // 구분 정보 없음 → 양산 그룹 취급
-        // PRODUCTS.itemType은 'A/S품', INJECTION_MATERIALS.itemType은 'A/S'로 표기가 달라 정규화 후 비교한다
-        const hasNonAs = [...types].some(function (t) { return _shortItemType(t) !== 'A/S'; });
+        // PRODUCTS.itemType은 'A/S품', INJECTION_MATERIALS.itemType 표기가 달랐던 과거 데이터도 정규화 후 비교한다
+        const hasNonAs = [...types].some(function (t) { return _shortItemType(t) !== ItemType.AS; });
         return hasNonAs ? 0 : 1; // 0=양산(또는 혼합), 1=A/S품 전용
     }
 
@@ -13778,8 +13786,17 @@ var InjectionWarehouseModule = (function() {
         });
     }
 
+    // A/S 창고 화면 — 사출 창고의 차종 카드를 A/S품 차종만으로 그린다.
+    function renderAsOnlyInto(host) {
+        if (!host) return;
+        _asOnlyView = true;
+        host.innerHTML = '<div id="injCarTiles" style="display:flex;gap:12px;align-items:flex-start;"></div>';
+        renderCarTiles();
+    }
+
     return {
-        getStockMap: _calcStockMap,   // 사출 창고 화면과 같은 재고 계산 (엑셀 재고 스냅샷용)
+        getStockMap: _calcStockMap,
+        renderAsOnlyInto,   // 사출 창고 화면과 같은 재고 계산 (엑셀 재고 스냅샷용)
         render,
         _switchTab,
         loadData,

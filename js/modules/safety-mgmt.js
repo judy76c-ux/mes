@@ -932,7 +932,7 @@ var MSDSModule = (function () {
     ];
 
     /* 제품 구분 색상 */
-    const PROD_COLORS  = { '양산': '#059669', 'A/S': '#2563eb', '개발': '#7c3aed' };
+    const PROD_COLORS  = { '양산': '#059669', 'A/S품': '#2563eb', '개발': '#7c3aed' };
 
     /* 도료 카테고리 색상 */
     const CAT_META = {
@@ -952,12 +952,12 @@ var MSDSModule = (function () {
         _draw(container);
     }
 
-    /* itemType 정규화: '양산품'→'양산', '개발용'→'개발', 'A/S용'→'A/S' */
+    /* itemType 정규화: '양산품'→'양산', '개발용'→'개발', 'A/S계열'→'A/S품' */
     function _normType(raw) {
         if (!raw) return '';
+        if (ItemType.isAs(raw)) return ItemType.AS;
         let s = String(raw).replace(/품$/, '').trim();
         if (s === '개발용') return '개발';
-        if (s === 'A/S용' || s === 'AS용' || s === 'AS') return 'A/S';
         if (s === '양산용') return '양산';
         return s;
     }
@@ -1109,7 +1109,7 @@ var MSDSModule = (function () {
         }).join('');
 
         /* 제품구분 버튼 */
-        const ptBtns = ['전체','양산','A/S','개발'].map(function(t) {
+        const ptBtns = ['전체','양산',ItemType.AS,'개발'].map(function(t) {
             const active = _fState.pt === t;
             const col = active ? (PROD_COLORS[t] || '#2563eb') : 'var(--border-color)';
             const bg  = active ? (PROD_COLORS[t] || '#2563eb') + '18' : 'var(--bg-secondary)';
@@ -1408,7 +1408,7 @@ var MSDSModule = (function () {
                     <label class="form-label">제품 구분</label>
                     <select class="form-select" id="msds-itemType">
                         <option value="">-- 미지정 --</option>
-                        ${['양산','A/S','개발'].map(function(t){
+                        ${['양산',ItemType.AS,'개발'].map(function(t){
                             const sel = _normType(mat.itemType) === t ? 'selected' : '';
                             return `<option value="${t}" ${sel}>${t}</option>`;
                         }).join('')}
@@ -1702,7 +1702,7 @@ var MSDSModule = (function () {
 function _addCleaner() {
         const itemTypes = [
             { value: '양산', color: '#059669', bg: '#ecfdf5', border: '#a7f3d0' },
-            { value: 'A/S', color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe' },
+            { value: 'A/S품', color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe' },
             { value: '개발', color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe' }
         ];
         const body = `
