@@ -15832,34 +15832,64 @@ var ProdConditionsModule = (function() {
         return match ? Number(match[1]) : 0;
     }
 
+    // Robot #2~5 는 Robot #1 의 내용(관리항목·기준·입력방식 등)을 따라가되,
+    // 이미 있는 행의 위치(사용자가 정한 순서)는 그대로 둔다.
     function _syncRobotRowsOneToFive(rows) {
         const sourceRows = (rows || []).map(row => [...row]);
         const robotOneRows = sourceRows.filter(row => _robotProcessNumber(row[1]) === 1);
         if (!robotOneRows.length) return sourceRows;
 
-        const normalized = sourceRows.filter(row => {
-            const robotNo = _robotProcessNumber(row[1]);
-            return robotNo < 2 || robotNo > 6;
-        });
-        const insertAfter = normalized.reduce(
-            (last, row, idx) => _robotProcessNumber(row[1]) === 1 ? idx : last,
-            -1
-        );
-        if (insertAfter < 0) return normalized;
+        const itemKey = (row, seen) => {
+            const base = String(row[2] || '');
+            seen[base] = (seen[base] || 0) + 1;
+            return base + '#' + seen[base];
+        };
+        const oneByKey = new Map();
+        const seenOne = {};
+        robotOneRows.forEach(row => oneByKey.set(itemKey(row, seenOne), row));
 
-        const copies = [2, 3, 4, 5].flatMap(robotNo =>
-            robotOneRows.map(row => [
-                `Robot #${robotNo}`,
-                `Robot #${robotNo}`,
-                row[2],
-                row[3],
-                row[4],
-                row[5],
-                row[6]
-            ])
-        );
-        normalized.splice(insertAfter + 1, 0, ...copies);
-        return normalized;
+        const result = [];
+        const seenByRobot = {};
+        const presentKeys = {};
+        sourceRows.forEach(row => {
+            const robotNo = _robotProcessNumber(row[1]);
+            if (robotNo === 6) return;
+            if (robotNo >= 2 && robotNo <= 5) {
+                const seen = seenByRobot[robotNo] || (seenByRobot[robotNo] = {});
+                const key = itemKey(row, seen);
+                const src = oneByKey.get(key);
+                if (!src) return;
+                (presentKeys[robotNo] || (presentKeys[robotNo] = new Set())).add(key);
+                result.push([row[0], row[1], src[2], src[3], src[4], src[5], src[6]]);
+                return;
+            }
+            result.push(row);
+        });
+
+        for (let robotNo = 2; robotNo <= 5; robotNo++) {
+            const have = presentKeys[robotNo] || new Set();
+            const missing = [];
+            const seen = {};
+            robotOneRows.forEach(row => {
+                if (!have.has(itemKey(row, seen))) {
+                    missing.push([`Robot #${robotNo}`, `Robot #${robotNo}`, row[2], row[3], row[4], row[5], row[6]]);
+                }
+            });
+            if (!missing.length) continue;
+            let at = -1;
+            for (let i = 0; i < result.length; i++) {
+                if (_robotProcessNumber(result[i][1]) === robotNo) at = i;
+            }
+            if (at < 0) {
+                for (let n = robotNo - 1; n >= 1 && at < 0; n--) {
+                    for (let i = 0; i < result.length; i++) {
+                        if (_robotProcessNumber(result[i][1]) === n) at = i;
+                    }
+                }
+            }
+            result.splice(at + 1, 0, ...missing);
+        }
+        return result;
     }
 
     function _esc(v) {
@@ -17696,6 +17726,21 @@ var ProdConditionsModule = (function() {
         const linked = _csRowStdDocKeys(row[5], row[2], row[3]);
         return `
             <tr class="cs-template-edit-row" onpaste="ProdConditionsModule.pasteTemplatePhoto(event,this)" data-section="${_esc(row[0] || '')}">
+                <td style="text-align:center;white-space:nowrap;">
+                    <div style="display:flex;align-items:center;justify-content:center;gap:2px;">
+                        <span class="material-symbols-outlined cs-tpl-drag" draggable="true" title="끌어서 순서 이동"
+                              ondragstart="ProdConditionsModule.startTemplateRowDrag(event,this)"
+                              style="font-size:18px;color:var(--text-muted);cursor:grab;user-select:none;">drag_indicator</span>
+                        <div style="display:flex;flex-direction:column;gap:2px;">
+                            <button type="button" class="btn btn-outline btn-sm" title="위로 이동"
+                                    onclick="ProdConditionsModule.moveTemplateItemRow(this,-1)"
+                                    style="padding:0 4px;line-height:1;"><span class="material-symbols-outlined" style="font-size:16px;">keyboard_arrow_up</span></button>
+                            <button type="button" class="btn btn-outline btn-sm" title="아래로 이동"
+                                    onclick="ProdConditionsModule.moveTemplateItemRow(this,1)"
+                                    style="padding:0 4px;line-height:1;"><span class="material-symbols-outlined" style="font-size:16px;">keyboard_arrow_down</span></button>
+                        </div>
+                    </div>
+                </td>
                 <td><input class="data-table-cell-input cs-tpl-process" value="${_esc(row[1] || '')}" placeholder="공정명"
                     onchange="ProdConditionsModule.refreshTemplateDocOptions(this.closest('tr'))"></td>
                 <td><input class="data-table-cell-input cs-tpl-item" value="${_esc(row[2] || '')}" placeholder="관리항목"></td>
@@ -17752,6 +17797,7 @@ var ProdConditionsModule = (function() {
             `<div style="max-height:65vh;overflow:auto;">
                 <p style="margin:0 0 12px;color:var(--text-muted);font-size:0.82rem;">
                     공정 조건 C/S에 표시할 항목과 입력방식을 수정합니다. 위에서부터 입력 순서대로 표시됩니다.
+                    순서는 행 왼쪽의 ▲▼ 버튼이나 끌기(⋮⋮) 손잡이로 바꿉니다.
                     점검 위치 사진은 파일 선택 또는 캡처 후 해당 행에서 Ctrl+V 로 붙여넣습니다.
                 </p>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;
@@ -17771,13 +17817,19 @@ var ProdConditionsModule = (function() {
                         공정명과 관리항목이 모두 같은 행의 점검기준·입력방식·기준서 연결을 자동 반영합니다.
                     </span>
                 </div>
-                <table class="data-table" style="min-width:1200px;">
+                <style>
+                    .cs-template-edit-row.cs-drop-before > td { box-shadow: inset 0 3px 0 var(--accent-blue); }
+                    .cs-template-edit-row.cs-drop-after > td { box-shadow: inset 0 -3px 0 var(--accent-blue); }
+                    .cs-template-edit-row.cs-row-moved > td { background: rgba(37,99,235,0.12); }
+                </style>
+                <table class="data-table" style="min-width:1260px;">
                     <thead><tr>
-                        <th style="width:10%;">공정명</th>
-                        <th style="width:17%;">관리항목</th>
-                        <th style="width:20%;">점검사항(기준)</th>
-                        <th style="width:15%;">점검 위치 사진</th>
-                        <th style="width:19%;">기준서</th>
+                        <th style="width:5%;">순서</th>
+                        <th style="width:9%;">공정명</th>
+                        <th style="width:16%;">관리항목</th>
+                        <th style="width:19%;">점검사항(기준)</th>
+                        <th style="width:14%;">점검 위치 사진</th>
+                        <th style="width:18%;">기준서</th>
                         <th style="width:8%;">입력 방식</th>
                         <th style="width:11%;">행 작업</th>
                     </tr></thead>
@@ -17797,6 +17849,80 @@ var ProdConditionsModule = (function() {
             'xxl'
         );
         _loadTemplateDocOptions(csType);
+        _bindTemplateRowDrag();
+    }
+
+    // ── 행 순서 이동 (버튼 / 끌어서 놓기) ──────────────────────────
+    let _csDragRow = null;
+
+    function _flashMovedTemplateRow(row) {
+        if (!row) return;
+        row.classList.add('cs-row-moved');
+        row.scrollIntoView({ block: 'nearest' });
+        setTimeout(() => row.classList.remove('cs-row-moved'), 700);
+    }
+
+    function moveTemplateItemRow(button, direction) {
+        if (!_isAdmin()) {
+            UIUtils.toast('양식 항목 순서 변경은 관리자만 가능합니다.', 'warning');
+            return;
+        }
+        const row = button?.closest('.cs-template-edit-row');
+        if (!row) return;
+        if (direction < 0 && row.previousElementSibling) row.previousElementSibling.before(row);
+        else if (direction > 0 && row.nextElementSibling) row.nextElementSibling.after(row);
+        else return;
+        _flashMovedTemplateRow(row);
+    }
+
+    function startTemplateRowDrag(event, handle) {
+        const row = handle?.closest('.cs-template-edit-row');
+        if (!row || !_isAdmin()) { event.preventDefault(); return; }
+        _csDragRow = row;
+        event.dataTransfer.effectAllowed = 'move';
+        try { event.dataTransfer.setData('text/plain', 'cs-template-row'); } catch (e) { /* 일부 브라우저 */ }
+        try { event.dataTransfer.setDragImage(row, 24, 16); } catch (e) { /* 기본 이미지 사용 */ }
+        row.style.opacity = '0.45';
+    }
+
+    function _clearTemplateDropMarks() {
+        document.querySelectorAll('#csTemplateEditorRows .cs-drop-before, #csTemplateEditorRows .cs-drop-after')
+            .forEach(el => el.classList.remove('cs-drop-before', 'cs-drop-after'));
+    }
+
+    function _bindTemplateRowDrag() {
+        const tbody = document.getElementById('csTemplateEditorRows');
+        if (!tbody) return;
+        const targetRow = event => {
+            const row = event.target.closest && event.target.closest('.cs-template-edit-row');
+            return row && row !== _csDragRow ? row : null;
+        };
+        tbody.addEventListener('dragover', event => {
+            if (!_csDragRow) return;
+            const row = targetRow(event);
+            if (!row) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            const rect = row.getBoundingClientRect();
+            const after = event.clientY > rect.top + rect.height / 2;
+            _clearTemplateDropMarks();
+            row.classList.add(after ? 'cs-drop-after' : 'cs-drop-before');
+        });
+        tbody.addEventListener('drop', event => {
+            if (!_csDragRow) return;
+            const row = targetRow(event);
+            if (!row) return;
+            event.preventDefault();
+            if (row.classList.contains('cs-drop-after')) row.after(_csDragRow);
+            else row.before(_csDragRow);
+            _clearTemplateDropMarks();
+            _flashMovedTemplateRow(_csDragRow);
+        });
+        tbody.addEventListener('dragend', () => {
+            _clearTemplateDropMarks();
+            if (_csDragRow) _csDragRow.style.opacity = '';
+            _csDragRow = null;
+        });
     }
 
     function addTemplateItemRow() {
@@ -18284,6 +18410,8 @@ var ProdConditionsModule = (function() {
         toggleLine,
         selectPcLine,
         openStdDoc,
+        moveTemplateItemRow,
+        startTemplateRowDrag,
         onPcDateChange,
         onPcLineChange,
         selectPcPlan,
