@@ -6,7 +6,6 @@
  * 재고 계산은 새로 만들지 않는다.
  *  - 완제품: ProductWarehouseModule 의 재고 화면을 A/S 필터('as')로 그대로 띄운다.
  *  - 사출 소재: InjectionWarehouseModule 의 차종 카드를 A/S 차종만으로 그린다.
- *  - 레이저 대기: LaserStandbyModule 의 대기품 화면(도장 완료·레이저 미작업 재공품)을 A/S품만으로 그린다.
  * 생산·검사·출고 흐름은 양산품과 같은 데이터를 쓰므로 이 화면은 보는 위치만 따로 둔다.
  * A/S 판정은 ItemType.isAs 하나만 쓴다.
  */
@@ -14,8 +13,7 @@ var AsWarehouseModule = (function () {
 
     const TABS = [
         { id: 'fp',  icon: 'inventory_2', title: '완제품',  sub: 'A/S 완제품 재고' },
-        { id: 'inj', icon: 'view_in_ar',  title: '사출 소재', sub: 'A/S 사출품 재고' },
-        { id: 'laser', icon: 'hourglass_top', title: '레이저 대기', sub: '도장 완료 · 레이저 미작업 재공품' }
+        { id: 'inj', icon: 'view_in_ar',  title: '사출 소재', sub: 'A/S 사출품 재고' }
     ];
     let _tab = 'fp';
 
@@ -64,9 +62,6 @@ var AsWarehouseModule = (function () {
             body.innerHTML = '<div class="stat-cards" id="pwStats"></div><div id="pwBlocks"></div>';
             ProductWarehouseModule.setSectionFilter('as');
             ProductWarehouseModule.loadData();
-        } else if (_tab === 'laser') {
-            ProductWarehouseModule.setSectionFilter('noAs');
-            LaserStandbyModule.renderAsOnlyInto(body);
         } else {
             ProductWarehouseModule.setSectionFilter('noAs');
             InjectionWarehouseModule.renderAsOnlyInto(body);

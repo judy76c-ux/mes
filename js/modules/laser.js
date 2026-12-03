@@ -6846,22 +6846,45 @@ var LaserStandbyModule = (function() {
             _renderNotReadyState();
         }
         try {
-            await _ensureManualOverridesLoaded();
-            await _ensureHistoryResetsLoaded();
-            await _ensureUnmatchedActionsLoaded();
-            await _ensureConfirmCutoverLoaded();
-            await _ensureInboundConfirmLoaded();
-            await _ensureStocktakeLogLoaded();
-            await _ensureManualAdjustAcksLoaded();
-            await _ensureUnassignedLotAcksLoaded();
+            // 서로 독립적인 설정 읽기 — 순서대로 기다리면 서버 왕복이 8번 쌓인다.
+            await Promise.all([
+                _ensureManualOverridesLoaded(),
+                _ensureHistoryResetsLoaded(),
+                _ensureUnmatchedActionsLoaded(),
+                _ensureConfirmCutoverLoaded(),
+                _ensureInboundConfirmLoaded(),
+                _ensureStocktakeLogLoaded(),
+                _ensureManualAdjustAcksLoaded(),
+                _ensureUnassignedLotAcksLoaded()
+            ]);
         } catch (e) {
             console.warn('[LaserStandbyModule] CONFIG 수기조정/리셋/미차감/입고확인 로드 실패:', e);
         }
         renderAll();
     }
 
+    // 재고 스냅샷을 만드는 동안만 켜지는 제품 조회 메모. 같은 (제품 배열, 차종·품명·컬러) 조회가
+    // 기록 수만큼 반복되므로 결과를 재사용한다. 스냅샷이 끝나면 버려서 오래된 값이 남지 않는다.
+    let _lookupMemo = null;
+    function _memoLookup(kind, products, arg, compute) {
+        if (!_lookupMemo || !products) return compute();
+        let perProducts = _lookupMemo.get(products);
+        if (!perProducts) { perProducts = new Map(); _lookupMemo.set(products, perProducts); }
+        const row = arg || {};
+        const key = kind + '|' + String(row.productId || '').trim() + '|' + String(row.carModel || '').trim()
+            + '|' + String(row.partName || '').trim() + '|' + String(row.color || '').trim();
+        if (perProducts.has(key)) return perProducts.get(key);
+        const value = compute();
+        perProducts.set(key, value);
+        return value;
+    }
+
     // 제품 조회 헬퍼 — 컬러가 있으면 제품 마스터 컬러와 정확히 일치해야 함 (다른 컬러로 조용히 치환하지 않음)
     function findProduct(products, w) {
+        return _memoLookup('f', products, w, function() { return _findProductUncached(products, w); });
+    }
+
+    function _findProductUncached(products, w) {
         const productId = String((w && w.productId) || '').trim();
         if (productId) {
             const byId = products.find(function(p) { return String((p && p.id) || '') === productId; });
@@ -6893,6 +6916,10 @@ var LaserStandbyModule = (function() {
     }
 
     function _findProductByInjectionPart(products, injectionMaterials, row) {
+        return _memoLookup('i', products, row, function() { return _findProductByInjectionPartUncached(products, injectionMaterials, row); });
+    }
+
+    function _findProductByInjectionPartUncached(products, injectionMaterials, row) {
         const car = String(row.carModel || '').trim();
         const part = String(row.partName || '').trim();
         const color = String(row.color || '').trim();
@@ -7069,6 +7096,10 @@ var LaserStandbyModule = (function() {
     /** 레이저 대기용 제품 해석 — 컬러 불일치·사출명 매핑 폴백 */
     function _resolveProductForStandby(row, products, injectionMaterials) {
         if (!row) return null;
+        return _memoLookup('r', products, row, function() { return _resolveProductForStandbyUncached(row, products, injectionMaterials); });
+    }
+
+    function _resolveProductForStandbyUncached(row, products, injectionMaterials) {
         let prod = findProduct(products, row)
             || _findProductByInjectionPart(products, injectionMaterials, row);
         if (prod) return prod;
@@ -7767,6 +7798,15 @@ var LaserStandbyModule = (function() {
     }
 
     function _buildInventorySnapshot() {
+        _lookupMemo = new WeakMap();
+        try {
+            return _buildInventorySnapshotCore();
+        } finally {
+            _lookupMemo = null;
+        }
+    }
+
+    function _buildInventorySnapshotCore() {
         const paintingWorks = Storage.getAll(DB.STORES.PAINTING_WORK) || [];
         const laserWorks = Storage.getAll(DB.STORES.LASER_WORK_LOG) || [];
         const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
@@ -7776,8 +7816,7 @@ var LaserStandbyModule = (function() {
         const laserPaintWorks = paintingWorks
             .map(w => _canonicalStandbyRecord(w, products, injectionMaterials))
             .filter(w => {
-            const prod = (w.productId && products.find(function (p) { return String(p.id || '') === String(w.productId); }))
-                || findProduct(products, w)
+            const prod = findProduct(products, w)
                 || _resolveProductForStandby(w, products, injectionMaterials);
             return _isPaintingWorkLaserStandbyInbound(w, prod);
         });
@@ -11643,12 +11682,14 @@ var LaserStandbyModule = (function() {
     // 서버에서 대기 재고 원본(도장/레이저 작업·제품·사출자재)과 CONFIG 수기 보정을 다시 받는다.
     async function _reloadStandbySources() {
         await Promise.allSettled(_REQUIRED_STORES.map(s => Storage.refresh(s)));
-        await _ensureManualOverridesLoaded(true);
-        await _ensureHistoryResetsLoaded(true);
-        await _ensureUnmatchedActionsLoaded(true);
-        await _ensureConfirmCutoverLoaded();
-        await _ensureInboundConfirmLoaded(true);
-        await _ensureStocktakeLogLoaded(true);
+        await Promise.all([
+            _ensureManualOverridesLoaded(true),
+            _ensureHistoryResetsLoaded(true),
+            _ensureUnmatchedActionsLoaded(true),
+            _ensureConfirmCutoverLoaded(),
+            _ensureInboundConfirmLoaded(true),
+            _ensureStocktakeLogLoaded(true)
+        ]);
     }
 
     async function refresh() {
