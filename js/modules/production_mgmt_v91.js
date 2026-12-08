@@ -45304,11 +45304,15 @@ var DischargeFacilityModule = (function () {
                 const p = m.prevention[pi];
                 const isFirst = n === 0, isLast = n === idx.length - 1;
                 const cls = (isLast ? 'last' : '');
-                const powerCell = E ? val('dfPower' + key, d.power[key], '계량기누계') : _esc(d.power[key] || '계량기누계');
+                // 전력사용량: A 그룹은 한 칸(계량기 공유), B 그룹은 설치위치마다 따로(B라인 / B 건조) 입력한다.
+                // B 첫 행은 기존 키 'B'를 그대로 써서 예전 기록이 B라인 값으로 보인다.
+                const perRow = key === 'B';
+                const pKey = perRow && n > 0 ? key + n : key;
+                const powerCell = E ? val('dfPower' + pKey, d.power[pKey], '계량기누계') : _esc(d.power[pKey] || '계량기누계');
                 t2 += `<tr class="${cls}">
                     ${first ? `<td rowspan="${total}" class="g">${_ml(m.facilityName)}</td>` : ''}
                     <td>${_esc(p.loc)}</td>
-                    ${isFirst ? `<td rowspan="${idx.length}" class="g">${powerCell}</td>` : ''}
+                    ${perRow ? `<td class="g">${powerCell}</td>` : (isFirst ? `<td rowspan="${idx.length}" class="g">${powerCell}</td>` : '')}
                     <td>${_esc(p.cap)}</td><td>${_esc(p.qty)}</td>
                     ${isFirst ? `<td rowspan="${idx.length}" class="g">${_esc(g.pollutant)}</td><td rowspan="${idx.length}" class="g">${_esc(g.conc)}</td><td rowspan="${idx.length}" class="g eff">${_esc(g.eff)}</td>` : ''}
                     ${isFirst ? `<td rowspan="${idx.length}" class="g">${val('dfChemName' + key, (d.chem[key] || {}).name)}</td><td rowspan="${idx.length}" class="g">${val('dfChemAmt' + key, (d.chem[key] || {}).amount)}</td>` : ''}
@@ -45434,7 +45438,13 @@ var DischargeFacilityModule = (function () {
                 const remark = g('dfRemark' + i) || _status(old);
                 return { start: off ? '0' : g('dfStart' + i), end: off ? '0' : g('dfEnd' + i), remark: remark };
             }),
-            power: { A: g('dfPowerA'), B: g('dfPowerB') },
+            power: (function () {
+                const out = { A: g('dfPowerA'), B: g('dfPowerB') };
+                document.querySelectorAll('[id^="dfPowerB"]').forEach(function (el) {
+                    out[el.id.slice('dfPower'.length)] = String(el.value || '').trim();
+                });
+                return out;
+            })(),
             chem: { A: { name: g('dfChemNameA'), amount: g('dfChemAmtA') }, B: { name: g('dfChemNameB'), amount: g('dfChemAmtB') } },
             repairs: []
         };
