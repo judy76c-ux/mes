@@ -12,15 +12,30 @@ var RobotPgFilesModule = (function () {
     const STORE = DB.STORES.ROBOT_PROGRAM_FILES;
     const PAGE_ID = 'paint-robot';
     const ROBOT_COUNT = { A: 6, B: 4 };
-    const CATEGORIES = ['TRY-OUT', '4M-Man', '4M-Machine', '4M-Material', '4M-Method', '정기 백업'];
+    // 구분: 개발품은 개발 TRY-OUT, 양산 차종은 4M 변경 또는 정기 백업. 4M 변경은 4M 항목(Man/Machine/Material/Method)을 함께 기록한다.
+    // 예전 값('TRY-OUT', '4M-Man' 등)으로 올린 판은 _normCat 으로 새 구분에 맞춰 읽는다.
+    const CATEGORIES = ['개발 TRY-OUT', '4M 변경', '정기 백업'];
+    const FOUR_M = ['Man', 'Machine', 'Material', 'Method'];
     const CATEGORY_STYLE = {
-        'TRY-OUT': 'background:rgba(124,58,237,.12);color:#6d28d9;',
-        '4M-Man': 'background:rgba(37,99,235,.12);color:#1d4ed8;',
-        '4M-Machine': 'background:rgba(234,88,12,.12);color:#c2410c;',
-        '4M-Material': 'background:rgba(22,163,74,.12);color:#15803d;',
-        '4M-Method': 'background:rgba(219,39,119,.12);color:#be185d;',
+        '개발 TRY-OUT': 'background:rgba(124,58,237,.12);color:#6d28d9;',
+        '4M 변경': 'background:rgba(219,39,119,.12);color:#be185d;',
         '정기 백업': 'background:rgba(100,116,139,.14);color:#475569;'
     };
+    function _normCat(cat) {
+        if (cat === 'TRY-OUT') return '개발 TRY-OUT';
+        if (/^4M-/.test(cat || '')) return '4M 변경';
+        return cat || '';
+    }
+    function _fourMOf(doc) {
+        if (doc && doc.fourM) return doc.fourM;
+        const m = /^4M-(w+)$/.exec((doc && doc.category) || '');
+        return m ? m[1] : '';
+    }
+    function _catText(doc) {
+        const c = _normCat(doc && doc.category);
+        const m = c === '4M 변경' ? _fourMOf(doc) : '';
+        return c + (m ? ' · ' + m : '');
+    }
 
     let _el = null;
     let _line = 'A';
@@ -59,9 +74,10 @@ var RobotPgFilesModule = (function () {
     }
     function _keyOf(line, robot, jobName) { return `${line}|${robot}|${jobName}`; }
     function _docKey(d) { return _keyOf(d.line, d.robot, d.jobName); }
-    function _catBadge(cat) {
+    function _catBadge(doc) {
+        const cat = _normCat(doc && doc.category);
         if (!cat) return '';
-        return `<span style="display:inline-block;padding:1px 8px;border-radius:999px;font-size:.72rem;font-weight:700;white-space:nowrap;${CATEGORY_STYLE[cat] || ''}">${_esc(cat)}</span>`;
+        return `<span style="display:inline-block;padding:1px 8px;border-radius:999px;font-size:.72rem;font-weight:700;white-space:nowrap;${CATEGORY_STYLE[cat] || ''}">${_esc(_catText(doc))}</span>`;
     }
     function _b64(buffer) {
         const bytes = new Uint8Array(buffer);
@@ -192,7 +208,7 @@ var RobotPgFilesModule = (function () {
                     <td ${TD_NUM}>${list.length}</td>
                     <td ${TD}>${base ? `${base.rev}판 · ${_fmtDate(base.uploadedAt).slice(0, 10)}` : '-'}</td>
                     <td ${TD}>${latest.rev}판 · ${_fmtDate(latest.uploadedAt)}</td>
-                    <td ${TD}>${_catBadge(latest.category)}</td>
+                    <td ${TD}>${_catBadge(latest)}</td>
                     <td ${TD_WRAP}>${change}</td>
                     <td ${TD}>${_esc(latest.uploadedBy || '')}</td>
                 </tr>
@@ -229,7 +245,7 @@ var RobotPgFilesModule = (function () {
                 <td ${TD}><b>${v.rev}판</b>${v.isBaseline ? ' <span style="display:inline-block;padding:1px 7px;border-radius:999px;font-size:.7rem;font-weight:800;background:#7c3aed;color:#fff;">기준</span>' : ''}</td>
                 <td ${TD}>${_actionButtons(v, list)}</td>
                 <td ${TD}>${_fmtDate(v.uploadedAt)}</td>
-                <td ${TD}>${_catBadge(v.category)}</td>
+                <td ${TD}>${_catBadge(v)}</td>
                 <td ${TD}>${_esc(v.carModel || '')}</td>
                 <td ${TD}>${_esc(v.partName || '')}</td>
                 <td ${TD_WRAP}>${_esc(v.reason || '')}</td>
@@ -302,9 +318,14 @@ var RobotPgFilesModule = (function () {
                             ${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${_robotFilter === i + 1 ? 'selected' : ''}>Robot #${i + 1}</option>`).join('')}
                         </select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">구분 *</span>
-                        <select class="form-select" id="rpfCat" style="width:auto;">
+                        <select class="form-select" id="rpfCat" style="width:auto;" onchange="RobotPgFilesModule.onCategory()">
                             <option value="">선택</option>
                             ${CATEGORIES.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join('')}
+                        </select></div>
+                    <div id="rpf4mBox" style="display:none;flex-direction:column;gap:4px;"><span style="${label}">4M 항목 *</span>
+                        <select class="form-select" id="rpf4m" style="width:auto;">
+                            <option value="">선택</option>
+                            ${FOUR_M.map(c => `<option value="${c}">${c}</option>`).join('')}
                         </select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">차종</span>
                         <input class="form-input" id="rpfCar" list="rpfCarList" value="${_esc((pre && pre.car) || '')}" style="width:auto;min-width:9em;" autocomplete="off">
@@ -430,14 +451,22 @@ var RobotPgFilesModule = (function () {
             </table></div>`;
     }
 
+    // 구분이 '4M 변경'일 때만 4M 항목 선택을 보인다
+    function onCategory() {
+        const box = document.getElementById('rpf4mBox');
+        if (box) box.style.display = document.getElementById('rpfCat')?.value === '4M 변경' ? 'flex' : 'none';
+    }
+
     async function _saveUpload() {
         const robot = Number(document.getElementById('rpfRobot')?.value) || 0;
         const category = document.getElementById('rpfCat')?.value || '';
+        const fourM = category === '4M 변경' ? (document.getElementById('rpf4m')?.value || '') : '';
         const carModel = (document.getElementById('rpfCar')?.value || '').trim();
         const partName = (document.getElementById('rpfPart')?.value || '').trim();
         const reason = (document.getElementById('rpfReason')?.value || '').trim();
         if (!robot) { UIUtils.toast('로봇을 고르세요.', 'warning'); return; }
-        if (!category) { UIUtils.toast('구분(TRY-OUT / 4M / 정기 백업)을 고르세요.', 'warning'); return; }
+        if (!category) { UIUtils.toast('구분(개발 TRY-OUT / 4M 변경 / 정기 백업)을 고르세요.', 'warning'); return; }
+        if (category === '4M 변경' && !fourM) { UIUtils.toast('4M 항목(Man / Machine / Material / Method)을 고르세요.', 'warning'); return; }
         if (!reason && category !== '정기 백업') { UIUtils.toast('변경 사유를 입력하세요.', 'warning'); return; }
         if (!_pending.length) { UIUtils.toast('JBI 파일을 고르세요.', 'warning'); return; }
         if (_pending.some(it => it.status === 'norobot')) { await analyzeFiles(); }
@@ -462,7 +491,7 @@ var RobotPgFilesModule = (function () {
                     fileName: it.fileName, size: it.size, encoding: it.encoding, hash: it.hash,
                     jobDate: it.jobDate, pointCount: it.pointCount, instCount: it.instCount,
                     content: it.text,
-                    category, carModel, partName, reason,
+                    category, fourM, carModel, partName, reason,
                     uploadedAt: now, uploadedBy: by,
                     isBaseline: isFirst,
                     baselineAt: isFirst ? now : '', baselineBy: isFirst ? by + ' (최초 판 자동 지정)' : '',
@@ -516,7 +545,7 @@ var RobotPgFilesModule = (function () {
         const base = _baselineOf(list);
         const options = list.filter(x => x.id !== v.id).map(x => {
             const tag = [x.isBaseline ? '기준' : '', (x.rev || 0) === (v.rev || 0) - 1 ? '직전' : ''].filter(Boolean).join('·');
-            return `<option value="${x.id}" ${other && other.id === x.id ? 'selected' : ''}>${x.rev}판${tag ? ` (${tag})` : ''} · ${_fmtDate(x.uploadedAt).slice(0, 10)} · ${_esc(x.category || '')}</option>`;
+            return `<option value="${x.id}" ${other && other.id === x.id ? 'selected' : ''}>${x.rev}판${tag ? ` (${tag})` : ''} · ${_fmtDate(x.uploadedAt).slice(0, 10)} · ${_esc(_catText(x))}</option>`;
         }).join('');
         UIUtils.openModal({
             title: `변경점 — Robot #${v.robot} ${v.jobName} ${v.rev}판`,
@@ -527,7 +556,7 @@ var RobotPgFilesModule = (function () {
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
                     <span style="font-size:.8rem;font-weight:700;white-space:nowrap;">비교 대상</span>
                     <select class="form-select" style="width:auto;" onchange="RobotPgFilesModule.openDiff('${v.id}', this.value)">${options}</select>
-                    <span style="font-size:.8rem;color:var(--text-muted);white-space:nowrap;">→ ${v.rev}판 (${_fmtDate(v.uploadedAt)} · ${_esc(v.category || '')} · ${_esc(v.uploadedBy || '')})</span>
+                    <span style="font-size:.8rem;color:var(--text-muted);white-space:nowrap;">→ ${v.rev}판 (${_fmtDate(v.uploadedAt)} · ${_esc(_catText(v))} · ${_esc(v.uploadedBy || '')})</span>
                     ${base && other && other.id !== base.id && base.id !== v.id ? `<button type="button" class="btn btn-outline btn-sm" onclick="RobotPgFilesModule.openDiff('${v.id}','base')">기준 판과 비교</button>` : ''}
                 </div>
                 ${v.reason ? `<div style="font-size:.8rem;margin-bottom:10px;padding:6px 10px;border-radius:8px;background:var(--bg-secondary, #f8fafc);"><b>사유</b> ${_esc(v.reason)}</div>` : ''}
@@ -642,7 +671,9 @@ var RobotPgFilesModule = (function () {
         const logo = new URL('assets/print-design/kc-logo.png', document.baseURI).href;
         const today = _fmtDate(new Date().toISOString());
         const verLabel = v => `${v.rev}판${v.isBaseline ? ' (기준)' : ''}`;
-        const checks = CATEGORIES.map(c => `<span class="chk">${b.category === c ? '■' : '□'} ${_esc(c)}</span>`).join('');
+        const bCat = _normCat(b.category), bFourM = bCat === '4M 변경' ? _fourMOf(b) : '';
+        const checks = CATEGORIES.map(c => `<span class="chk">${bCat === c ? '■' : '□'} ${_esc(c)}</span>`).join('')
+            + (bCat === '4M 변경' ? FOUR_M.map(c => `<span class="chk">${bFourM === c ? '■' : '□'} ${c}</span>`).join('') : '');
 
         // 교시점 축별 표
         const pointRows = [];
@@ -676,7 +707,7 @@ var RobotPgFilesModule = (function () {
         if (gap) raw += `<tr class="gap"><td colspan="4">… 같은 줄 ${gap}개 …</td></tr>`;
 
         const historyRows = [...list].reverse().map(v => `<tr class="${v.id === b.id ? 'me' : ''}"><td class="c">${v.rev}판${v.isBaseline ? ' ★' : ''}</td><td class="c">${_fmtDate(v.uploadedAt)}</td>
-            <td class="c">${_esc(v.category || '')}</td><td>${_esc([v.carModel, v.partName].filter(Boolean).join(' / '))}</td><td>${_esc(v.reason || '')}</td>
+            <td class="c">${_esc(_catText(v))}</td><td>${_esc([v.carModel, v.partName].filter(Boolean).join(' / '))}</td><td>${_esc(v.reason || '')}</td>
             <td class="c">${_esc(v.uploadedBy || '')}</td><td>${v.isBaseline ? '기준 판' : _esc(v.baseSummary || '')}</td></tr>`).join('');
 
         return `<!doctype html><html lang="ko"><head><meta charset="utf-8">
@@ -724,7 +755,7 @@ var RobotPgFilesModule = (function () {
     <tr><th>라인 / 로봇</th><td>${_esc(b.line)}라인 Robot #${_esc(b.robot)}</td><th>잡 이름 / 파일</th><td>${_esc(b.jobName)} / ${_esc(b.fileName || '')}</td></tr>
     <tr><th>변경 구분</th><td colspan="3">${checks}</td></tr>
     <tr><th>차종 / 품명</th><td>${_esc(b.carModel || '-')} / ${_esc(b.partName || '-')}</td><th>작성자 / 업로드</th><td>${_esc(b.uploadedBy || '')} / ${_fmtDate(b.uploadedAt)}</td></tr>
-    <tr><th>비교 기준</th><td>${verLabel(a)} · ${_fmtDate(a.uploadedAt)} · ${_esc(a.category || '')}</td><th>변경 판</th><td>${verLabel(b)} · 컨트롤러 저장 ${_esc(b.jobDate || '-')}</td></tr>
+    <tr><th>비교 기준</th><td>${verLabel(a)} · ${_fmtDate(a.uploadedAt)} · ${_esc(_catText(a))}</td><th>변경 판</th><td>${verLabel(b)} · 컨트롤러 저장 ${_esc(b.jobDate || '-')}</td></tr>
     <tr><th>변경 사유</th><td colspan="3" style="white-space:pre-wrap;">${_esc(b.reason || '')}</td></tr>
     ${base ? `<tr><th>현재 기준 판</th><td colspan="3">${base.rev}판 · 지정 ${_fmtDate(base.baselineAt)} ${_esc(base.baselineBy || '')}${base.baselineNote ? ' · ' + _esc(base.baselineNote) : ''}</td></tr>` : ''}
 </table>
@@ -745,7 +776,7 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
     <thead><tr><th colspan="2" style="text-align:left;">${verLabel(a)}</th><th colspan="2" style="text-align:left;">${verLabel(b)}</th></tr></thead>
     <tbody>${raw}</tbody></table>
 
-<h2>${pointRows.length ? 5 : 4}. 판 이력 (TRY-OUT / 4M 변경)</h2>
+<h2>${pointRows.length ? 5 : 4}. 판 이력 (개발 TRY-OUT · 4M 변경 · 정기 백업)</h2>
 <table>
     <thead><tr><th>판</th><th>업로드</th><th>구분</th><th>차종 / 품명</th><th>사유</th><th>작성자</th><th>기준 판 대비</th></tr></thead>
     <tbody>${historyRows}</tbody></table>
@@ -794,7 +825,7 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
             title: `기준 판 지정 — Robot #${v.robot} ${v.jobName}`,
             body: `
                 <div style="font-size:.86rem;line-height:1.6;margin-bottom:10px;">
-                    <b>${v.rev}판</b>(${_fmtDate(v.uploadedAt)} · ${_esc(v.category || '')})을 기준 판으로 지정합니다.<br>
+                    <b>${v.rev}판</b>(${_fmtDate(v.uploadedAt)} · ${_esc(_catText(v))})을 기준 판으로 지정합니다.<br>
                     ${old ? `지금 기준은 <b>${old.rev}판</b>입니다. ` : ''}이 잡의 다른 판 ${list.length - 1}개의 '기준 판 대비' 변경점을 새 기준으로 다시 계산합니다.
                 </div>
                 <label class="form-label">지정 사유 <span style="color:var(--text-muted);font-weight:400;">(선택)</span></label>
@@ -845,7 +876,7 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
         const v = _findDoc(id);
         if (!v) return;
         if (v.isBaseline) { UIUtils.toast('기준 판은 삭제할 수 없습니다. 다른 판을 기준으로 지정한 뒤 삭제하세요.', 'warning'); return; }
-        UIUtils.confirm(`Robot #${v.robot} ${v.jobName} ${v.rev}판(${_fmtDate(v.uploadedAt)} · ${v.category || ''})을 삭제할까요?\n원본 파일도 함께 지워지며 되돌릴 수 없습니다.`, async () => {
+        UIUtils.confirm(`Robot #${v.robot} ${v.jobName} ${v.rev}판(${_fmtDate(v.uploadedAt)} · ${_catText(v)})을 삭제할까요?\n원본 파일도 함께 지워지며 되돌릴 수 없습니다.`, async () => {
             try {
                 await Storage.remove(STORE, v.id);
                 _contentCache.delete(v.id);
@@ -861,6 +892,6 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
         render, setFocus, setRobotFilter, setSearch, toggleJob,
         openUpload, analyzeFiles, getContent,
         openDiff, printReport, download, setBaseline, deleteVersion,
-        CATEGORIES
+        onCategory, CATEGORIES
     };
 })();

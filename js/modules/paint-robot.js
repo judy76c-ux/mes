@@ -1,5 +1,5 @@
 /**
- * 도장로봇 — 로봇별 프로그램 리스트 + 야스카와 로봇 프로그램(JBI) 판 이력 · TRY-OUT / 4M 변경점 관리
+ * 도장로봇 — 로봇별 프로그램 리스트 + 야스카와 로봇 프로그램(JBI) 판 이력 · 개발 TRY-OUT / 4M 변경 관리
  * 페이지: paint-robot (사이드바 생산 관리 > 도장지그 아래)
  * - 프로그램 리스트: 「로봇 프로그램 기준서」(robot_pg_std_data) 표의 '동작 컨트롤' 칸을 로봇별로 모은 목록 (읽기 전용)
  * - JBI 판 이력: RobotPgFilesModule(js/modules/robot-pg-files.js)이 그린다
@@ -49,7 +49,7 @@ var PaintRobotModule = (function () {
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                     <span class="material-symbols-outlined" style="font-size:26px;color:#7c3aed;">smart_toy</span>
                     <div style="font-size:1.05rem;font-weight:800;color:var(--text-primary);">도장로봇</div>
-                    <span style="font-size:.78rem;color:var(--text-muted);">로봇별 프로그램 리스트(도료 컨트롤 CH 1~5 입력) · 야스카와 로봇 프로그램(JBI) 판 이력 · TRY-OUT / 4M 변경 관리</span>
+                    <span style="font-size:.78rem;color:var(--text-muted);">로봇별 프로그램 리스트(도료 컨트롤 CH 1~5 입력) · 야스카와 로봇 프로그램(JBI) 판 이력 · 개발 TRY-OUT / 4M 변경 관리</span>
                     <button type="button" class="btn btn-outline btn-sm" style="margin-left:auto;white-space:nowrap;"
                             onclick="Router.navigate('robot-pg-std')" title="A/B라인 로봇 프로그램명·도료컨트롤러·스핀들 기준표">
                         <span class="material-symbols-outlined">table_chart</span> 로봇 프로그램 기준서
@@ -102,9 +102,9 @@ var PaintRobotModule = (function () {
                 const ctrl = blank(r[`r${n}c`]) ? '' : String(r[`r${n}c`]).trim();
                 if (!prog || isNone(prog)) continue;
                 let item = out[n].find(x => x.program === prog);
-                if (!item) { item = { program: prog, uses: [], controllers: [], spindles: [], drivers: [] }; out[n].push(item); }
+                if (!item) { item = { program: prog, uses: [], pairs: [], controllers: [], spindles: [], drivers: [] }; out[n].push(item); }
                 const use = [car, part].filter(Boolean).join(' / ');
-                if (use && !item.uses.includes(use)) item.uses.push(use);
+                if (use && !item.uses.includes(use)) { item.uses.push(use); item.pairs.push({ car, part }); }
                 if (ctrl && !isNone(ctrl) && !item.controllers.includes(ctrl)) item.controllers.push(ctrl);
                 const sp = carry[`r${n}s`], dr = carry[`r${n}d`];
                 if (sp && !item.spindles.includes(sp)) item.spindles.push(sp);
@@ -212,7 +212,8 @@ var PaintRobotModule = (function () {
                 const chCell = ctrls.length && pcApi ? ctrls.map(c => `${pcApi.chCount(_line, no, c)} / 5`).join('<br>') : '-';
                 return `<tr>
                     <td style="white-space:nowrap;padding:6px 9px;text-align:right;color:var(--text-muted);">${i + 1}</td>
-                    <td ${TDW}>${it.uses.map(_esc).join('<br>')}</td>
+                    <td ${TDW}>${it.pairs.map(p => _esc(p.car) || '-').join('<br>')}</td>
+                    <td ${TDW}>${it.pairs.map(p => _esc(p.part) || '-').join('<br>')}</td>
                     <td ${TD}><b>${_esc(it.program)}</b></td>
                     <td ${TD}>${fileCell}</td>
                     <td ${TD}>${canUp ? `<button type="button" class="btn btn-primary btn-sm" style="padding:1px 8px;white-space:nowrap;" onclick="PaintRobotModule.upload(${no}, ${i})" title="이 프로그램의 JBI 파일 올리기"><span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 업로드</button>` : ''}</td>
@@ -231,7 +232,7 @@ var PaintRobotModule = (function () {
                 </div>
                 <div style="overflow-x:auto;">
                 ${items.length ? `<table class="data-table data-table--content" style="width:max-content;min-width:100%;table-layout:auto;border-collapse:collapse;font-size:.8rem;">
-                    <thead><tr><th ${TH}>No</th><th ${TH}>차종 / 품명</th><th ${TH}>로봇 프로그램</th><th ${TH}>업로드 파일명</th><th ${TH}>업로드</th><th ${TH}>도료 컨트롤러</th><th ${TH}>CH 수</th><th ${TH}>CH 값 입력</th><th ${TH}>Spindle</th>${isB ? `<th ${TH}>Driver</th>` : ''}</tr></thead>
+                    <thead><tr><th ${TH}>No</th><th ${TH}>차종</th><th ${TH}>품명</th><th ${TH}>로봇 프로그램</th><th ${TH}>업로드 파일명</th><th ${TH}>업로드</th><th ${TH}>도료 컨트롤러</th><th ${TH}>CH 수</th><th ${TH}>CH 값 입력</th><th ${TH}>Spindle</th>${isB ? `<th ${TH}>Driver</th>` : ''}</tr></thead>
                     <tbody>${body}</tbody></table>` : '<div style="padding:24px;color:var(--text-muted);text-align:center;">기준서에 등록된 프로그램이 없습니다.</div>'}
                 </div>
             </div>`;
@@ -266,7 +267,8 @@ var PaintRobotModule = (function () {
     // 프로그램 리스트 행의 「업로드」: 해당 로봇·차종·품명을 채운 업로드 창
     function upload(robot, idx) {
         const it = (_lastList[robot] || [])[idx];
-        const [car, part] = it ? String(it.uses[0] || '').split(' / ') : ['', ''];
+        const first = it && it.pairs[0];
+        const car = first ? first.car : '', part = first ? first.part : '';
         if (typeof RobotPgFilesModule === 'undefined') return;
         RobotPgFilesModule.openUpload({ line: _line, robot, car: car || '', part: part || '' });
     }
