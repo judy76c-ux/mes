@@ -12,10 +12,9 @@ var RobotPgFilesModule = (function () {
     const STORE = DB.STORES.ROBOT_PROGRAM_FILES;
     const PAGE_ID = 'paint-robot';
     const ROBOT_COUNT = { A: 6, B: 4 };
-    // 구분: 개발품은 개발 TRY-OUT, 양산 차종은 4M 변경 또는 정기 백업. 4M 변경은 4M 항목(Man/Machine/Material/Method)을 함께 기록한다.
+    // 구분: 개발품은 개발 TRY-OUT, 양산 차종은 4M 변경 또는 정기 백업. (로봇 프로그램 변경이므로 4M 세부 항목은 받지 않는다)
     // 예전 값('TRY-OUT', '4M-Man' 등)으로 올린 판은 _normCat 으로 새 구분에 맞춰 읽는다.
     const CATEGORIES = ['개발 TRY-OUT', '4M 변경', '정기 백업'];
-    const FOUR_M = ['Man', 'Machine', 'Material', 'Method'];
     const CATEGORY_STYLE = {
         '개발 TRY-OUT': 'background:rgba(124,58,237,.12);color:#6d28d9;',
         '4M 변경': 'background:rgba(219,39,119,.12);color:#be185d;',
@@ -378,14 +377,9 @@ var RobotPgFilesModule = (function () {
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">로봇 프로그램 (기준서)</span>
                         <select class="form-select" id="rpfProg" style="width:auto;max-width:16em;" onchange="RobotPgFilesModule.analyzeFiles()">${_progOptionsHtml(_robotFilter, (pre && pre.program) || '')}</select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">구분 *</span>
-                        <select class="form-select" id="rpfCat" style="width:auto;" onchange="RobotPgFilesModule.onCategory()">
+                        <select class="form-select" id="rpfCat" style="width:auto;">
                             <option value="">선택</option>
                             ${CATEGORIES.map(c => `<option value="${_esc(c)}">${_esc(c)}</option>`).join('')}
-                        </select></div>
-                    <div id="rpf4mBox" style="display:none;flex-direction:column;gap:4px;"><span style="${label}">4M 항목 *</span>
-                        <select class="form-select" id="rpf4m" style="width:auto;">
-                            <option value="">선택</option>
-                            ${FOUR_M.map(c => `<option value="${c}">${c}</option>`).join('')}
                         </select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">차종</span>
                         <input class="form-input" id="rpfCar" list="rpfCarList" value="${_esc((pre && pre.car) || '')}" style="width:auto;min-width:9em;" autocomplete="off">
@@ -576,23 +570,15 @@ var RobotPgFilesModule = (function () {
             </table></div>`;
     }
 
-    // 구분이 '4M 변경'일 때만 4M 항목 선택을 보인다
-    function onCategory() {
-        const box = document.getElementById('rpf4mBox');
-        if (box) box.style.display = document.getElementById('rpfCat')?.value === '4M 변경' ? 'flex' : 'none';
-    }
-
     async function _saveUpload() {
         const robot = Number(document.getElementById('rpfRobot')?.value) || 0;
         const category = document.getElementById('rpfCat')?.value || '';
         const program = (document.getElementById('rpfProg')?.value || '').trim();
-        const fourM = category === '4M 변경' ? (document.getElementById('rpf4m')?.value || '') : '';
         const carModel = (document.getElementById('rpfCar')?.value || '').trim();
         const partName = (document.getElementById('rpfPart')?.value || '').trim();
         const reason = (document.getElementById('rpfReason')?.value || '').trim();
         if (!robot) { UIUtils.toast('로봇을 고르세요.', 'warning'); return; }
         if (!category) { UIUtils.toast('구분(개발 TRY-OUT / 4M 변경 / 정기 백업)을 고르세요.', 'warning'); return; }
-        if (category === '4M 변경' && !fourM) { UIUtils.toast('4M 항목(Man / Machine / Material / Method)을 고르세요.', 'warning'); return; }
         if (!reason && category !== '정기 백업') { UIUtils.toast('변경 사유를 입력하세요.', 'warning'); return; }
         if (!_pending.length) { UIUtils.toast('JBI 파일을 고르세요.', 'warning'); return; }
         if (_pending.some(it => it.status === 'norobot')) { await analyzeFiles(); }
@@ -634,7 +620,7 @@ var RobotPgFilesModule = (function () {
                     fileName: it.fileName, size: it.size, encoding: it.encoding, hash: it.hash,
                     jobDate: it.jobDate, pointCount: it.pointCount, instCount: it.instCount,
                     content: it.text,
-                    category, fourM, carModel, partName, reason, program,
+                    category, carModel, partName, reason, program,
                     uploadedAt: now, uploadedBy: by,
                     isBaseline: isFirst,
                     baselineAt: isFirst ? now : '', baselineBy: isFirst ? by + ' (최초 판 자동 지정)' : '',
@@ -889,9 +875,8 @@ var RobotPgFilesModule = (function () {
         const logo = new URL('assets/print-design/kc-logo.png', document.baseURI).href;
         const today = _fmtDate(new Date().toISOString());
         const verLabel = v => `${v.rev}판${v.isBaseline ? ' (기준)' : ''}`;
-        const bCat = _normCat(b.category), bFourM = bCat === '4M 변경' ? _fourMOf(b) : '';
-        const checks = CATEGORIES.map(c => `<span class="chk">${bCat === c ? '■' : '□'} ${_esc(c)}</span>`).join('')
-            + (bCat === '4M 변경' ? FOUR_M.map(c => `<span class="chk">${bFourM === c ? '■' : '□'} ${c}</span>`).join('') : '');
+        const bCat = _normCat(b.category);
+        const checks = CATEGORIES.map(c => `<span class="chk">${bCat === c ? '■' : '□'} ${_esc(c)}</span>`).join('');
 
         // 교시점 축별 표
         const pointRows = [];
@@ -1110,6 +1095,6 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
         render, openAnalysis, linkProgram, setFocus, setRobotFilter, setSearch, toggleJob,
         openUpload, analyzeFiles, getContent,
         openDiff, printReport, download, setBaseline, deleteVersion,
-        isUploadOpen, onRobotChange, dragOver, dragLeave, drop, setDroppedFiles, onCategory, CATEGORIES
+        isUploadOpen, onRobotChange, dragOver, dragLeave, drop, setDroppedFiles, CATEGORIES
     };
 })();
