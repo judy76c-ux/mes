@@ -150,7 +150,7 @@ var RobotPgFilesModule = (function () {
     }
 
     function _draw() {
-        if (!_el) return;
+        if (!_el || !_el.isConnected) return;
         const n = ROBOT_COUNT[_line] || 6;
         const groups = _groups(_line);
         const q = _search.trim().toUpperCase();
@@ -299,8 +299,31 @@ var RobotPgFilesModule = (function () {
     }
 
     // pre: {line, robot, car, part} — 프로그램 리스트에서 열 때 로봇·차종·품명을 미리 채운다
-    function openUpload(pre) {
+    // 업로드 창의 「로봇 프로그램」 선택 칸용: 기준서 동작 컨트롤(프로그램) 이름을 로봇별로 모은 것
+    let _progOpts = {};
+    async function _loadProgramOptions() {
+        _progOpts = {};
+        try {
+            if (typeof RobotPgStdModule === 'undefined' || typeof PaintRobotModule === 'undefined' || !Storage.isStoreReady(DB.STORES.ROBOT_PG_STD_DATA)) return;
+            const rows = await RobotPgStdModule.getLineRows(_line);
+            const list = PaintRobotModule.buildProgramList(rows, ROBOT_COUNT[_line] || 6);
+            Object.keys(list).forEach(no => { _progOpts[no] = list[no].map(it => it.program); });
+        } catch (e) { _progOpts = {}; }
+    }
+    function _progOptionsHtml(robot, selected) {
+        const names = _progOpts[robot] || [];
+        return '<option value="">자동 (잡 이름이 같을 때만 연결)</option>' + names.map(n => `<option value="${_esc(n)}" ${n === selected ? 'selected' : ''}>${_esc(n)}</option>`).join('');
+    }
+    function onRobotChange() {
+        const sel = document.getElementById('rpfProg');
+        const robot = Number(document.getElementById('rpfRobot')?.value) || 0;
+        if (sel) sel.innerHTML = _progOptionsHtml(robot, '');
+        analyzeFiles();
+    }
+
+    async function openUpload(pre) {
         if (pre && pre.line) { _line = pre.line === 'B' ? 'B' : 'A'; _robotFilter = Number(pre.robot) || 0; }
+        await _loadProgramOptions();
         if (!_canWrite()) { UIUtils.toast('도장로봇 쓰기 권한이 없습니다.', 'warning'); return; }
         if (typeof JbiDiff === 'undefined') { UIUtils.toast('JBI 비교 엔진(js/jbi-diff.js)을 불러오지 못했습니다. 새로고침하세요.', 'error'); return; }
         _pending = [];
@@ -313,10 +336,12 @@ var RobotPgFilesModule = (function () {
             body: `
                 <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin-bottom:10px;">
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">로봇 *</span>
-                        <select class="form-select" id="rpfRobot" style="width:auto;" onchange="RobotPgFilesModule.analyzeFiles()">
+                        <select class="form-select" id="rpfRobot" style="width:auto;" onchange="RobotPgFilesModule.onRobotChange()">
                             <option value="">선택</option>
                             ${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${_robotFilter === i + 1 ? 'selected' : ''}>Robot #${i + 1}</option>`).join('')}
                         </select></div>
+                    <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">로봇 프로그램 (기준서)</span>
+                        <select class="form-select" id="rpfProg" style="width:auto;max-width:16em;">${_progOptionsHtml(_robotFilter, (pre && pre.program) || '')}</select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">구분 *</span>
                         <select class="form-select" id="rpfCat" style="width:auto;" onchange="RobotPgFilesModule.onCategory()">
                             <option value="">선택</option>
@@ -386,13 +411,13 @@ var RobotPgFilesModule = (function () {
         setDroppedFiles(e.dataTransfer.files);
     }
     // 업로드 창이 열려 있으면 거기에 넣고, 없으면 업로드 창을 먼저 연다
-    function setDroppedFiles(fileList) {
+    async function setDroppedFiles(fileList) {
         if (!_canWrite()) { UIUtils.toast('도장로봇 쓰기 권한이 없습니다.', 'warning'); return; }
         const all = [...(fileList || [])];
         const jbi = all.filter(f => /.jbi$/i.test(f.name));
         if (!jbi.length) { UIUtils.toast('JBI 파일(.JBI)만 올릴 수 있습니다.', 'warning'); return; }
         if (jbi.length < all.length) UIUtils.toast(`JBI가 아닌 파일 ${all.length - jbi.length}개는 제외했습니다.`, 'info');
-        if (!isUploadOpen()) openUpload();
+        if (!isUploadOpen()) await openUpload();
         const input = document.getElementById('rpfFiles');
         if (!input) return;
         const dt = new DataTransfer();
@@ -511,6 +536,7 @@ var RobotPgFilesModule = (function () {
     async function _saveUpload() {
         const robot = Number(document.getElementById('rpfRobot')?.value) || 0;
         const category = document.getElementById('rpfCat')?.value || '';
+        const program = (document.getElementById('rpfProg')?.value || '').trim();
         const fourM = category === '4M 변경' ? (document.getElementById('rpf4m')?.value || '') : '';
         const carModel = (document.getElementById('rpfCar')?.value || '').trim();
         const partName = (document.getElementById('rpfPart')?.value || '').trim();
@@ -542,7 +568,7 @@ var RobotPgFilesModule = (function () {
                     fileName: it.fileName, size: it.size, encoding: it.encoding, hash: it.hash,
                     jobDate: it.jobDate, pointCount: it.pointCount, instCount: it.instCount,
                     content: it.text,
-                    category, fourM, carModel, partName, reason,
+                    category, fourM, carModel, partName, reason, program,
                     uploadedAt: now, uploadedBy: by,
                     isBaseline: isFirst,
                     baselineAt: isFirst ? now : '', baselineBy: isFirst ? by + ' (최초 판 자동 지정)' : '',
@@ -564,6 +590,7 @@ var RobotPgFilesModule = (function () {
         _robotFilter = robot;
         if (saved === 1) _openKey = lastKey;
         _draw();
+        window.dispatchEvent(new CustomEvent('rpf:saved'));   // 프로그램 리스트 등 다른 화면 갱신
     }
 
     // ── 변경점 보기 ──────────────────────────────────────
@@ -943,6 +970,6 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
         render, setFocus, setRobotFilter, setSearch, toggleJob,
         openUpload, analyzeFiles, getContent,
         openDiff, printReport, download, setBaseline, deleteVersion,
-        isUploadOpen, dragOver, dragLeave, drop, setDroppedFiles, onCategory, CATEGORIES
+        isUploadOpen, onRobotChange, dragOver, dragLeave, drop, setDroppedFiles, onCategory, CATEGORIES
     };
 })();

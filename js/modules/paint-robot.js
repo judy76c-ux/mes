@@ -50,6 +50,8 @@ var PaintRobotModule = (function () {
         });
     }
 
+    window.addEventListener('rpf:saved', () => { if (_active() && _view === 'programs') _draw(); });
+
     function render(container) {
         _container = container;
         _bindDnd();
@@ -147,19 +149,18 @@ var PaintRobotModule = (function () {
     function _norm(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9가-힣]/g, ''); }
 
     // 프로그램 이름과 같은(대소문자·기호 무시) 잡 이름의 JBI 이력
+    // 프로그램 행 → 올라온 JBI 판들. 업로드할 때 고른 프로그램(program)이 같거나, 잡 이름(//NAME)이 프로그램 이름과 같으면 연결한다.
     function _jbiIndex(line) {
-        const map = new Map();
+        const docs = [];
         const store = DB.STORES.ROBOT_PROGRAM_FILES;
-        if (!store || !Storage.isStoreReady(store)) return map;
-        (Storage.getAll(store) || []).filter(d => d.line === line).forEach(d => {
-            const k = `${d.robot}|${_norm(d.jobName)}`;
-            const cur = map.get(k) || { jobName: d.jobName, count: 0, latest: null, base: null };
-            cur.count++;
-            if (!cur.latest || (d.rev || 0) > (cur.latest.rev || 0)) cur.latest = d;
-            if (d.isBaseline) cur.base = d;
-            map.set(k, cur);
-        });
-        return map;
+        if (store && Storage.isStoreReady(store)) (Storage.getAll(store) || []).forEach(d => { if (d.line === line) docs.push(d); });
+        return function (robot, program) {
+            const nameKey = _norm(program);
+            const mine = docs.filter(d => Number(d.robot) === Number(robot) && (d.program ? d.program === program : _norm(d.jobName) === nameKey));
+            if (!mine.length) return null;
+            const latest = mine.reduce((a, d) => ((d.uploadedAt || '') > (a.uploadedAt || '') ? d : a), mine[0]);
+            return { jobName: latest.jobName, count: mine.length, latest, base: mine.find(d => d.isBaseline) || null };
+        };
     }
 
     function _renderPrograms(host) {
@@ -207,7 +208,7 @@ var PaintRobotModule = (function () {
             const pc = typeof PaintControllerModule !== 'undefined' ? PaintControllerModule : null;
             const rowsHtml = Array.from({ length: n }, (_, i) => i + 1).map(no => {
                 const items = list[no] || [];
-                const withFile = items.filter(it => jbi.get(`${no}|${_norm(it.program)}`)).length;
+                const withFile = items.filter(it => jbi(no, it.program)).length;
                 const ctrls = [...new Set(items.flatMap(it => it.controllers))];
                 const chDone = pc ? ctrls.reduce((a, c) => a + pc.chCount(_line, no, c), 0) : 0;
                 const ctrlDone = pc ? ctrls.filter(c => pc.chCount(_line, no, c) > 0).length : 0;
@@ -232,7 +233,7 @@ var PaintRobotModule = (function () {
         const card = no => {
             const items = list[no] || [];
             const body = items.map((it, i) => {
-                const hit = jbi.get(`${no}|${_norm(it.program)}`);
+                const hit = jbi(no, it.program);
                 const fileCell = hit
                     ? `<a href="javascript:void(0)" onclick="PaintRobotModule.openJbi(${no}, '${_esc(hit.jobName).replace(/'/g, '&#39;')}')"
                          title="${_esc(hit.jobName)} · ${hit.count}판${hit.base ? ` · 기준 ${hit.base.rev}판` : ''} — 판 이력 열기" style="color:var(--accent-blue,#2563eb);">${_esc(hit.latest.fileName)} <span style="color:var(--text-muted);">(${hit.latest.rev}판)</span></a>`
@@ -300,7 +301,7 @@ var PaintRobotModule = (function () {
         const first = it && it.pairs[0];
         const car = first ? first.car : '', part = first ? first.part : '';
         if (typeof RobotPgFilesModule === 'undefined') return;
-        RobotPgFilesModule.openUpload({ line: _line, robot, car: car || '', part: part || '' });
+        RobotPgFilesModule.openUpload({ line: _line, robot, car: car || '', part: part || '', program: it ? it.program : '' });
     }
     function paintCtrl(robot, idx) {
         const it = (_lastList[robot] || [])[idx];
