@@ -21,8 +21,38 @@ var PaintRobotModule = (function () {
             .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    // ── 윈도우 폴더에서 파일 끌어다 놓기 (페이지 어디든) ──
+    let _dndBound = false;
+    function _active() { return !!_container && _container.isConnected; }
+    function _hasFiles(e) { const t = e.dataTransfer && e.dataTransfer.types; return !!t && [...t].includes('Files'); }
+    function _overlay(on) {
+        let o = document.getElementById('paintRobotDropOverlay');
+        if (!on) { if (o) o.remove(); return; }
+        if (o) return;
+        o = document.createElement('div');
+        o.id = 'paintRobotDropOverlay';
+        o.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(124,58,237,.12);border:4px dashed #7c3aed;display:flex;align-items:center;justify-content:center;pointer-events:none;';
+        o.innerHTML = '<div style="background:#fff;padding:18px 28px;border-radius:14px;font-weight:800;color:#6d28d9;box-shadow:0 8px 30px rgba(0,0,0,.2);">JBI 파일을 여기에 놓으면 업로드 창이 열립니다</div>';
+        document.body.appendChild(o);
+    }
+    function _bindDnd() {
+        if (_dndBound) return;
+        _dndBound = true;
+        let depth = 0;
+        document.addEventListener('dragenter', e => { if (!_active() || !_hasFiles(e)) return; depth++; if (!(typeof RobotPgFilesModule !== 'undefined' && RobotPgFilesModule.isUploadOpen())) _overlay(true); });
+        document.addEventListener('dragleave', e => { if (!_active() || !_hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) _overlay(false); });
+        document.addEventListener('dragover', e => { if (!_active() || !_hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+        document.addEventListener('drop', e => {
+            if (!_active() || !_hasFiles(e)) return;
+            e.preventDefault();   // 놓친 곳에서 브라우저가 파일을 열어 버리지 않게
+            depth = 0; _overlay(false);
+            if (typeof RobotPgFilesModule !== 'undefined') RobotPgFilesModule.setDroppedFiles(e.dataTransfer.files);
+        });
+    }
+
     function render(container) {
         _container = container;
+        _bindDnd();
         _draw();
     }
 

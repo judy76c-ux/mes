@@ -340,7 +340,14 @@ var RobotPgFilesModule = (function () {
                 </div>
                 <div style="display:flex;flex-direction:column;gap:4px;margin-bottom:8px;">
                     <span style="${label}">JBI 파일 * <span style="font-weight:400;color:var(--text-muted);">여러 개를 한 번에 고를 수 있습니다. 잡 이름(//NAME)으로 기존 이력에 붙고, 내용이 같은 파일은 건너뜁니다.</span></span>
-                    <input type="file" id="rpfFiles" multiple accept=".jbi,.JBI" onchange="RobotPgFilesModule.analyzeFiles()">
+                    <div id="rpfDrop" ondragover="RobotPgFilesModule.dragOver(event)" ondragleave="RobotPgFilesModule.dragLeave(event)" ondrop="RobotPgFilesModule.drop(event)"
+                         style="border:2px dashed var(--border-color);border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;transition:background .15s,border-color .15s;">
+                        <span class="material-symbols-outlined" style="font-size:26px;color:var(--text-muted);">upload_file</span>
+                        <div style="display:flex;flex-direction:column;gap:4px;">
+                            <span style="font-size:.82rem;font-weight:700;color:var(--text-secondary);">윈도우 폴더에서 JBI 파일을 여기로 끌어다 놓으세요</span>
+                            <input type="file" id="rpfFiles" multiple accept=".jbi,.JBI" onchange="RobotPgFilesModule.analyzeFiles()">
+                        </div>
+                    </div>
                 </div>
                 <div id="rpfPreview" style="font-size:.8rem;color:var(--text-muted);">파일을 고르면 기준 판과 비교한 변경점이 여기에 나옵니다.</div>`,
             buttons: [
@@ -348,6 +355,50 @@ var RobotPgFilesModule = (function () {
                 { label: '취소', class: 'btn-secondary', onClick: () => UIUtils.closeModal() }
             ]
         });
+    }
+
+    // ── 끌어다 놓기 ───────────────────────────────────────
+    // 윈도우 탐색기에서 파일을 끌어 오면 업로드 창의 파일 칸에 넣고 바로 분석한다. .jbi 만 받는다.
+    function _hasFiles(e) {
+        const t = e && e.dataTransfer && e.dataTransfer.types;
+        return !!t && [...t].includes('Files');
+    }
+    // 닫힌 모달의 본문은 DOM에 남아 있으므로, 업로드 창이 실제로 열려 있는지는 #modal.active 로 본다
+    function isUploadOpen() {
+        const input = document.getElementById('rpfFiles');
+        return !!(input && input.closest('#modal.active'));
+    }
+    function dragOver(e) {
+        if (!_hasFiles(e)) return;
+        e.preventDefault(); e.stopPropagation();
+        e.dataTransfer.dropEffect = 'copy';
+        const z = document.getElementById('rpfDrop');
+        if (z) { z.style.background = 'rgba(124,58,237,.08)'; z.style.borderColor = '#7c3aed'; }
+    }
+    function dragLeave() {
+        const z = document.getElementById('rpfDrop');
+        if (z) { z.style.background = ''; z.style.borderColor = ''; }
+    }
+    function drop(e) {
+        if (!_hasFiles(e)) return;
+        e.preventDefault(); e.stopPropagation();
+        dragLeave();
+        setDroppedFiles(e.dataTransfer.files);
+    }
+    // 업로드 창이 열려 있으면 거기에 넣고, 없으면 업로드 창을 먼저 연다
+    function setDroppedFiles(fileList) {
+        if (!_canWrite()) { UIUtils.toast('도장로봇 쓰기 권한이 없습니다.', 'warning'); return; }
+        const all = [...(fileList || [])];
+        const jbi = all.filter(f => /.jbi$/i.test(f.name));
+        if (!jbi.length) { UIUtils.toast('JBI 파일(.JBI)만 올릴 수 있습니다.', 'warning'); return; }
+        if (jbi.length < all.length) UIUtils.toast(`JBI가 아닌 파일 ${all.length - jbi.length}개는 제외했습니다.`, 'info');
+        if (!isUploadOpen()) openUpload();
+        const input = document.getElementById('rpfFiles');
+        if (!input) return;
+        const dt = new DataTransfer();
+        jbi.forEach(f => dt.items.add(f));
+        input.files = dt.files;
+        analyzeFiles();
     }
 
     async function analyzeFiles() {
@@ -892,6 +943,6 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
         render, setFocus, setRobotFilter, setSearch, toggleJob,
         openUpload, analyzeFiles, getContent,
         openDiff, printReport, download, setBaseline, deleteVersion,
-        onCategory, CATEGORIES
+        isUploadOpen, dragOver, dragLeave, drop, setDroppedFiles, onCategory, CATEGORIES
     };
 })();
