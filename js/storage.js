@@ -197,6 +197,7 @@ const Storage = (function() {
     STORES.JIG_MASTER,
     STORES.INJ_INCOMING_STD,
     STORES.EQUIP_SQ_LOG,
+    STORES.ROBOT_PROGRAM_FILES, // 원문은 필요한 판만 ApiClient.getById 로 받는다 (ensurePhotos 쓰지 않음)
   ].filter(Boolean);
   const _photoFullStores = new Set();
   const _photoLoading = new Map();

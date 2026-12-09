@@ -186,6 +186,14 @@ var RobotPgStdModule = (function () {
     // ── 렌더 ────────────────────────────────────────────────────────────
     async function init() { await _load(); }
 
+    // 다른 화면(도장로봇 프로그램 리스트)에서 라인 표를 읽어 간다. 복사본을 돌려주므로 고쳐도 기준서에 영향 없음.
+    // 스토어가 준비되기 전에 부르면 기본값으로 굳어지므로, 부르는 쪽에서 Storage.isStoreReady(STORE) 를 확인한다.
+    async function getLineRows(line) {
+        if (!_data) await _load();
+        const rows = (line === 'B' ? _data.lineB : _data.lineA)?.rows || [];
+        return rows.map(r => ({ ...r }));
+    }
+
     function render(container) {
         _container = container;
         if (!_data) {
@@ -829,6 +837,7 @@ var RobotPgStdModule = (function () {
     return {
         init,
         render,
+        getLineRows,
         setLine,
         toggleMerge,
         toggleEditMode,

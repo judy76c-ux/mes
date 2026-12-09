@@ -426,6 +426,7 @@ const App = (function() {
         Router.registerModule('jig-layout', JigLayoutModule);
         Router.registerModule('five-s', FiveSModule);
         Router.registerModule('robot-pg-std', RobotPgStdModule);
+        Router.registerModule('paint-robot', PaintRobotModule);
         Router.registerModule('drying-std', DryingStdModule);
         Router.registerModule('customer-return-nc-std',
             (typeof CustomerReturnNcStdModule !== 'undefined' && CustomerReturnNcStdModule)

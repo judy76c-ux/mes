@@ -13244,12 +13244,13 @@ const PaintingInspectionModule = (function() {
     // false → 도장 외관검사 → 출하대기
     // ※ 예전에는 "바로 다음 공정이 레이저"만 봐서, 마스터가 도장-B→레이저인데
     //   실적이 도장-A로 등록된 경우 외관검사에만 남고 레이저에도 안 잡히는 공백이 생겼다.
-    function _laserAfterPaintLine(product, paintLineName) {
+    function _laserAfterPaintLine(product, paintLineName, work) {
         if (!product) return false;
         if (typeof LaserStandbyModule !== 'undefined'
             && typeof LaserStandbyModule.isPaintingWorkLaserStandbyInbound === 'function') {
+            // 실적 컬러를 넘겨 같은 라인 반복 도장(도장-B → 레이저 → 도장-B)의 차수를 판정한다
             return !!LaserStandbyModule.isPaintingWorkLaserStandbyInbound(
-                { line: paintLineName || '' },
+                { line: paintLineName || '', color: (work && work.color) || '' },
                 product
             );
         }
@@ -14088,7 +14089,7 @@ const PaintingInspectionModule = (function() {
             const product = findProduct(w);
             if (!product) return false;
             const paintLineName = (w.line || '').trim();
-            if (_laserAfterPaintLine(product, paintLineName)) return false;
+            if (_laserAfterPaintLine(product, paintLineName, w)) return false;
             const qtys = _getPartialInspectionQtys(w);
             if (qtys.inspectedQty > 0 && qtys.remainingQty <= 0) {
                 if (w.id) healCompletedIds.push(w.id);
@@ -16625,7 +16626,7 @@ const PaintingInspectionModule = (function() {
                    || _products.find(p => p.carModel === work.carModel && p.partName === work.partName);
         // 이 도장 라인 완료 후 레이저가 남아있으면 출하대기 미등록 (레이저 → 도장 → 검사 순서인 제품은 등록)
         const _paintLineName = (work.line || '').trim();
-        const _isLaser = _laserAfterPaintLine(_prod, _paintLineName);
+        const _isLaser = _laserAfterPaintLine(_prod, _paintLineName, work);
 
         // ✓ Case 1: 부분 완료인 경우 양품만 출하검사로 이동 (잔량/포장박스 산출 없음)
         if (!_isLaser && goodQty > 0) {

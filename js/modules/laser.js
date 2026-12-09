@@ -957,6 +957,9 @@ var LaserWorkModule = (function() {
         const laserPaintWorks = paintingWorks.map(normalizeStandbyRecord).filter(w => {
             const prod = _exactProductFor(w.carModel, w.partName, w.color) || _findProductForWork(w.carModel, w.partName, w.color);
             if (!prod || !_hasLaserProcess(prod)) return false;
+            if (typeof LaserStandbyModule !== 'undefined' && LaserStandbyModule.isPaintingWorkLaserStandbyInbound) {
+                return LaserStandbyModule.isPaintingWorkLaserStandbyInbound(w, prod);
+            }
             const procs = [prod.process1, prod.process2, prod.process3, prod.process4]
                 .map(p => (p || '').trim()).filter(Boolean);
             const paintLine = String(w.line || '').trim();
@@ -6993,6 +6996,10 @@ var LaserStandbyModule = (function() {
             carModel: prod.carModel || identityRow.carModel || '',
             partName: productPartName || identityRow.partName || '',
             color: prod.color || identityRow.color || '',
+            // 제품 컬러로 바꾸기 전 실적 컬러 — 같은 라인 반복 도장의 차수 판정용
+            paintStageColor: identityRow.paintStageColor != null
+                ? identityRow.paintStageColor
+                : (identityRow.color || ''),
             sourcePartName: originalPartName && originalPartName !== productPartName
                 ? originalPartName
                 : (identityRow.sourcePartName || '')
@@ -7074,6 +7081,30 @@ var LaserStandbyModule = (function() {
      * 도장 작업 → 레이저 대기 인바운드 여부
      * process 표기 차이(도장-A / 도장A / 도장(A))를 정규화해 비교한다.
      */
+    /**
+     * 같은 도장 라인을 여러 번 거치는 제품(예: 도장-B → 레이저 → 도장-B)에서
+     * 실적이 몇 번째 도장 공정인지 찾아 그 공정 위치(procs 인덱스)를 돌려준다.
+     * 차수별 컬러는 제품 마스터 paintColor{A|B}{차수}, 없으면 제품 컬러를 '+'로 나눈 순서.
+     * 판정할 수 없으면 첫 번째 위치(기존 동작).
+     */
+    function _paintProcessIndexForWork(procs, paintKey, paintingWork, prod) {
+        const positions = [];
+        procs.forEach(function (p, i) { if (_normalizeFlowKey(p) === paintKey) positions.push(i); });
+        if (positions.length < 2) return positions.length ? positions[0] : -1;
+        const normColor = function (v) { return String(v || '').trim().replace(/\s+/g, '').toUpperCase(); };
+        const workColor = normColor(paintingWork && (paintingWork.paintStageColor != null
+            ? paintingWork.paintStageColor
+            : paintingWork.color));
+        if (!workColor) return positions[0];
+        const letter = paintKey.indexOf('A') >= 0 ? 'A' : (paintKey.indexOf('B') >= 0 ? 'B' : '');
+        const baseSplit = String(prod && prod.color || '').split(/\s*\+\s*/).filter(Boolean);
+        for (let stage = positions.length; stage >= 1; stage--) {
+            const stageColor = normColor((letter && prod && prod['paintColor' + letter + stage]) || baseSplit[stage - 1] || '');
+            if (stageColor && stageColor === workColor) return positions[stage - 1];
+        }
+        return positions[0];
+    }
+
     function _isPaintingWorkLaserStandbyInbound(paintingWork, prod) {
         if (!prod || !_hasLaserProcess(prod)) return false;
         const procs = [prod.process1, prod.process2, prod.process3, prod.process4]
@@ -7081,10 +7112,12 @@ var LaserStandbyModule = (function() {
             .filter(Boolean);
         const paintLine = _normalizePaintLine(paintingWork && paintingWork.line || '');
         const paintKey = _normalizeFlowKey(paintLine);
-        const paintIdx = paintKey
-            ? procs.findIndex(function (p) { return _normalizeFlowKey(p) === paintKey; })
-            : -1;
-        const laserIdx = procs.findIndex(_isLaserProcessName);
+        const paintIdx = paintKey ? _paintProcessIndexForWork(procs, paintKey, paintingWork, prod) : -1;
+        // 이 도장 공정 뒤에 레이저가 있는지 (레이저 → 도장 2차 실적은 외관 검사로)
+        const laserIdx = paintIdx >= 0
+            ? procs.findIndex(function (p, i) { return i > paintIdx && _isLaserProcessName(p); })
+            : procs.findIndex(_isLaserProcessName);
+        if (paintIdx >= 0) return laserIdx > paintIdx;
         if (laserIdx < 0) return false;
         // 라인 정보 없거나 마스터 표기와 다르면:
         // 마스터에 도장→레이저 흐름만 있으면 포함 (예: 마스터 도장-B→레이저, 실적 도장-A).

@@ -116,6 +116,11 @@ const ApiClient = (function() {
     return request('GET', `/api/docs/${storeName}${query}`, undefined, 60000);
   }
 
+  // 단건 조회 (lite 목록에서 빠진 사진·원문까지 전체)
+  async function getById(storeName, id) {
+    return request('GET', `/api/docs/${storeName}/${encodeURIComponent(id)}`, undefined, 30000);
+  }
+
   // 단건 저장 (upsert)
   async function save(storeName, data) {
     if (!data.id) throw new Error('id 필드 필요');
@@ -362,7 +367,7 @@ const ApiClient = (function() {
   function getBase() { return getApiBase(); }
 
   return {
-    init, getAll, getDashboardSummary, getWeather, save, saveAll, remove, getConfig, setConfig,
+    init, getAll, getById, getDashboardSummary, getWeather, save, saveAll, remove, getConfig, setConfig,
     getBackupConfig, saveBackupConfig, listBackups, createBackup,
     cleanupBackups, deleteBackup, backupDownloadUrl, restoreBackup,
     getNasConfig, saveNasConfig,

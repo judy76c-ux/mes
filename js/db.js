@@ -138,6 +138,8 @@ const DB = (function() {
 
         // 로봇 프로그램 기준서 (v45)
         ROBOT_PG_STD_DATA: 'robot_pg_std_data',
+        // 로봇 프로그램 파일(야스카와 JBI) 판 이력 — 원문(content/rawB64)은 목록 조회에서 빠진다
+        ROBOT_PROGRAM_FILES: 'robot_program_files',
 
         // 건조 및 셋팅룸 온도 기준서 (v46)
         DRYING_STD_DATA: 'drying_std_data',

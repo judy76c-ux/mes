@@ -331,6 +331,7 @@ const PHOTO_FIELDS = {
   jig_master: ['jigPhotos', 'productFitPhotos', 'thicknessPointPhotos'],
   inj_incoming_std: ['images', 'authorSeal', 'reviewerSeal', 'approverSeal'],
   equip_sq_log: ['imageData'],
+  robot_program_files: ['content', 'rawB64'],
 };
 
 function _parseDoc(d) {
@@ -381,6 +382,22 @@ app.get('/api/docs/:storeName', async (req, res) => {
 });
 
 // ?? 臾몄꽌 ???(upsert) ??
+// ── 문서 한 건 조회 (사진·원문 포함 전체) ──
+// 목록은 lite 로 받고, 원문이 필요한 한 건만 따로 받을 때 쓴다 (로봇 프로그램 파일 등).
+app.get('/api/docs/:storeName/:id', async (req, res) => {
+  const { storeName, id } = req.params;
+  try {
+    const [rows] = await pool.query(
+      'SELECT data FROM mes_documents WHERE store_name = ? AND id = ?',
+      [storeName, id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'not found' });
+    res.json(_parseDoc(rows[0].data));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.put('/api/docs/:storeName/:id', async (req, res) => {
   const { storeName, id } = req.params;
   let data = req.body;
