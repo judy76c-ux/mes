@@ -341,7 +341,7 @@ var RobotPgFilesModule = (function () {
                             ${Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${_robotFilter === i + 1 ? 'selected' : ''}>Robot #${i + 1}</option>`).join('')}
                         </select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">로봇 프로그램 (기준서)</span>
-                        <select class="form-select" id="rpfProg" style="width:auto;max-width:16em;">${_progOptionsHtml(_robotFilter, (pre && pre.program) || '')}</select></div>
+                        <select class="form-select" id="rpfProg" style="width:auto;max-width:16em;" onchange="RobotPgFilesModule.analyzeFiles()">${_progOptionsHtml(_robotFilter, (pre && pre.program) || '')}</select></div>
                     <div style="display:flex;flex-direction:column;gap:4px;"><span style="${label}">구분 *</span>
                         <select class="form-select" id="rpfCat" style="width:auto;" onchange="RobotPgFilesModule.onCategory()">
                             <option value="">선택</option>
@@ -473,8 +473,20 @@ var RobotPgFilesModule = (function () {
             const list = _versions(_line, robot, it.jobName);
             const latest = list[list.length - 1] || null;
             const base = _baselineOf(list);
-            if (!latest) { it.status = 'new'; it.note = '새 잡 — 최초 판으로 올리고 기준으로 지정'; continue; }
-            if (latest.hash === it.hash) { it.status = 'same'; it.note = `최신 ${latest.rev}판과 내용이 같음 — 건너뜀`; continue; }
+            if (!latest) { it.status = 'new'; it.note = '저장된 파일 없음 — 새 잡, 최초 판으로 올리고 기준으로 지정'; continue; }
+            const selProg = (document.getElementById('rpfProg')?.value || '').trim();
+            if (latest.hash === it.hash) {
+                // 이미 저장된 파일: 몇 판까지 있는지, 어느 프로그램에 연결돼 있는지 보여 준다
+                it.status = 'same';
+                it.savedDoc = latest;
+                const linked = latest.program ? `연결 프로그램: ${latest.program}` : '연결된 프로그램 없음';
+                it.relink = !!selProg && latest.program !== selProg;
+                const vsBase = latest.isBaseline ? '기준 판' : `기준 대비: ${latest.baseSummary || '변경 없음'}`;
+                it.note = `이미 저장되어 있음 — 최신 ${latest.rev}판 (${_fmtDate(latest.uploadedAt).slice(0, 10)} · ${latest.uploadedBy || ''}), 총 ${list.length}판 · ${vsBase} · ${linked}`
+                    + (it.relink ? ` → 업로드를 누르면 '${selProg}'에 연결합니다` : '');
+                continue;
+            }
+            it.saved = `저장된 파일 있음 (${list.length}판까지)`;
             try {
                 it.status = 'changed';
                 it.rev = (latest.rev || list.length) + 1;
@@ -501,7 +513,7 @@ var RobotPgFilesModule = (function () {
     }
 
     const STATUS_LABEL = {
-        new: ['신규', '#15803d'], changed: ['변경', '#1d4ed8'], same: ['동일', '#64748b'],
+        new: ['신규', '#15803d'], changed: ['변경', '#1d4ed8'], same: ['저장됨', '#64748b'],
         dup: ['중복', '#b45309'], invalid: ['형식 오류', '#dc2626'], error: ['비교 실패', '#dc2626'], norobot: ['로봇 미선택', '#b45309']
     };
 
@@ -510,10 +522,10 @@ var RobotPgFilesModule = (function () {
         if (!preview) return;
         const saveCount = _pending.filter(it => it.status === 'new' || it.status === 'changed').length;
         preview.innerHTML = `
-            <div style="margin-bottom:6px;color:var(--text-primary);font-weight:700;">올릴 판 ${saveCount}개 / 고른 파일 ${_pending.length}개</div>
+            <div style="margin-bottom:6px;color:var(--text-primary);font-weight:700;">올릴 판 ${saveCount}개 / 이미 저장됨 ${_pending.filter(it => it.status === 'same').length}개 / 고른 파일 ${_pending.length}개</div>
             <div style="overflow-x:auto;max-height:46vh;border:1px solid var(--border-color);border-radius:8px;">
             <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
-                <thead><tr><th ${TH}>상태</th><th ${TH}>파일</th><th ${TH}>잡 이름</th><th ${TH}>교시점·명령</th><th ${TH}>비교 결과</th></tr></thead>
+                <thead><tr><th ${TH}>상태</th><th ${TH}>파일</th><th ${TH}>잡 이름</th><th ${TH}>교시점·명령</th><th ${TH}>파일 정보</th><th ${TH}>분석 결과</th><th ${TH}></th></tr></thead>
                 <tbody>${_pending.map(it => {
                     const [lbl, color] = STATUS_LABEL[it.status] || ['', ''];
                     return `<tr>
@@ -521,7 +533,9 @@ var RobotPgFilesModule = (function () {
                         <td ${TD}>${_esc(it.fileName)}</td>
                         <td ${TD}>${_esc(it.jobName || '')}</td>
                         <td ${TD_NUM}>${it.pointCount != null ? `${it.pointCount} · ${it.instCount}` : ''}</td>
-                        <td ${TD_WRAP}>${_esc(it.note)}</td>
+                        <td ${TD_WRAP}>${it.jobDate ? `컨트롤러 저장 ${_esc(it.jobDate)} · ` : ''}${_esc(it.encoding || '')}${it.size != null ? ` · ${(it.size / 1024).toFixed(1)}KB` : ''}</td>
+                        <td ${TD_WRAP}>${_esc([it.saved, it.note].filter(Boolean).join(' · '))}</td>
+                        <td ${TD}>${it.status === 'same' && it.savedDoc ? `<button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px;white-space:nowrap;" onclick="RobotPgFilesModule.openDiff('${it.savedDoc.id}')">변경점 보기</button>` : ''}</td>
                     </tr>`;
                 }).join('')}</tbody>
             </table></div>`;
@@ -548,7 +562,24 @@ var RobotPgFilesModule = (function () {
         if (!_pending.length) { UIUtils.toast('JBI 파일을 고르세요.', 'warning'); return; }
         if (_pending.some(it => it.status === 'norobot')) { await analyzeFiles(); }
         const targets = _pending.filter(it => it.status === 'new' || it.status === 'changed');
-        if (!targets.length) { UIUtils.toast('올릴 새 판이 없습니다. (모두 동일하거나 형식 오류)', 'warning'); return; }
+        if (!targets.length) {
+            // 이미 저장된 파일인데 프로그램 연결만 다른 경우: 그 잡의 모든 판을 선택한 프로그램에 연결한다
+            const prog = (document.getElementById('rpfProg')?.value || '').trim();
+            const relinks = prog ? _pending.filter(it => it.status === 'same' && it.relink && it.savedDoc) : [];
+            if (relinks.length) {
+                try {
+                    for (const it of relinks) {
+                        for (const x of _versions(_line, robot, it.jobName)) await Storage.update(STORE, x.id, { program: prog });
+                    }
+                } catch (e) { UIUtils.toast('프로그램 연결 중 오류: ' + (e.message || e), 'error'); return; }
+                UIUtils.closeModal();
+                UIUtils.toast(`이미 저장된 파일 ${relinks.length}개를 '${prog}' 프로그램에 연결했습니다.`, 'success');
+                _draw();
+                window.dispatchEvent(new CustomEvent('rpf:saved'));
+                return;
+            }
+            UIUtils.toast('올릴 새 판이 없습니다. 이미 저장된 파일이거나 형식 오류입니다.', 'warning'); return;
+        }
 
         const now = new Date().toISOString();
         const by = _userName();
