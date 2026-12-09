@@ -147,6 +147,7 @@ var RobotPgFilesModule = (function () {
             return;
         }
         _draw();
+        if (_progOptsLine !== _line) _loadProgramOptions().then(() => _draw());
     }
 
     function _draw() {
@@ -212,7 +213,7 @@ var RobotPgFilesModule = (function () {
                     <td ${TD_WRAP}>${change}</td>
                     <td ${TD}>${_esc(latest.uploadedBy || '')}</td>
                 </tr>
-                ${open ? `<tr><td colspan="8" style="padding:6px 10px 14px 34px;background:rgba(124,58,237,.03);">${_versionTable(list)}</td></tr>` : ''}`;
+                ${open ? `<tr><td colspan="8" style="padding:6px 10px 14px 34px;background:rgba(124,58,237,.03);">${_linkBar(latest, list)}${_versionTable(list)}</td></tr>` : ''}`;
         }).join('');
         return `
             <table class="data-table data-table--content" style="width:max-content;table-layout:auto;border-collapse:collapse;">
@@ -230,6 +231,7 @@ var RobotPgFilesModule = (function () {
                      style="padding:2px 7px;white-space:nowrap;${extra}"><span class="material-symbols-outlined" style="font-size:16px;">${icon}</span>${label}</button>`;
         const hasCompare = list.length > 1;
         const out = [];
+        out.push(btn('analytics', '분석', `RobotPgFilesModule.openAnalysis('${v.id}')`, 'color:#0e7490;border-color:#a5f3fc;'));
         if (hasCompare) out.push(btn('difference', '변경점', `RobotPgFilesModule.openDiff('${v.id}')`));
         out.push(btn('download', '받기', `RobotPgFilesModule.download('${v.id}')`));
         if (_isAdmin() && !v.isBaseline) {
@@ -237,6 +239,37 @@ var RobotPgFilesModule = (function () {
             out.push(btn('delete', '', `RobotPgFilesModule.deleteVersion('${v.id}')`, 'color:#dc2626;border-color:#fecaca;'));
         }
         return `<div style="display:flex;gap:4px;">${out.join('')}</div>`;
+    }
+
+    // 이 잡(모든 판)이 기준서의 어느 프로그램에 연결돼 있는지 보여 주고, 바꿀 수 있게 한다
+    function _linkBar(latest, list) {
+        const cur = latest.program || '';
+        const names = _progOpts[latest.robot] || [];
+        const canW = _canWrite();
+        const sel = canW ? `<select class="form-select" id="rpfLink_${latest.id}" style="width:auto;max-width:18em;display:inline-block;">
+                <option value="">연결 안 함</option>
+                ${names.map(n => `<option value="${_esc(n)}" ${n === cur ? 'selected' : ''}>${_esc(n)}</option>`).join('')}
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" style="padding:2px 10px;white-space:nowrap;" onclick="event.stopPropagation();RobotPgFilesModule.linkProgram('${latest.id}')">연결 저장</button>` : '';
+        return `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:.8rem;">
+            <span style="color:var(--text-muted);white-space:nowrap;">기준서 프로그램 연결</span>
+            <b style="color:${cur ? '#6d28d9' : '#b45309'};white-space:nowrap;">${cur ? _esc(cur) : '연결 안 됨 (프로그램 리스트에 안 나옴)'}</b>
+            ${sel}</div>`;
+    }
+
+    async function linkProgram(id) {
+        const v = _findDoc(id);
+        if (!v) return;
+        if (!_canWrite()) { UIUtils.toast('도장로봇 쓰기 권한이 없습니다.', 'warning'); return; }
+        const prog = (document.getElementById('rpfLink_' + id)?.value || '').trim();
+        try {
+            for (const x of _versions(v.line, v.robot, v.jobName)) {
+                if ((x.program || '') !== prog) await Storage.update(STORE, x.id, { program: prog });
+            }
+        } catch (e) { UIUtils.toast('프로그램 연결 중 오류: ' + (e.message || e), 'error'); return; }
+        UIUtils.toast(prog ? `'${v.jobName}' 파일을 '${prog}' 프로그램에 연결했습니다.` : '프로그램 연결을 해제했습니다.', 'success');
+        _draw();
+        window.dispatchEvent(new CustomEvent('rpf:saved'));
     }
 
     function _versionTable(list) {
@@ -301,8 +334,10 @@ var RobotPgFilesModule = (function () {
     // pre: {line, robot, car, part} — 프로그램 리스트에서 열 때 로봇·차종·품명을 미리 채운다
     // 업로드 창의 「로봇 프로그램」 선택 칸용: 기준서 동작 컨트롤(프로그램) 이름을 로봇별로 모은 것
     let _progOpts = {};
+    let _progOptsLine = '';
     async function _loadProgramOptions() {
         _progOpts = {};
+        _progOptsLine = _line;
         try {
             if (typeof RobotPgStdModule === 'undefined' || typeof PaintRobotModule === 'undefined' || !Storage.isStoreReady(DB.STORES.ROBOT_PG_STD_DATA)) return;
             const rows = await RobotPgStdModule.getLineRows(_line);
@@ -622,6 +657,80 @@ var RobotPgFilesModule = (function () {
         if (saved === 1) _openKey = lastKey;
         _draw();
         window.dispatchEvent(new CustomEvent('rpf:saved'));   // 프로그램 리스트 등 다른 화면 갱신
+    }
+
+    // ── 파일 분석 (이 판 하나의 구성) ─────────────────────────
+    function _statTable(title, head, rows, emptyText) {
+        const TH2 = 'style="white-space:nowrap;padding:5px 9px;text-align:left;"';
+        const TD2 = 'style="white-space:nowrap;padding:4px 9px;"';
+        return `<div style="margin-bottom:14px;"><div style="font-weight:800;font-size:.84rem;margin-bottom:5px;color:var(--text-primary);">${title}</div>${
+            rows.length ? `<div style="overflow-x:auto;border:1px solid var(--border-color);border-radius:8px;"><table class="data-table data-table--content" style="width:max-content;min-width:50%;table-layout:auto;border-collapse:collapse;font-size:.78rem;">
+                <thead><tr>${head.map(h => `<th ${TH2}>${h}</th>`).join('')}</tr></thead>
+                <tbody>${rows.map(r => `<tr>${r.map(c => `<td ${TD2}>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+            : `<div style="color:var(--text-muted);font-size:.78rem;">${emptyText || '없음'}</div>`}</div>`;
+    }
+
+    async function openAnalysis(id) {
+        const v = _findDoc(id);
+        if (!v) return;
+        if (typeof JbiDiff === 'undefined' || !JbiDiff.analyze) { UIUtils.toast('JBI 분석 엔진을 불러오지 못했습니다. 새로고침하세요.', 'error'); return; }
+        let text;
+        try { text = await getContent(v); } catch (e) { UIUtils.toast('원문을 불러오지 못했습니다: ' + (e.message || e), 'error'); return; }
+        const a = JbiDiff.analyze(text);
+        const list = _versions(v.line, v.robot, v.jobName);
+        const kv = (k, val) => `<div style="display:flex;gap:8px;padding:3px 0;font-size:.8rem;"><span style="min-width:9em;color:var(--text-muted);white-space:nowrap;">${k}</span><b style="word-break:break-all;">${val}</b></div>`;
+        const ops = Object.entries(a.opCount).sort((x, y) => y[1] - x[1]).map(([op, n]) => [_esc(op), n]);
+        const speeds = Object.entries(a.speeds).map(([k, st]) => [k, st.count, st.min, st.max, st.values.join(', ')]);
+        const outs = Object.entries(a.outputs).map(([k, o]) => [_esc(k), o.count, _esc(o.values.join(', '))]);
+        const timers = a.timers.map(t => [t.lineNo, t.seconds == null ? '-' : t.seconds.toFixed(3) + ' 초', _esc(t.label)]);
+        const flow = a.flow.map(x => [x.lineNo, _esc(x.text)]);
+        const inputs = a.inputs.map(x => [x.lineNo, _esc(x.text)]);
+        const axisHead = a.points.length ? a.points[0].axes : [];
+        const pts = a.points.map(p => [_esc(p.name), p.pulse ? 'PULSE' : 'RECTAN', ...axisHead.map((_, i) => (p.values[i] == null || Number.isNaN(p.values[i]) ? '' : p.values[i]))]);
+        const hdr = a.header || {};
+        const body = `
+            <div style="display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:0 28px;">
+                <div>
+                    <div style="font-weight:800;font-size:.84rem;margin-bottom:5px;">파일 정보</div>
+                    ${kv('파일명', _esc(v.fileName || ''))}
+                    ${kv('잡 이름 (//NAME)', _esc(a.name || v.jobName || ''))}
+                    ${kv('판', `${v.rev}판${v.isBaseline ? ' (기준)' : ''} · 총 ${list.length}판 중`)}
+                    ${kv('업로드', `${_fmtDate(v.uploadedAt)} · ${_esc(v.uploadedBy || '')}`)}
+                    ${kv('구분', _esc(_catText(v)))}
+                    ${kv('컨트롤러 저장', _esc(v.jobDate || hdr.DATE || '-'))}
+                    ${kv('인코딩 · 크기', `${_esc(v.encoding || '')} · ${v.size ? (v.size / 1024).toFixed(1) + ' KB' : '-'}`)}
+                    ${hdr.GROUP1 ? kv('제어 그룹', _esc(hdr.GROUP1)) : ''}
+                </div>
+                <div>
+                    <div style="font-weight:800;font-size:.84rem;margin-bottom:5px;">프로그램 구성</div>
+                    ${kv('교시점 수', a.pointCount + ' 개')}
+                    ${kv('명령 수', a.instCount + ' 줄 (이동 ' + a.moveCount + ', 라벨 ' + a.labelCount + ', 주석 ' + a.commentCount + ')')}
+                    ${kv('좌표 형식', _esc(a.forms.join(', ') || '-'))}
+                    ${kv('사용 TOOL 번호', _esc(a.tools.join(', ') || '-'))}
+                    ${kv('타이머 대기 합계', a.timers.length ? a.totalWaitSeconds.toFixed(3) + ' 초 (' + a.timers.length + '곳)' : '없음')}
+                    ${kv('명령에 안 쓰인 교시점', a.unusedPoints.length ? a.unusedPoints.length + ' 개 (' + _esc(a.unusedPoints.slice(0, 8).join(', ')) + (a.unusedPoints.length > 8 ? ' …' : '') + ')' : '없음')}
+                </div>
+            </div>
+            <div style="height:12px;"></div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 24px;align-items:start;">
+                <div>${_statTable('명령 종류별 개수', ['명령', '개수'], ops)}
+                     ${_statTable('이동 속도 (V · VJ …)', ['종류', '이동 수', '최소', '최대', '사용 값'], speeds, '속도 지정 없음')}
+                     ${_statTable('타이머 (TIMER)', ['줄', '시간', '위치(라벨)'], timers, '타이머 없음')}</div>
+                <div>${_statTable('출력 신호 사용 (DOUT)', ['신호', '횟수', '값'], outs, '출력 명령 없음')}
+                     ${_statTable('입력 대기 (WAIT · DIN)', ['줄', '명령'], inputs, '입력 대기 없음')}
+                     ${_statTable('흐름 제어 (JUMP · CALL · END)', ['줄', '명령'], flow, '없음')}</div>
+            </div>
+            ${_statTable('교시점 좌표 (' + a.pointCount + '개)', ['교시점', '형식', ...axisHead], pts, '교시점 없음')}`;
+        UIUtils.openModal({
+            title: `파일 분석 — Robot #${v.robot} ${v.jobName} ${v.rev}판`,
+            size: 'xxl',
+            tall: true,
+            body,
+            buttons: [
+                ...(list.length > 1 ? [{ label: '변경점 보기', class: 'btn-primary', onClick: () => openDiff(v.id) }] : []),
+                { label: '닫기', class: 'btn-secondary', onClick: () => UIUtils.closeModal() }
+            ]
+        });
     }
 
     // ── 변경점 보기 ──────────────────────────────────────
@@ -998,7 +1107,7 @@ ${pointRows.length ? `<h2>3. 교시점 좌표 변경</h2>
     }
 
     return {
-        render, setFocus, setRobotFilter, setSearch, toggleJob,
+        render, openAnalysis, linkProgram, setFocus, setRobotFilter, setSearch, toggleJob,
         openUpload, analyzeFiles, getContent,
         openDiff, printReport, download, setBaseline, deleteVersion,
         isUploadOpen, onRobotChange, dragOver, dragLeave, drop, setDroppedFiles, onCategory, CATEGORIES

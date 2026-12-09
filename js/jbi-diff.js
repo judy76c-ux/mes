@@ -427,8 +427,64 @@ var JbiDiff = (function () {
         return /^\s*\/JOB\b/m.test(String(text || '')) && /\/\/INST\b/.test(String(text || ''));
     }
 
+    // 한 파일의 구성 분석 (비교 없이): 교시점·명령 수, 이동 명령·속도, 입출력, 타이머, 흐름 제어
+    function analyze(text) {
+        const job = parse(text);
+        const ins = job.instructions.filter(i => i.op !== 'LABEL' && i.op !== "'" );
+        const opCount = {};
+        ins.forEach(i => { opCount[i.op] = (opCount[i.op] || 0) + 1; });
+        const isMove = op => /^(MOV|SMOV|IMOV|REFP)/.test(op);
+        const moves = ins.filter(i => isMove(i.op));
+        const num = v => { const n = Number(v); return Number.isFinite(n) ? n : null; };
+        // 속도: V=(mm/s 또는 %), VJ=(관절 %), VR=(자세 °/s)
+        const speeds = {};
+        moves.forEach(i => (i.vals || []).forEach(v => {
+            if (/^(V|VJ|VR|VE)$/i.test(v.key)) {
+                const n = num(v.value);
+                if (n === null) return;
+                const k = v.key.toUpperCase();
+                (speeds[k] = speeds[k] || []).push(n);
+            }
+        }));
+        const speedStat = {};
+        Object.keys(speeds).forEach(k => {
+            const a = speeds[k];
+            speedStat[k] = { count: a.length, min: Math.min(...a), max: Math.max(...a), values: [...new Set(a)].sort((x, y) => x - y) };
+        });
+        // 출력 신호 (OT#, OG#, OGH# …): 어느 신호를 몇 번 쓰는가
+        const outputs = {};
+        ins.filter(i => i.op === 'DOUT').forEach(i => {
+            const m = /((?:OT|OG|OGH)#[(][0-9]+[)]) *([^ ]*)/i.exec(i.raw);
+            if (!m) return;
+            const o = outputs[m[1].toUpperCase()] = outputs[m[1].toUpperCase()] || { count: 0, values: new Set() };
+            o.count++; if (m[2]) o.values.add(m[2].toUpperCase());
+        });
+        Object.keys(outputs).forEach(k => { outputs[k].values = [...outputs[k].values]; });
+        const inputs = ins.filter(i => /^(WAIT|DIN|PAUSE)$/.test(i.op) && /IN#[(]/i.test(i.raw)).map(i => ({ lineNo: i.lineNo, text: i.raw.trim() }));
+        const timers = ins.filter(i => i.op === 'TIMER').map(i => {
+            const m = /T=([0-9.]+)/i.exec(i.raw);
+            return { lineNo: i.lineNo, seconds: m ? Number(m[1]) : null, label: i.label || '' };
+        });
+        const flow = ins.filter(i => /^(JUMP|CALL|RET|END)$/.test(i.op)).map(i => ({ lineNo: i.lineNo, text: i.raw.trim() }));
+        const labels = job.instructions.filter(i => i.op === 'LABEL').map(i => i.label);
+        const pts = job.pointOrder.map(n => job.points[n]);
+        const tools = [...new Set(pts.map(p => p.tool).filter(v => v !== '' && v != null))];
+        const forms = [...new Set(pts.map(p => (_isPulse(p) ? 'PULSE(관절)' : 'RECTAN(직교)')))];
+        const usedPoints = new Set();
+        ins.forEach(i => i.refs.forEach(r => usedPoints.add(r)));
+        const unusedPoints = job.pointOrder.filter(n => !usedPoints.has(n));
+        const comments = job.instructions.filter(i => i.op === "'").length;
+        return {
+            name: job.name, header: job.header,
+            pointCount: job.pointOrder.length, instCount: ins.length, moveCount: moves.length, labelCount: labels.length, commentCount: comments,
+            opCount, speeds: speedStat, outputs, inputs, timers, flow, labels, tools, forms, unusedPoints,
+            points: pts.map(p => ({ name: p.name, values: p.values, axes: _axisNames(p), pulse: _isPulse(p), tool: p.tool })),
+            totalWaitSeconds: timers.reduce((a, t) => a + (t.seconds || 0), 0)
+        };
+    }
+
     return {
-        parse, diff, describe, summarize, summaryText,
+        analyze, parse, diff, describe, summarize, summaryText,
         contentHash, normalizeForHash, decodeBytes, isJbi,
         CATEGORY_LABELS, CATEGORY_ORDER
     };
