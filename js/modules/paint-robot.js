@@ -10,7 +10,7 @@ var PaintRobotModule = (function () {
 
     const ROBOT_COUNT = { A: 6, B: 4 };
     let _line = 'A';
-    let _view = 'programs';   // 'programs' = 프로그램 리스트, 'controller' = 도료 컨트롤, 'files' = JBI 판 이력
+    let _view = 'programs';   // 'programs' = 프로그램 리스트, 'files' = JBI 판 이력
     let _robot = 0;           // 프로그램 리스트 로봇 필터 (0 = 전체)
     let _container = null;
     let _waitTimer = null;
@@ -49,7 +49,7 @@ var PaintRobotModule = (function () {
                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                     <span class="material-symbols-outlined" style="font-size:26px;color:#7c3aed;">smart_toy</span>
                     <div style="font-size:1.05rem;font-weight:800;color:var(--text-primary);">도장로봇</div>
-                    <span style="font-size:.78rem;color:var(--text-muted);">로봇별 프로그램 리스트 · 도료 컨트롤(CH 1~5) · 야스카와 로봇 프로그램(JBI) 판 이력 · TRY-OUT / 4M 변경 관리</span>
+                    <span style="font-size:.78rem;color:var(--text-muted);">로봇별 프로그램 리스트(도료 컨트롤 CH 1~5 입력) · 야스카와 로봇 프로그램(JBI) 판 이력 · TRY-OUT / 4M 변경 관리</span>
                     <button type="button" class="btn btn-outline btn-sm" style="margin-left:auto;white-space:nowrap;"
                             onclick="Router.navigate('robot-pg-std')" title="A/B라인 로봇 프로그램명·도료컨트롤러·스핀들 기준표">
                         <span class="material-symbols-outlined">table_chart</span> 로봇 프로그램 기준서
@@ -61,7 +61,6 @@ var PaintRobotModule = (function () {
                 ${_tab('B', 'B라인 (Robot 1~4)')}
                 <div style="margin-left:auto;display:flex;gap:4px;padding:4px 0;">
                     ${_viewBtn('programs', 'list_alt', '프로그램 리스트')}
-                    ${_viewBtn('controller', 'palette', '도료 컨트롤')}
                     ${_viewBtn('files', 'history', 'JBI 판 이력')}
                 </div>
             </div>
@@ -71,9 +70,6 @@ var PaintRobotModule = (function () {
         if (_view === 'files') {
             if (typeof RobotPgFilesModule !== 'undefined') RobotPgFilesModule.render(host, _line);
             else host.innerHTML = '<div class="empty-state"><p>JBI 판 이력 화면을 불러오지 못했습니다. 새로고침하세요.</p></div>';
-        } else if (_view === 'controller') {
-            if (typeof PaintControllerModule !== 'undefined') PaintControllerModule.render(host, _line);
-            else host.innerHTML = '<div class="empty-state"><p>도료 컨트롤 화면을 불러오지 못했습니다. 새로고침하세요.</p></div>';
         } else {
             _renderPrograms(host);
         }
@@ -154,7 +150,7 @@ var PaintRobotModule = (function () {
         const line = _line;
         RobotPgStdModule.getLineRows(line).then(rows => {
             if (!host.isConnected || line !== _line || _view !== 'programs') return;
-            _drawPrograms(host, rows);
+            (typeof PaintControllerModule !== 'undefined' ? PaintControllerModule.load() : Promise.resolve()).catch(() => {}).then(() => { if (host.isConnected && line === _line && _view === 'programs') _drawPrograms(host, rows); });
         }).catch(e => {
             host.innerHTML = `<div class="empty-state"><p style="color:var(--accent-red, #dc2626);">${_esc(e.message || e)}</p></div>`;
         });
@@ -164,6 +160,7 @@ var PaintRobotModule = (function () {
         const n = ROBOT_COUNT[_line] || 6;
         const list = buildProgramList(rows, n);
         _lastList = list;
+        const pcOn = (no, it) => typeof PaintControllerModule !== 'undefined' && PaintControllerModule.hasData(_line, no, it.controllers);
         const canUp = typeof AuthModule !== 'undefined' && AuthModule.canWritePage && (AuthModule.canWritePage('paint-robot') || AuthModule.canWritePage('robot-pg-std'));
         const jbi = _jbiIndex(_line);
         const isB = _line === 'B';
@@ -179,20 +176,24 @@ var PaintRobotModule = (function () {
             const items = list[no] || [];
             const body = items.map((it, i) => {
                 const hit = jbi.get(`${no}|${_norm(it.program)}`);
-                const jbiCell = hit
-                    ? `<button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px;white-space:nowrap;"
-                         onclick="PaintRobotModule.openJbi(${no}, '${_esc(hit.jobName).replace(/'/g, '&#39;')}')"
-                         title="${_esc(hit.jobName)} · 최신 ${hit.latest.rev}판${hit.base ? ` · 기준 ${hit.base.rev}판` : ''}">${hit.count}판${hit.base ? ` · 기준 ${hit.base.rev}` : ''}</button>`
+                const fileCell = hit
+                    ? `<a href="javascript:void(0)" onclick="PaintRobotModule.openJbi(${no}, '${_esc(hit.jobName).replace(/'/g, '&#39;')}')"
+                         title="${_esc(hit.jobName)} · ${hit.count}판${hit.base ? ` · 기준 ${hit.base.rev}판` : ''} — 판 이력 열기" style="color:var(--accent-blue,#2563eb);">${_esc(hit.latest.fileName)} <span style="color:var(--text-muted);">(${hit.latest.rev}판)</span></a>`
                     : '<span style="color:var(--text-muted);">-</span>';
+                const ctrls = it.controllers;
+                const pcApi = typeof PaintControllerModule !== 'undefined' ? PaintControllerModule : null;
+                const chCell = ctrls.length && pcApi ? ctrls.map(c => `${pcApi.chCount(_line, no, c)} / 5`).join('<br>') : '-';
                 return `<tr>
                     <td style="white-space:nowrap;padding:6px 9px;text-align:right;color:var(--text-muted);">${i + 1}</td>
-                    <td ${TD}><b>${_esc(it.program)}</b></td>
                     <td ${TDW}>${it.uses.map(_esc).join('<br>')}</td>
-                    <td ${TD}>${it.controllers.map(_esc).join(', ')}</td>
+                    <td ${TD}><b>${_esc(it.program)}</b></td>
+                    <td ${TD}>${fileCell}</td>
+                    <td ${TD}>${canUp ? `<button type="button" class="btn btn-primary btn-sm" style="padding:1px 8px;white-space:nowrap;" onclick="PaintRobotModule.upload(${no}, ${i})" title="이 프로그램의 JBI 파일 올리기"><span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 업로드</button>` : ''}</td>
+                    <td ${TD}>${ctrls.length ? ctrls.map(_esc).join('<br>') : '-'}</td>
+                    <td style="white-space:nowrap;padding:6px 9px;text-align:center;">${chCell}</td>
+                    <td ${TD}>${canUp && ctrls.length ? `<button type="button" class="btn ${pcOn(no, it) ? 'btn-outline' : 'btn-secondary'} btn-sm" style="padding:1px 8px;white-space:nowrap;" onclick="PaintRobotModule.paintCtrl(${no}, ${i})" title="CH 1~5 무화·패턴·도료 압력(bar) 입력"><span class="material-symbols-outlined" style="font-size:15px;">${pcOn(no, it) ? 'check_circle' : 'palette'}</span> ${pcOn(no, it) ? '입력됨' : '입력'}</button>` : ''}</td>
                     <td style="white-space:nowrap;padding:6px 9px;text-align:right;">${it.spindles.map(_esc).join(', ')}</td>
                     ${isB ? `<td style="white-space:nowrap;padding:6px 9px;text-align:right;">${it.drivers.map(_esc).join(', ')}</td>` : ''}
-                    <td ${TD}>${jbiCell}</td>
-                    ${canUp ? `<td ${TD}><button type="button" class="btn btn-primary btn-sm" style="padding:1px 8px;white-space:nowrap;" onclick="PaintRobotModule.upload(${no}, ${i})" title="이 프로그램의 JBI 파일 올리기"><span class="material-symbols-outlined" style="font-size:15px;">upload_file</span> 업로드</button></td>` : ''}
                 </tr>`;
             }).join('');
             return `<div class="card" style="padding:0;overflow:hidden;">
@@ -203,8 +204,7 @@ var PaintRobotModule = (function () {
                 </div>
                 <div style="overflow-x:auto;">
                 ${items.length ? `<table class="data-table data-table--content" style="width:max-content;min-width:100%;table-layout:auto;border-collapse:collapse;font-size:.8rem;">
-                    <thead><tr><th ${TH}>No</th><th ${TH}>프로그램 (동작 컨트롤)</th><th ${TH}>차종 / 품명</th><th ${TH}>도료 컨트롤</th>
-                        <th ${TH}>Spindle</th>${isB ? `<th ${TH}>Driver</th>` : ''}<th ${TH}>JBI 이력</th>${canUp ? `<th ${TH}>업로드</th>` : ''}</tr></thead>
+                    <thead><tr><th ${TH}>No</th><th ${TH}>차종 / 품명</th><th ${TH}>로봇 프로그램</th><th ${TH}>업로드 파일명</th><th ${TH}>업로드</th><th ${TH}>도료 컨트롤러</th><th ${TH}>CH 수</th><th ${TH}>CH 값 입력</th><th ${TH}>Spindle</th>${isB ? `<th ${TH}>Driver</th>` : ''}</tr></thead>
                     <tbody>${body}</tbody></table>` : '<div style="padding:24px;color:var(--text-muted);text-align:center;">기준서에 등록된 프로그램이 없습니다.</div>'}
                 </div>
             </div>`;
@@ -218,7 +218,7 @@ var PaintRobotModule = (function () {
                     「로봇 프로그램 기준서」 동작 컨트롤 기준 · ${_line}라인 프로그램 ${total}개 (로봇별 중복 포함) · 'X'(해당없음) 제외
                 </span>
             </div>
-            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${_robot ? '100%' : '560px'},1fr));gap:12px;align-items:start;">
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100%,1fr));gap:12px;align-items:start;">
                 ${robots.map(card).join('')}
             </div>`;
     }
@@ -229,7 +229,7 @@ var PaintRobotModule = (function () {
         _draw();
     }
     function setView(view) {
-        _view = view === 'files' ? 'files' : (view === 'controller' ? 'controller' : 'programs');
+        _view = view === 'files' ? 'files' : 'programs';
         _draw();
     }
     function setRobot(no) {
@@ -243,6 +243,11 @@ var PaintRobotModule = (function () {
         if (typeof RobotPgFilesModule === 'undefined') return;
         RobotPgFilesModule.openUpload({ line: _line, robot, car: car || '', part: part || '' });
     }
+    function paintCtrl(robot, idx) {
+        const it = (_lastList[robot] || [])[idx];
+        if (!it || typeof PaintControllerModule === 'undefined') return;
+        PaintControllerModule.openFor(_line, robot, it.controllers, () => _draw());
+    }
     function openJbi(robot, jobName) {
         const name = String(jobName || '').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
         if (typeof RobotPgFilesModule !== 'undefined' && RobotPgFilesModule.setFocus) RobotPgFilesModule.setFocus(_line, robot, name);
@@ -250,5 +255,5 @@ var PaintRobotModule = (function () {
         _draw();
     }
 
-    return { render, upload, setLine, setView, setRobot, openJbi, buildProgramList };
+    return { render, upload, paintCtrl, setLine, setView, setRobot, openJbi, buildProgramList };
 })();
