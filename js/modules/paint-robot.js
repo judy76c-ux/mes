@@ -172,6 +172,33 @@ var PaintRobotModule = (function () {
         const TD = 'style="white-space:nowrap;padding:6px 9px;"';
         const TDW = 'style="white-space:normal;word-break:keep-all;padding:6px 9px;min-width:9em;max-width:20em;"';
 
+        // 전체 보기: 로봇별 한 줄 요약 (자세한 목록은 로봇 버튼 또는 「상세」)
+        const summary = () => {
+            const pc = typeof PaintControllerModule !== 'undefined' ? PaintControllerModule : null;
+            const rowsHtml = Array.from({ length: n }, (_, i) => i + 1).map(no => {
+                const items = list[no] || [];
+                const withFile = items.filter(it => jbi.get(`${no}|${_norm(it.program)}`)).length;
+                const ctrls = [...new Set(items.flatMap(it => it.controllers))];
+                const chDone = pc ? ctrls.reduce((a, c) => a + pc.chCount(_line, no, c), 0) : 0;
+                const ctrlDone = pc ? ctrls.filter(c => pc.chCount(_line, no, c) > 0).length : 0;
+                const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+                const bar = (a, b) => `<span style="display:inline-block;width:70px;height:7px;background:var(--border-color);border-radius:4px;vertical-align:middle;overflow:hidden;"><span style="display:block;height:100%;width:${pct(a, b)}%;background:#7c3aed;"></span></span>`;
+                return `<tr>
+                    <td ${TD}><b>Robot #${no}</b></td>
+                    <td style="white-space:nowrap;padding:6px 12px;text-align:right;">${items.length}</td>
+                    <td style="white-space:nowrap;padding:6px 12px;text-align:right;">${withFile} / ${items.length} ${bar(withFile, items.length)}</td>
+                    <td style="white-space:nowrap;padding:6px 12px;text-align:right;">${ctrls.length}</td>
+                    <td style="white-space:nowrap;padding:6px 12px;text-align:right;">${ctrlDone} / ${ctrls.length} ${bar(ctrlDone, ctrls.length)}</td>
+                    <td style="white-space:nowrap;padding:6px 12px;text-align:right;">${chDone} / ${ctrls.length * 5}</td>
+                    <td ${TD}><button type="button" class="btn btn-outline btn-sm" style="padding:1px 10px;" onclick="PaintRobotModule.setRobot(${no})">상세</button></td>
+                </tr>`;
+            }).join('');
+            return `<div class="card" style="padding:0;overflow:hidden;"><div style="overflow-x:auto;">
+                <table class="data-table data-table--content" style="width:max-content;min-width:60%;table-layout:auto;border-collapse:collapse;font-size:.82rem;">
+                <thead><tr><th ${TH}>${_line}라인 로봇</th><th ${TH}>프로그램 수</th><th ${TH}>업로드된 파일</th><th ${TH}>도료 컨트롤러 수</th><th ${TH}>CH 값 입력 컨트롤러</th><th ${TH}>입력된 CH</th><th ${TH}></th></tr></thead>
+                <tbody>${rowsHtml}</tbody></table></div></div>`;
+        };
+
         const card = no => {
             const items = list[no] || [];
             const body = items.map((it, i) => {
@@ -215,11 +242,11 @@ var PaintRobotModule = (function () {
                 ${robotBtn(0, '전체')}
                 ${Array.from({ length: n }, (_, i) => robotBtn(i + 1, `Robot #${i + 1}`)).join('')}
                 <span style="margin-left:auto;font-size:.76rem;color:var(--text-muted);white-space:nowrap;">
-                    「로봇 프로그램 기준서」 동작 컨트롤 기준 · ${_line}라인 프로그램 ${total}개 (로봇별 중복 포함) · 'X'(해당없음) 제외
+                    「로봇 프로그램 기준서」 동작 컨트롤 기준 · ${_line}라인 프로그램 ${total}개 (로봇별 중복 포함) · 'X'(해당없음) 제외${_robot ? '' : ' · 로봇을 고르면 상세 목록'}
                 </span>
             </div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(100%,1fr));gap:12px;align-items:start;">
-                ${robots.map(card).join('')}
+                ${_robot ? robots.map(card).join('') : summary()}
             </div>`;
     }
 
