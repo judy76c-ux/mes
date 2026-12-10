@@ -145,7 +145,7 @@ var PaintUsageAnalysisModule = (function () {
             const usages = (m.usages || [])
                 .filter(u => f.includeSub || !_isSubRole(u))
                 .filter(u => !f.paint || String(u.paintName || '').trim() === f.paint)
-                .map(u => ({ paintName: String(u.paintName || '').trim() || '(미지정)', role: u.role || '', coat: _coatOf(u, matMap), g: _usageG(u) }))
+                .map(u => ({ materialId: u.materialId || '', paintName: String(u.paintName || '').trim() || '(미지정)', role: u.role || '', coat: _coatOf(u, matMap), g: _usageG(u) }))
                 .filter(u => u.g > 0);
             const totalG = usages.reduce((s, u) => s + u.g, 0);
             if (totalG <= 0) return;
@@ -179,14 +179,22 @@ var PaintUsageAnalysisModule = (function () {
 
     function _paintGroup(rows) {
         const map = new Map();
-        rows.forEach(r => r.usages.forEach(u => {
-            const k = u.paintName + '|' + u.role + '|' + u.coat;
-            let g = map.get(k);
-            if (!g) { g = { key: k, label: u.paintName, role: u.role, coat: u.coat, count: 0, totalG: 0, qty: 0, gWithQty: 0 }; map.set(k, g); }
-            g.count++;
-            g.totalG += u.g;
-            if (r.qty > 0) { g.qty += r.qty; g.gWithQty += u.g; }
-        }));
+        rows.forEach(r => {
+            // 한 배합에서 같은 도료를 LOT별로 나눠 저장하므로, 배합 건 단위로 먼저 합친다 (횟수·생산수량 중복 합산 방지)
+            const inRow = new Map();
+            r.usages.forEach(u => {
+                const k = u.paintName + '|' + u.role + '|' + u.coat;
+                const x = inRow.get(k);
+                if (x) x.g += u.g; else inRow.set(k, { paintName: u.paintName, role: u.role, coat: u.coat, g: u.g });
+            });
+            inRow.forEach((u, k) => {
+                let g = map.get(k);
+                if (!g) { g = { key: k, label: u.paintName, role: u.role, coat: u.coat, count: 0, totalG: 0, qty: 0, gWithQty: 0 }; map.set(k, g); }
+                g.count++;
+                g.totalG += u.g;
+                if (r.qty > 0) { g.qty += r.qty; g.gWithQty += u.g; }
+            });
+        });
         return [...map.values()].map(g => Object.assign(g, {
             avgPerMix: g.count ? g.totalG / g.count : 0,
             perEa: g.qty ? g.gWithQty / g.qty : null
@@ -264,6 +272,52 @@ var PaintUsageAnalysisModule = (function () {
         carCoat.forEach(_fin);
         const coats = COATS.filter(c => items.some(it => it.coats[c]));
         return { items, coats, lineCoat, carCoat };
+    }
+
+    /** 도료사용등록·실적 표 참고용 개당 평균(g/ea) — 이 분석 화면의 "품목별 하도·상도 사용 기준"과 같은 값.
+     *  같은 라인·차종·품명·컬러의 최근 1개월(화면 기본 조회 기간) 기록을 도장 구분별로 사용량 합 ÷ 생산수량 합.
+     *  최근 1개월에 그 구분의 기록이 없으면 전체 기간 평균을 쓴다. 구분을 알 수 없는 도료는 도료 단위로 계산한다. */
+    // 목록처럼 여러 건을 계산할 때는 collectRateRows() 결과를 rows 로 넘겨 재집계를 피한다.
+    function collectRateRows() { return _collect({ includeSub: false }); }
+
+    function getUsageRates(target, rows) {
+        const t = target || {};
+        const line = _lineCode(t.line) || NO_LINE;
+        const car = String(t.carModel || '').trim();
+        const part = String(t.partName || '').trim();
+        const color = String(t.color || '').trim();
+        const from = UIUtils.monthAgo(), to = UIUtils.today();
+        const recent = new Map(), all = new Map();
+        const add = (map, key, g, qty) => {
+            const st = map.get(key) || { g: 0, qty: 0, count: 0 };
+            st.g += g; st.qty += qty; st.count++;
+            map.set(key, st);
+        };
+        if (car && part) {
+            (rows || collectRateRows()).forEach(r => {
+                if (!(r.qty > 0)) return;
+                if (r.line !== line || r.car !== car || r.part !== part || r.color !== color) return;
+                const sums = {};
+                r.usages.forEach(u => {
+                    const key = u.coat !== '미분류' ? 'coat:' + u.coat : 'mat:' + u.materialId;
+                    sums[key] = (sums[key] || 0) + u.g;
+                });
+                Object.keys(sums).forEach(k => {
+                    add(all, k, sums[k], r.qty);
+                    if (r.date >= from && r.date <= to) add(recent, k, sums[k], r.qty);
+                });
+            });
+        }
+        const matMap = new Map((Storage.getAll(_store('PAINT_MATERIALS')) || []).map(x => [x.id, x]));
+        return {
+            find(u) {
+                const coat = _coatOf(u, matMap);
+                const key = coat !== '미분류' ? 'coat:' + coat : 'mat:' + u.materialId;
+                const st = recent.get(key) || all.get(key);
+                if (!st) return null;
+                return { perEa: st.g / st.qty, count: st.count, lowSample: st.count < MIN_SAMPLES, coat: coat !== '미분류' ? coat : '', period: recent.has(key) ? '최근 1개월' : '전체 기간' };
+            }
+        };
     }
 
     function refresh() {
@@ -532,5 +586,5 @@ var PaintUsageAnalysisModule = (function () {
         UIUtils.toast('내보내기 완료', 'success');
     }
 
-    return { render, init: function () {}, refresh, exportCsv };
+    return { render, init: function () {}, refresh, exportCsv, getUsageRates, collectRateRows };
 })();

@@ -18666,8 +18666,9 @@ var PaintMixModule = (function() {
                 <div class="data-table-wrapper">
                     <table class="data-table">
                         <thead><tr>
-                            <th>No</th><th>도장작업일</th><th>라인</th><th>차종 / 품명</th><th>생산 LOT</th>
-                            <th>사용 도료</th><th>도료 창고 출고</th><th style="text-align:right;">총 사용(g)</th><th>작업자</th><th>작업</th>
+                            <th>No</th><th>도장작업일</th><th>라인</th><th>차종 / 품명</th><th>컬러</th><th>생산 LOT</th>
+                            <th style="min-width:760px;">${_workPaintHeadHtml()}</th>
+                            <th>도료 창고 출고</th><th style="text-align:right;">총 사용(g)</th><th>작업자</th><th>작업</th>
                         </tr></thead>
                         <tbody id="pmixHistBody"></tbody>
                     </table>
@@ -18726,19 +18727,20 @@ var PaintMixModule = (function() {
         const tbody = document.getElementById('pmixHistBody');
         if (!tbody) return;
         if (!mixes.length) {
-            tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:30px;color:var(--text-muted);">배합 기록이 없습니다.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;padding:30px;color:var(--text-muted);">배합 기록이 없습니다.</td></tr>`;
             return;
         }
+        const rateRows = (typeof PaintUsageAnalysisModule !== 'undefined' && PaintUsageAnalysisModule.collectRateRows)
+            ? PaintUsageAnalysisModule.collectRateRows() : null;
         tbody.innerHTML = mixes.map((m, i) => {
             const totalG = _historyUsages(m).reduce((s,u) => s + (Number(u.usageG)||0), 0);
-            const summary = _historyUsages(m).map(u => {
-                const parts = [];
-                if (Number(u.usageG) > 0) parts.push(`사용 ${UIUtils.formatNumber(u.usageG)}g`);
-                if (Number(u.warehouseCans) > 0) parts.push(`출고 ${u.warehouseCans}캔`);
-                const residG = (Number(u.warehouseCans)||0) * (Number(u.packUnitKg)||0) * 1000 - (Number(u.usageG)||0);
-                if (residG > 0) parts.push(`<span style="color:#f59e0b;">잔량 ${UIUtils.formatNumber(residG)}g</span>`);
-                return `<span style="font-size:0.78rem;">[${_esc(u.usageType||'-')}] ${_esc(u.paintName||'-')}${parts.length?' ('+parts.join(', ')+')':''}</span>`;
-            }).join('<br>');
+            // 계획수량은 연결된 도장 작업의 생산계획에서, 나머지는 배합 기록 값을 쓴다
+            const work = m.workId ? Storage.getById(PAINT_WORK_STORE, m.workId) : null;
+            const detail = _workPaintDetailHtml({
+                line: m.line, carModel: m.carModel, partName: m.partName, color: m.color,
+                productionQty: Number(m.productionQty) || Number(work && work.productionQty) || 0,
+                planId: work ? work.planId : ''
+            }, [], [m], rateRows);
             const warehouseOutSummary = _historyUsages(m).filter(u => Number(u.warehouseCans) > 0).map(u =>
                 `<span style="font-size:0.78rem;">${_esc(u.paintName||'-')}: <strong style="color:#ea580c;">${UIUtils.formatNumber(u.warehouseCans)}캔</strong></span>`
             ).join('<br>');
@@ -18749,8 +18751,9 @@ var PaintMixModule = (function() {
                 <td>${_mhDateFmt}</td>
                 <td>${_esc(m.line||'-')}</td>
                 <td><strong>${_esc(m.carModel||'-')}</strong><br><span style="font-size:0.78rem;color:var(--text-muted);">${_esc(m.partName||'-')}</span></td>
+                <td>${_esc(m.color||'-')}</td>
                 <td style="font-family:monospace;font-size:0.8rem;">${_esc(m.productionLot||'-')}</td>
-                <td style="font-size:0.8rem;line-height:1.7;">${summary||'-'}</td>
+                <td>${detail}</td>
                 <td style="font-size:0.8rem;line-height:1.7;">${warehouseOutSummary || '<span style="color:var(--text-muted);">-</span>'}</td>
                 <td style="text-align:right;font-weight:700;color:var(--accent-blue);">${UIUtils.formatNumber(totalG)}g</td>
                 <td>${_esc(m.operator||'-')}</td>
@@ -20107,7 +20110,8 @@ var PaintMixModule = (function() {
                     <table class="data-table">
                         <thead><tr>
                             <th>도장작업일</th><th>라인</th><th>차종</th><th>품명</th><th>컬러</th>
-                            <th>생산 LOT</th><th style="text-align:right;">생산수량</th><th>도료정보</th><th>도료사용등록</th>
+                            <th>생산 LOT</th><th style="min-width:760px;">${_workPaintHeadHtml()}</th>
+                            <th>도료사용등록</th>
                         </tr></thead>
                         <tbody id="pmixWorkBody"></tbody>
                     </table>
@@ -20141,7 +20145,7 @@ var PaintMixModule = (function() {
     function _paintComponentsForWork(work) {
         const product = _findProduct(work || {});
         const line = _pmixNormalizeProcTag(work && work.line || '');
-        return _paintComponents(product, line).filter(c => c.role === '주제');
+        return _paintComponents(product, line, work && work.color).filter(c => c.role === '주제');
     }
 
     // 같은 도료사양(paintSpec)으로 묶는다 — 대체 그룹(같은 사양에 여러 도료 등록)은
@@ -20230,15 +20234,107 @@ var PaintMixModule = (function() {
 
     let _curWorks = [];
 
+    const WORK_PAINT_GRID = 'display:grid;grid-template-columns:minmax(170px,1fr) 64px 76px 140px 140px 96px 110px;gap:2px 10px;align-items:center;';
+
+    // 도장 완료 실적·도료사용 이력 표가 함께 쓰는 도료별 열 제목
+    function _workPaintHeadHtml() {
+        const r = 'style="text-align:right;"';
+        return `<div style="${WORK_PAINT_GRID}"><span>도료 종류</span><span>도료 LOT</span><span ${r}>개당 사용량</span><span ${r}>계획수량, 계획 도료량</span><span ${r}>생산수량, 예상 사용량</span><span ${r}>실제 사용량</span><span ${r} title="예상 사용량(생산수량 × 개당 사용량) − 실제 사용량. -는 기준보다 더 쓴 양(손실)">손실 도료량(LOSS)</span></div>`;
+    }
+
+    // 도장 실적 1건의 도료별 내역: 종류 · 도료 LOT · 개당 사용량 · 계획수량,계획 도료량 · 생산수량,예상 사용량 · 실제(등록) 사용량 · 손실 도료량
+    function _workPaintDetailHtml(w, comps, workMixes, rateRows) {
+        const f = UIUtils.formatNumber;
+        const used = new Map();   // materialId → { paintName, paintSpec, lots: Map(lot → g) }
+        workMixes.forEach(m => _historyUsages(m).forEach(u => {
+            const g = Number(u.usageG) || 0;
+            if (!(g > 0)) return;
+            const key = u.materialId || u.paintName || '';
+            const x = used.get(key) || { materialId: u.materialId || '', paintName: u.paintName || '', paintSpec: u.paintSpec || '', lots: new Map() };
+            const lot = u.residualProdLot || u.prodLot || u.lotNo || '-';
+            x.lots.set(lot, (x.lots.get(lot) || 0) + g);
+            used.set(key, x);
+        }));
+
+        // 사양별 1줄 — 대체 그룹은 실제 사용한 도료만, 아직 미등록이면 후보를 함께 보여 준다
+        const items = [];
+        const shown = new Set();
+        _groupCompsBySpec(comps).forEach(group => {
+            const hit = group.filter(c => used.has(c.materialId));
+            if (hit.length) {
+                hit.forEach(c => { items.push({ comp: c, name: c.paintName, use: used.get(c.materialId) }); shown.add(c.materialId); });
+                return;
+            }
+            // 제품 도료가 바뀌어 같은 사양의 다른 도료로 등록된 경우는 아래 "구성 외" 줄에서 보여 준다
+            const spec = group[0].paintSpec;
+            if (spec && [...used.values()].some(x => x.paintSpec === spec)) return;
+            items.push({ comp: group[0], name: group.map(c => c.paintName).join(' / '), candidates: group, use: null });
+        });
+        used.forEach((x, key) => { if (!shown.has(key)) items.push({ comp: x, name: x.paintName, use: x }); });
+        if (!items.length) return `<span class="badge badge-warning">미설정</span> <span style="font-size:0.76rem;">생산수량 ${f(Number(w.productionQty) || 0)}</span>`;
+
+        const plan = w.planId ? Storage.getById(DB.STORES.PRODUCTION_PLANS, w.planId) : null;
+        const planQty = Number(plan && plan.planQty) || 0;
+        const prodQty = Number(w.productionQty) || 0;
+        const rates = (rateRows && typeof PaintUsageAnalysisModule !== 'undefined')
+            ? PaintUsageAnalysisModule.getUsageRates(w, rateRows) : null;
+        // "수량, 도료량" 한 쌍. 값이 없으면 '-'
+        const pair = (qty, gText) => `<span style="color:var(--text-muted);">${qty > 0 ? f(qty) + 'ea' : '-'}</span>, ${gText}`;
+
+        return items.map(it => {
+            let rate = null;
+            if (rates) (it.candidates || [it.comp]).some(c => { rate = rates.find(c); return !!rate; });
+            const lots = it.use ? [...it.use.lots.entries()] : [];
+            const usedG = lots.reduce((s, l) => s + l[1], 0);
+            const lotHtml = lots.length
+                ? lots.map(([lot, g]) => `<div title="${f(g)}g" style="font-family:monospace;white-space:nowrap;">${_esc(lot)}</div>`).join('')
+                : '<span style="color:var(--accent-red);white-space:nowrap;">미등록</span>';
+            const usedText = usedG > 0 ? `<b>${f(usedG)}g</b>` : '-';
+            // LOT를 나눠 썼으면 LOT 칸과 같은 순서로 LOT별 사용량을 아래에 붙인다
+            const lotUsedHtml = lots.length > 1
+                ? `<div style="color:var(--text-muted);font-size:0.7rem;">${lots.map(l => f(l[1]) + 'g').join(' + ')}</div>` : '';
+            const perEaText = rate ? (Math.round(rate.perEa * 100) / 100).toLocaleString('ko-KR') + 'g' : '-';
+            const planText = rate && planQty ? `<b style="color:#0369a1;">${f(Math.round(rate.perEa * planQty))}g</b>` : '-';
+            const needText = rate && prodQty ? `<b style="color:#0369a1;">${f(Math.round(rate.perEa * prodQty))}g</b>` : '-';
+            // 손실 도료량 = 생산수량 기준 예상 사용량 − 실제 사용량. 더 썼으면 음수(손실, 빨간색). 둘 중 하나라도 없으면 표시하지 않는다.
+            let lossHtml = '-';
+            if (rate && prodQty && usedG > 0) {
+                const needG = Math.round(rate.perEa * prodQty);
+                const lossG = Math.round(needG - usedG);
+                const pct = needG > 0 ? Math.round(lossG / needG * 100) : 0;
+                const color = lossG < 0 ? 'var(--accent-red)' : 'var(--text-muted)';
+                lossHtml = `<span style="color:${color};font-weight:700;">${lossG > 0 ? '+' : ''}${f(lossG)}g</span><span style="color:var(--text-muted);font-size:0.7rem;"> (${pct > 0 ? '+' : ''}${pct}%)</span>`;
+            }
+            const spec = it.comp.paintSpec ? `<span style="color:var(--text-muted);">[${_esc(it.comp.paintSpec)}]</span> ` : '';
+            return `<div style="${WORK_PAINT_GRID}font-size:0.76rem;padding:2px 0;">
+                <span>${spec}${_esc(it.name || '-')}</span>
+                <span>${lotHtml}</span>
+                <span style="text-align:right;color:#0369a1;">${perEaText}</span>
+                <span style="text-align:right;white-space:nowrap;">${pair(planQty, planText)}</span>
+                <span style="text-align:right;white-space:nowrap;">${pair(prodQty, needText)}</span>
+                <span style="text-align:right;white-space:nowrap;">${usedText}${lotUsedHtml}</span>
+                <span style="text-align:right;white-space:nowrap;">${lossHtml}</span>
+            </div>`;
+        }).join('');
+    }
+
     function renderWorkTable(works, regMap) {
         _curWorks = works || [];
         const tbody = document.getElementById('pmixWorkBody');
         if (!tbody) return;
         if (!works.length) {
-            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:30px;">해당 기간의 도장 작업실적이 없습니다.</td></tr>`;
+            tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:30px;">해당 기간의 도장 작업실적이 없습니다.</td></tr>`;
             return;
         }
         if (!regMap) regMap = _buildRegisteredMap();
+        const mixesByWork = new Map();
+        _mixes().forEach(m => {
+            if (!m.workId) return;
+            if (!mixesByWork.has(m.workId)) mixesByWork.set(m.workId, []);
+            mixesByWork.get(m.workId).push(m);
+        });
+        const rateRows = (typeof PaintUsageAnalysisModule !== 'undefined' && PaintUsageAnalysisModule.collectRateRows)
+            ? PaintUsageAnalysisModule.collectRateRows() : null;
         tbody.innerHTML = works.map(w => {
             const comps = _paintComponentsForWork(w);
             const lotDisplay = (w.lots && w.lots.length > 0)
@@ -20275,8 +20371,7 @@ var PaintMixModule = (function() {
                     <td>${_esc(w.partName || '-')}</td>
                     <td>${_esc(w.color || '-')}</td>
                     <td style="font-family:monospace;font-size:0.8rem;">${_esc(lotDisplay)}</td>
-                    <td style="text-align:right;">${UIUtils.formatNumber(w.productionQty || 0)}</td>
-                    <td>${comps.length ? `<span class="badge badge-success">${comps.length}개</span>` : '<span class="badge badge-warning">미설정</span>'}</td>
+                    <td>${_workPaintDetailHtml(w, comps, mixesByWork.get(w.id) || [], rateRows)}</td>
                     <td style="white-space:nowrap;">
                         ${statusBadge}
                         ${_canWritePaintMix() ? `<button class="btn btn-sm ${btnClass}" onclick="PaintMixModule.openFromWork('${_js(w.id)}')">${btnLabel}</button>` : ''}
@@ -21104,6 +21199,10 @@ var PaintMixModule = (function() {
 
     /* ── 배합실 도료재고: FIFO/유효기간 이슈 · 조치 · 알림 ── */
     const RESIDUAL_EXPIRY_SOON_DAYS = 30;
+    // 출고 과다: 최근 N일간 창고→배합실 입고량이 사용량의 RATIO배 이상이고, 그 차이가 MIN_CANS캔 이상이면 경고
+    const RESIDUAL_SURPLUS_DAYS = 60;
+    const RESIDUAL_SURPLUS_RATIO = 3;
+    const RESIDUAL_SURPLUS_MIN_CANS = 2;
     const RESIDUAL_ALERT_NOTIFIED_KEY = 'paint_mix_residual_alert_notified_v1';
     const RESIDUAL_ALERT_ROLES = ['paint_line_op', 'prod_manager', 'admin'];
     const RESIDUAL_ALERT_RECIPIENTS_KEY = 'paint_mix_residual_alert_recipients_v1';
@@ -21179,6 +21278,11 @@ var PaintMixModule = (function() {
             desc: '유효기간이 지난 도료입니다. 사용을 즉시 중지하고 격리·폐기 또는 품질 판정을 받아야 합니다.',
             actions: ['사용 중지 · 격리 보관', '폐기 처리(잔량 0 조정)', '품질 판정 후 특채 사용', '공급사 반품']
         },
+        surplus: {
+            label: '출고 과다',
+            desc: `최근 ${RESIDUAL_SURPLUS_DAYS}일간 창고에서 배합실로 넘긴 양이 사용량의 ${RESIDUAL_SURPLUS_RATIO}배 이상입니다. 사용등록 누락, 과다 출고, 미기록 소모가 없는지 확인하세요.`,
+            actions: ['배합실 실사 후 잔량 조정', '미등록 사용 확인 후 사용등록', '추가 출고 보류(잔량 소진 후 출고)']
+        },
         expiring: {
             label: '유효기간 임박',
             desc: `유효기간이 ${RESIDUAL_EXPIRY_SOON_DAYS}일 이내로 남았습니다. 이 LOT을 우선 사용하세요.`,
@@ -21188,6 +21292,97 @@ var PaintMixModule = (function() {
 
     function _residualActions() {
         return (Storage.getAll(STORE) || []).filter(d => d._docKind === 'paint_residual_action');
+    }
+
+    function _ymdLocal(d) {
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+
+    // 최근 N일 배합실 입고량(창고 출고 + 배합실 입고 등록)과 사용량(g) — 도료 한 종류(materialId) 기준
+    function _surplusStats(materialId, packKg, days) {
+        const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - (days || RESIDUAL_SURPLUS_DAYS));
+        const fromStr = _ymdLocal(from);
+        const inWin = d => String(d || '').slice(0, 10) >= fromStr;
+        const packG = (Number(packKg) || 0) * 1000;
+        let inG = 0, useG = 0;
+        (Storage.getAll(PAINT_INV_STORE) || []).forEach(r => {
+            if (r.type !== '출고' || r.paintMixId || r.destination === '외주처' || r.materialId !== materialId) return;
+            if (!inWin(r.date)) return;
+            inG += (Number(r.quantity) || 0) * packG;
+        });
+        _mixes().forEach(m => {
+            if (!inWin(m.date)) return;
+            (m.usages || []).forEach(u => {
+                if (u.materialId !== materialId) return;
+                inG += (Number(u.warehouseCans) || 0) * (Number(u.packUnit) || 0) * 1000;
+                useG += Number(u.usageG) || 0;
+            });
+        });
+        _residualAdjustments().forEach(a => {
+            if (a.materialId !== materialId || a.isAs || a.kind !== 'inbound' || !inWin(a.date)) return;
+            const g = Number(a.adjustG) || 0;
+            if (g > 0) inG += g;
+        });
+        inG = _roundQty(inG); useG = _roundQty(useG);
+        return { inG, useG, diffG: _roundQty(inG - useG) };
+    }
+
+    // 도료별 출고 과다 판정. 키는 "그 도료에서 가장 오래된 LOT 행"의 materialId__lotNo (FIFO 이슈와 같은 키 규칙).
+    function _residualSurplusMap(all) {
+        const byMat = {};
+        (all || []).filter(r => (Number(r.residualG) || 0) > 0).forEach(r => { (byMat[r.materialId] = byMat[r.materialId] || []).push(r); });
+        const map = {};
+        Object.keys(byMat).forEach(mid => {
+            const rows = byMat[mid].sort((a, b) => String(a.lotNo || '').localeCompare(String(b.lotNo || '')));
+            const packKg = Number(rows[0].packUnit) || 0;
+            const minG = (packKg > 0 ? packKg : 15) * 1000 * RESIDUAL_SURPLUS_MIN_CANS;
+            const residualG = rows.reduce((sum, r) => sum + (Number(r.residualG) || 0), 0);
+            const st = _surplusStats(mid, packKg);
+            if (st.diffG >= minG && st.inG >= st.useG * RESIDUAL_SURPLUS_RATIO && residualG >= minG) {
+                map[`${mid}__${rows[0].lotNo}`] = Object.assign({ residualG, days: RESIDUAL_SURPLUS_DAYS }, st);
+            }
+        });
+        return map;
+    }
+
+    function _surplusText(sp) {
+        const f = UIUtils.formatNumber;
+        return `최근 ${sp.days}일 배합실 입고 ${f(sp.inG)}g · 사용 ${f(sp.useG)}g (차이 +${f(sp.diffG)}g) · 배합실 잔량 합계 ${f(sp.residualG)}g`;
+    }
+
+    // 도료 창고 출고 화면용 — 해당 도료의 배합실 잔량과 최근 입고/사용 요약
+    function getMixRoomSummary(materialId) {
+        const ready = typeof Storage.isStoreReady !== 'function' || (Storage.isStoreReady(STORE) && Storage.isStoreReady(PAINT_INV_STORE));
+        const mat = (Storage.getAll(PAINT_MAT_STORE) || []).find(m => m.id === materialId);
+        const packKg = Number(mat && mat.packUnit) || 0;
+        const lots = _mixRoomLots(materialId).map(l => ({ lotNo: l.prodLot, balanceG: l.balanceG }));
+        const totalG = lots.reduce((sum, l) => sum + l.balanceG, 0);
+        const st = _surplusStats(materialId, packKg);
+        return { ready, packKg, lots, totalG, days: RESIDUAL_SURPLUS_DAYS, inG: st.inG, useG: st.useG, diffG: st.diffG };
+    }
+
+    // 배합실에 잔량이 있는 도료를 창고에서 또 출고했을 때 수신자(관리자 등)에게 알린다.
+    async function notifyOutgoingWithResidual(items) {
+        try {
+            const f = UIUtils.formatNumber;
+            const lines = [];
+            (items || []).forEach(it => {
+                // 출고 반영 전에 계산해 넘긴 요약(it.summary)을 우선 쓴다 — 출고 후에 계산하면 방금 출고분이 잔량에 섞인다.
+                const sm = it.summary || getMixRoomSummary(it.materialId);
+                if (!sm.ready || sm.totalG <= 0) return;
+                const lotTxt = sm.lots.map(l => `${l.lotNo} ${f(l.balanceG)}g`).join(', ');
+                lines.push(`- ${it.paintName || '-'} · 출고 LOT ${it.prodLot || '-'} ${f(it.qty)}캔 → 배합실 기존 잔량 ${f(sm.totalG)}g (${lotTxt})\n  최근 ${sm.days}일 입고 ${f(sm.inG)}g · 사용 ${f(sm.useG)}g`);
+            });
+            if (!lines.length) return;
+            await _sendResidualMessage({
+                title: `도료 창고 출고 — 배합실 잔량 있음 (${lines.length}건)`,
+                body: lines.join('\n\n') + '\n\n배합실 잔량이 남아 있는 도료를 추가 출고했습니다. 잔량 소진 여부를 확인해 주세요.',
+                category: 'paint_residual',
+                priority: 'high'
+            });
+        } catch (e) {
+            console.warn('[배합실 잔량 출고 알림]', e);
+        }
     }
 
     function _residualActionsFor(materialId, lotNo) {
@@ -21229,16 +21424,21 @@ var PaintMixModule = (function() {
             const ex = _residualExpiry(r.materialId, r.lotNo);
             if (ex && ex.level) issues.push({ r, key, level: ex.level, detail: ex.level === 'expired' ? `유효기간 ${ex.expDate} (${Math.abs(ex.daysLeft)}일 경과)` : `유효기간 ${ex.expDate} (D-${ex.daysLeft})` });
         });
+        const surplusMap = _residualSurplusMap(all);
+        Object.keys(surplusMap).forEach(key => {
+            const r = all.find(x => `${x.materialId}__${x.lotNo}` === key);
+            if (r) issues.push({ r, key, level: 'surplus', detail: _surplusText(surplusMap[key]) });
+        });
         issues.forEach(it => {
             const acts = _residualActionsFor(it.r.materialId, it.r.lotNo).filter(a => a.issueLevel === it.level);
             it.lastAction = acts[0] || null;
         });
-        const order = { expired: 0, violation: 1, expiring: 2, warn: 3 };
+        const order = { expired: 0, violation: 1, surplus: 2, expiring: 3, warn: 4 };
         return issues.sort((a, b) => order[a.level] - order[b.level]);
     }
 
     function _residualIssueBadge(level, title) {
-        const colors = { violation: '#dc2626', expired: '#7f1d1d', warn: '#f59e0b', expiring: '#ea580c' };
+        const colors = { violation: '#dc2626', expired: '#7f1d1d', warn: '#f59e0b', expiring: '#ea580c', surplus: '#7c3aed' };
         return `<span title="${_esc(title || RESIDUAL_ISSUE_TEXT[level].desc)}" style="margin-left:4px;background:${colors[level]};color:#fff;font-size:0.6rem;font-weight:700;padding:1px 5px;border-radius:999px;white-space:nowrap;vertical-align:middle;">${RESIDUAL_ISSUE_TEXT[level].label}</span>`;
     }
 
@@ -21278,7 +21478,7 @@ var PaintMixModule = (function() {
             const el = document.getElementById('pmixRcLabel');
             if (el) el.textContent = _residualRecipientLabel(rc);
         });
-        const legend = ['violation', 'warn', 'expired', 'expiring'].map(l =>
+        const legend = ['violation', 'warn', 'surplus', 'expired', 'expiring'].map(l =>
             `<div style="display:flex;gap:6px;align-items:flex-start;"><span style="flex:0 0 86px;">${_residualIssueBadge(l)}</span><span style="color:var(--text-secondary);">${_esc(RESIDUAL_ISSUE_TEXT[l].desc)}</span></div>`).join('');
         const openCnt = issues.filter(i => !i.lastAction).length;
         return `<div style="border:1px solid var(--border-color);border-radius:8px;margin-bottom:12px;overflow:hidden;">
@@ -21321,7 +21521,7 @@ var PaintMixModule = (function() {
         return true;
     }
 
-    function _renderResidualSupplierRow(r, fifo) {
+    function _renderResidualSupplierRow(r, fifo, surplus) {
         const pct = r.totalWithdrawG > 0 ? (r.residualG / r.totalWithdrawG * 100).toFixed(0) : 0;
         const color = Number(pct) > 50 ? '#15803d' : Number(pct) > 20 ? '#b45309' : '#b91c1c';
         const fifoBadge = !fifo ? '' : (fifo.level === 'violation'
@@ -21330,6 +21530,7 @@ var PaintMixModule = (function() {
         const expiry = (Number(r.residualG) || 0) > 0 ? _residualExpiry(r.materialId, r.lotNo) : null;
         const expBadge = (expiry && expiry.level)
             ? _residualIssueBadge(expiry.level, `${RESIDUAL_ISSUE_TEXT[expiry.level].desc} (유효기간 ${expiry.expDate})`) : '';
+        const surplusBadge = surplus ? _residualIssueBadge('surplus', _surplusText(surplus)) : '';
         const lotInvalid = !_isValidPaintLot(r.lotNo);
         const lotBadge = lotInvalid
             ? `<span title="제조 LOT은 제조일자 6자리(YYMMDD) 형식이어야 합니다. '조정' 버튼으로 바로잡아 주세요." style="margin-left:4px;background:#dc2626;color:#fff;font-size:0.6rem;font-weight:700;padding:1px 5px;border-radius:999px;white-space:nowrap;">수정 필요</span>`
@@ -21343,7 +21544,7 @@ var PaintMixModule = (function() {
         return `<tr${fifo ? ` style="background:rgba(${fifo.level === 'violation' ? '220,38,38' : '245,158,11'},0.05);"` : ''}>
             <td style="width:120px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_esc(r.paintName || '-')}">
                 <a href="javascript:void(0)" onclick="PaintMixModule.openResidualHistory('${_js(r.materialId)}','${_js(r.lotNo)}')"
-                   style="color:#0369a1;text-decoration:underline;font-weight:700;cursor:pointer;">${_esc(r.paintName || '-')}</a>${fifoBadge}${expBadge}
+                   style="color:#0369a1;text-decoration:underline;font-weight:700;cursor:pointer;">${_esc(r.paintName || '-')}</a>${fifoBadge}${expBadge}${surplusBadge}
             </td>
             <td style="font-family:monospace;font-size:0.78rem;${lotInvalid ? 'color:#dc2626;' : ''}">${_esc(r.lotNo)}${lotBadge}</td>
             <td style="text-align:right;">${UIUtils.formatNumber(r.totalWithdrawG)}</td>
@@ -21353,7 +21554,7 @@ var PaintMixModule = (function() {
         </tr>`;
     }
 
-    function _renderResidualSupplierCard(group) {
+    function _renderResidualSupplierCard(group, surplusMap) {
         const items = [...group.items].sort((a, b) => (a.paintName || '').localeCompare(b.paintName || '', 'ko'));
         const fifoMap = _residualFifoMap(items);
         const manageCol = (_canWritePaintMix() || _isAdmin()) ? '<th style="width:88px;">관리</th>' : '';
@@ -21377,7 +21578,7 @@ var PaintMixModule = (function() {
                                 <th style="text-align:right;width:72px;">잔량(g)</th>
                                 ${manageCol}
                             </tr></thead>
-                            <tbody>${items.map(r => _renderResidualSupplierRow(r, fifoMap[`${r.materialId}__${r.lotNo}`])).join('')}</tbody>
+                            <tbody>${items.map(r => _renderResidualSupplierRow(r, fifoMap[`${r.materialId}__${r.lotNo}`], (surplusMap || {})[`${r.materialId}__${r.lotNo}`])).join('')}</tbody>
                         </table>
                     </div>
                 </div>
@@ -21387,7 +21588,8 @@ var PaintMixModule = (function() {
     function _renderResidualSupplierSections(mixResiduals) {
         const groups = _groupResidualsBySupplier(mixResiduals);
         const { left, right } = _balanceResidualSupplierColumns(groups);
-        const renderCol = cols => cols.map(g => _renderResidualSupplierCard(g)).join('');
+        const surplusMap = _residualSurplusMap(mixResiduals);
+        const renderCol = cols => cols.map(g => _renderResidualSupplierCard(g, surplusMap)).join('');
         return `<div style="display:flex;gap:12px;align-items:flex-start;">
             <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;">${renderCol(left)}</div>
             <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;">${renderCol(right)}</div>
@@ -22296,15 +22498,45 @@ var PaintMixModule = (function() {
         return tags[0] || '';
     }
 
-    function _paintComponents(product, filterLine) {
+    // 같은 라인을 두 번 도장하는 제품(예: P702 PRND Lens 도장-B → 레이저 → 도장-B, BK / CLEAR)은
+    // 작업 컬러에 해당하는 차수의 도료만 골라야 한다. 도료 행에는 차수 표시가 없어 등록 순서로 나눈다:
+    // 같은 도료사양(예: Primer)이 다시 나오면 다음 차수의 시작이다. 차수 수가 컬러 수와 다르면 나누지 않는다.
+    // 반환: 이번 작업에서 제외할 행의 Set
+    function _otherPassRows(product, lineRows, filterLine, workColor) {
+        const none = new Set();
+        const letter = String(filterLine || '').slice(-1);
+        const color = String(workColor || '').trim().toUpperCase();
+        if (!product || !color || (letter !== 'A' && letter !== 'B')) return none;
+        const samePasses = [product.process1, product.process2, product.process3, product.process4]
+            .filter(v => _pmixNormalizeProcTag(v) === filterLine).length;
+        if (samePasses < 2) return none;
+        const passColors = [1, 2].map(i => String(product[`paintColor${letter}${i}`] || '').trim().toUpperCase()).filter(Boolean);
+        const idx = passColors.indexOf(color);
+        if (passColors.length < 2 || idx < 0) return none;
+        const passes = [];
+        let specs = null;
+        lineRows.forEach(row => {
+            const spec = row.paintSpec || '';
+            if (!specs || specs.has(spec)) { passes.push([]); specs = new Set(); }
+            specs.add(spec);
+            passes[passes.length - 1].push(row);
+        });
+        if (passes.length !== passColors.length) return none;
+        return new Set(lineRows.filter(row => !passes[idx].includes(row)));
+    }
+
+    function _paintComponents(product, filterLine, workColor) {
         const mats = Storage.getAll(PAINT_MAT_STORE) || [];
         const rows = (product && product.paintMaterials) || [];
         const tags = _pmixPaintTags(product);
+        const lineOf = (row, index) => tags.length ? _pmixResolveTag(row, tags, index, rows.length) : _pmixNormalizeProcTag(
+            row.processTag || row.line || row.linkedProcess || row.process || row.paintProcess || row.paintLine || ''
+        );
+        const skip = _otherPassRows(product, rows.filter((row, index) => lineOf(row, index) === filterLine), filterLine, workColor);
         const out = [];
         rows.forEach((row, index) => {
-            const resolvedLine = tags.length ? _pmixResolveTag(row, tags, index, rows.length) : _pmixNormalizeProcTag(
-                row.processTag || row.line || row.linkedProcess || row.process || row.paintProcess || row.paintLine || ''
-            );
+            if (skip.has(row)) return;
+            const resolvedLine = lineOf(row, index);
             // 도료 사용등록은 현재 도장 라인과 정확히 연결된 도료만 표시한다.
             // 태그가 비어 있는 행을 통과시키면 도장-A 작업에 도장-B 도료가 함께 나타난다.
             if (filterLine && resolvedLine !== filterLine) return;
@@ -22420,7 +22652,7 @@ var PaintMixModule = (function() {
             lots.map(l => {
                 const isSel = l.prodLot === selected;
                 const disabled = !isSel && !_isValidPaintLot(l.prodLot);
-                return `<option value="${disabled ? '' : _esc(l.prodLot)}" data-balance-g="${l.balanceG}" ${isSel ? 'selected' : ''}${disabled ? ' disabled' : ''}>${_esc(l.prodLot)} · 잔량 ${UIUtils.formatNumber(l.balanceG)}g${badLabel(l.prodLot)}</option>`;
+                return `<option value="${disabled ? '' : _esc(l.prodLot)}" data-balance-g="${l.balanceG}" ${disabled ? 'data-bad="1" ' : ''}${isSel ? 'selected' : ''}${disabled ? ' disabled' : ''}>${_esc(l.prodLot)} · 잔량 ${UIUtils.formatNumber(l.balanceG)}g${badLabel(l.prodLot)}</option>`;
             }).join('');
     }
 
@@ -22539,7 +22771,84 @@ var PaintMixModule = (function() {
         };
     }
 
-    function _formHtml(data = {}, usages = []) {
+    // 같은 도료를 LOT별로 나눠 저장한 usage 여러 건을 도료 한 줄(lots 배열)로 합친다.
+    // 창고 캔 오픈 과거값(warehouse*)은 도료당 합계로 모아 두었다가 저장 시 첫 건에만 붙인다.
+    function _groupUsagesByMaterial(list) {
+        const map = new Map();
+        const out = [];
+        (list || []).forEach(u => {
+            const key = u.materialId || ('__row' + out.length);
+            let g = map.get(key);
+            if (!g) {
+                g = { ...u, lots: [], residualUseG: 0, warehouseUseG: 0, warehouseCans: 0, warehouseProdLot: '' };
+                map.set(key, g);
+                out.push(g);
+            }
+            const lot = u.residualProdLot || u.prodLot || '';
+            const useG = Number(u.residualUseG ?? 0) || 0;
+            if (lot) {
+                const ex = g.lots.find(x => x.lot === lot);
+                if (ex) ex.useG += useG; else g.lots.push({ lot, useG });
+            }
+            g.residualUseG += useG;
+            g.warehouseUseG += Number(u.warehouseUseG ?? u.usageG ?? 0) || 0;
+            g.warehouseCans += Number(u.warehouseCans) || 0;
+            if (!g.warehouseProdLot && u.warehouseProdLot) g.warehouseProdLot = u.warehouseProdLot;
+        });
+        return out;
+    }
+
+    // LOT 한 줄(선택 + 사용량 + 삭제). 도료 한 종류에 여러 줄을 둘 수 있다.
+    function _lotLineHtml(rowIdx, materialId, lot, useG, ignoreMixId, locked) {
+        const useDisabled = locked || !lot;
+        return `<div class="pmix-lot-line" style="display:flex;align-items:center;gap:6px;min-height:44px;margin-bottom:4px;">
+            <select class="form-select pmix-residual-lot" style="font-size:0.78rem;flex:1;min-width:170px;" ${locked ? 'disabled' : ''} onchange="PaintMixModule._onResidualLotChange(this,${rowIdx})">
+                ${_mixRoomLotOptions(materialId, locked ? '' : lot, ignoreMixId)}
+            </select>
+            <input type="number" class="form-input pmix-residual-use-g" placeholder="사용량(g)" value="${locked ? '' : (useG || '')}" min="0" step="1"
+                style="text-align:right;width:100px;${useDisabled ? 'background:var(--bg-secondary);color:var(--text-muted);' : ''}"
+                ${useDisabled ? 'disabled' : ''}
+                oninput="PaintMixModule._onRowCalc(${rowIdx})">
+            <button type="button" class="btn btn-sm btn-outline pmix-lot-del" title="이 LOT 줄 삭제" ${locked ? 'disabled' : ''}
+                style="padding:2px 8px;flex-shrink:0;" onclick="PaintMixModule._removeLotLine(this,${rowIdx})">×</button>
+        </div>`;
+    }
+
+    // 사용 후 잔량 칸: LOT 줄과 같은 순서·높이로 한 줄씩 표시한다.
+    function _afterLineHtml(materialId, lot, useG, ignoreMixId, locked) {
+        const bal = (lot && !locked) ? _mixRoomBalanceG(materialId, lot, ignoreMixId) : 0;
+        const after = Math.max(0, bal - useG);
+        const showAfter = !locked && lot && useG > 0;
+        return `<div class="pmix-after-line" style="min-height:44px;margin-bottom:4px;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+            <span class="pmix-after-bal" style="font-weight:700;font-size:0.95rem;${showAfter && after === 0 ? 'color:var(--accent-red);' : ''}">${showAfter ? UIUtils.formatNumber(after) + 'g' : '-'}</span>
+            <span class="pmix-remaining-lot" style="font-size:0.72rem;color:var(--text-muted);word-break:break-all;">${!locked && lot ? 'LOT: ' + _esc(lot) : ''}</span>
+        </div>`;
+    }
+
+    // 등록한 총 사용량이 개당 평균 기준 예상과 얼마나 다른지 — 참고 표시일 뿐 저장은 막지 않는다
+    const PMIX_USAGE_WARN_PCT = 30;
+    function _usageDiffHtml(totalG, expectG) {
+        if (!(expectG > 0) || !(totalG > 0)) return '';
+        const pct = Math.round((totalG - expectG) / expectG * 100);
+        const warn = Math.abs(pct) > PMIX_USAGE_WARN_PCT;
+        return `<span style="color:${warn ? 'var(--accent-red)' : 'var(--text-muted)'};font-weight:${warn ? 700 : 400};">예상 대비 ${pct > 0 ? '+' : ''}${pct}%${warn ? ' · 확인 필요' : ''}</span>`;
+    }
+
+    // 도료명 아래 참고값: 개당 평균과 계획수량·생산수량 기준 예상 사용량
+    function _usageRefHtml(rate, planQty, prodQty) {
+        const f = UIUtils.formatNumber;
+        if (!rate) return '<div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">개당 평균: 이전 사용 기록 없음</div>';
+        const perEa = (Math.round(rate.perEa * 100) / 100).toLocaleString('ko-KR');
+        const basis = rate.coat ? `${rate.coat} 개당 평균 ` : '개당 평균 ';
+        const line = (label, qty) => qty > 0 ? `<div style="white-space:nowrap;">${label} ${f(qty)}ea → 예상 <b>${f(Math.round(rate.perEa * qty))}g</b></div>` : '';
+        return `<div style="font-size:0.74rem;color:#0369a1;margin-top:4px;">
+            <div style="white-space:nowrap;">${basis}<b>${perEa}g/ea</b> (${rate.period} 배합 ${rate.count}건${rate.lowSample ? ' · 표본 부족' : ''})</div>
+            ${line('계획', planQty)}${line('생산', prodQty)}
+        </div>`;
+    }
+
+    function _formHtml(data = {}, rawUsages = []) {
+        const usages = _groupUsagesByMaterial(rawUsages);
         const work = data.workId ? Storage.getById(PAINT_WORK_STORE, data.workId) : null;
         const product = work ? _findProduct(work) : _findProduct(data);
         // 작업 라인을 표준 태그로 정규화해야 "도장-A", "도장 A" 등의 표기가 섞여도
@@ -22547,7 +22856,15 @@ var PaintMixModule = (function() {
         const filterLine = data.line ? _pmixNormalizeProcTag(data.line) : '';
         // 신규 등록·수정 모두 현재 작업 라인의 레시피만 사용한다.
         // 기존 저장 이력(usages)은 값 오버레이 용도이며 다른 라인 도료를 되살리면 안 된다.
-        const recipeComponents = _paintComponents(product, filterLine);
+        const recipeComponents = _paintComponents(product, filterLine, data.color);
+        // 다른 차수 도료로 이미 저장된 사용량이 있으면 수정 저장 때 사라지지 않게 함께 보여 준다.
+        if (usages.length && recipeComponents.length) {
+            _paintComponents(product, filterLine).forEach(c => {
+                if (usages.some(u => u.materialId === c.materialId) && !recipeComponents.some(x => x.materialId === c.materialId)) {
+                    recipeComponents.push(c);
+                }
+            });
+        }
         let allComponents;
         if (!usages.length) {
             allComponents = recipeComponents;
@@ -22572,6 +22889,12 @@ var PaintMixModule = (function() {
         }
         const components = allComponents.filter(c => c.role !== '경화제' && c.role !== '희석제');
         const ignoreMixId = data.id || '';
+        // 참고값: 도료 사용 분석의 개당 평균 × 계획수량(생산계획)·생산수량
+        const usageRates = (typeof PaintUsageAnalysisModule !== 'undefined' && PaintUsageAnalysisModule.getUsageRates)
+            ? PaintUsageAnalysisModule.getUsageRates(data) : null;
+        const plan = work && work.planId ? Storage.getById(DB.STORES.PRODUCTION_PLANS, work.planId) : null;
+        const planQty = Number(plan && plan.planQty) || 0;
+        const prodQty = Number(data.productionQty) || 0;
         // Primer → Color → Clear 순, 각 그룹 내 주제 → 희석제 순 정렬
         const SPEC_ORD = { 'Primer': 0, 'Color': 1, 'Clear': 2 };
         const ROLE_ORD = { '주제': 0, '경화제': 1, '희석제': 2 };
@@ -22608,23 +22931,26 @@ var PaintMixModule = (function() {
             const mixRoomAvailLots = _mixRoomLots(materialId, ignoreMixId);
             // 자동 선택은 제조 LOT 형식(YYMMDD)이 맞는 LOT 중에서만 한다
             const firstValidMixLot = mixRoomAvailLots.find(l => _isValidPaintLot(l.prodLot));
-            const residualProdLot = c.residualProdLot || c.prodLot
-                || (firstValidMixLot ? firstValidMixLot.prodLot : '');
+            // 도료 한 종류에 LOT 여러 개: 기존 잔량 LOT + 새 LOT를 섞어 쓴 경우 LOT별로 사용량을 입력한다.
+            let lots = (c.lots && c.lots.length) ? c.lots.map(l => ({ lot: l.lot, useG: l.useG }))
+                : [{ lot: c.residualProdLot || c.prodLot || (firstValidMixLot ? firstValidMixLot.prodLot : ''), useG: Number(c.residualUseG ?? 0) || 0 }];
+            if (isAltLocked) lots = [{ lot: '', useG: 0 }];
             const specColor = c.paintSpec === 'Primer' ? '#6366f1' : c.paintSpec === 'Color' ? '#ec4899' : '#6b7280';
             const specLabel = c.paintSpec === 'Primer' ? 'P' : c.paintSpec === 'Color' ? 'C' : (c.paintSpec || '?').slice(0,2);
-            const residualUseG = Number(c.residualUseG ?? 0) || 0;
+            const residualUseG = lots.reduce((sum, l) => sum + (Number(l.useG) || 0), 0);
             // ✓ 창고 캔 오픈("도료 오픈")은 폐지 — 과거 저장된 값은 hidden(-orig)으로만 보존해
             //   수정 저장 시 배합실 입고 이력이 사라지지 않게 한다. (화면엔 표시하지 않음)
             const warehouseProdLot = c.warehouseProdLot || '';
             const warehouseCans = Number(c.warehouseCans) || 0;
             const warehouseUseG = Number(c.warehouseUseG ?? c.usageG ?? 0) || 0;
-            const mixRoomBal = materialId && residualProdLot ? _mixRoomBalanceG(materialId, residualProdLot, ignoreMixId) : 0;
-            const afterBal = Math.max(0, mixRoomBal - residualUseG);
-            const afterBalDisplay = residualUseG > 0 ? `${UIUtils.formatNumber(afterBal)}g` : '-';
             const totalUseG = residualUseG + warehouseUseG;
-            const useGDisabled = !residualProdLot || isAltLocked;
+            const rate = usageRates ? usageRates.find(c) : null;
+            // 실제 사용량 비교는 생산수량 기준, 생산수량이 없으면 계획수량 기준
+            const expectG = rate ? Math.round(rate.perEa * (prodQty || planQty)) : 0;
+            const lotLinesHtml = lots.map(l => _lotLineHtml(i, materialId, l.lot, l.useG, ignoreMixId, isAltLocked)).join('');
+            const afterLinesHtml = lots.map(l => _afterLineHtml(materialId, l.lot, l.useG, ignoreMixId, isAltLocked)).join('');
             return `
-                <tr class="pmix-row" data-row="${i}" data-pack-unit="${packUnit}" data-alt-group="${_esc(altGroupKey)}"${isAltLocked ? ' style="opacity:0.55;"' : ''}>
+                <tr class="pmix-row" data-row="${i}" data-pack-unit="${packUnit}" data-expect-g="${expectG}" data-alt-group="${_esc(altGroupKey)}"${isAltLocked ? ' style="opacity:0.55;"' : ''}>
                     <!-- ① 도료명 -->
                     <td style="padding:8px 10px;min-width:140px;">
                         <input type="hidden" class="pmix-material-id" value="${_esc(materialId)}">
@@ -22641,6 +22967,7 @@ var PaintMixModule = (function() {
                                     ${isAltGroup ? `<span title="같은 ${_esc(altGroupKey || '사양')}에 대체 가능한 도료가 여러 개 등록돼 있습니다. 실제 사용한 것 1개에만 사용량을 입력하세요." style="font-size:0.62rem;font-weight:700;color:#7c3aed;background:rgba(124,58,237,0.12);border:1px solid rgba(124,58,237,0.3);border-radius:999px;padding:1px 6px;white-space:nowrap;">대체 그룹</span>` : ''}
                                 </div>
                                 <div style="font-size:0.72rem;color:var(--text-muted);">${_esc(c.role || '')}${c.supplier ? ' · ' + c.supplier : ''}</div>
+                                ${_usageRefHtml(rate, planQty, prodQty)}
                             </div>
                         </div>
                     </td>
@@ -22649,32 +22976,16 @@ var PaintMixModule = (function() {
                         <span class="pmix-total-use-g" style="font-size:1rem;font-weight:700;color:${totalUseG > 0 ? 'var(--accent-green,#16a34a)' : 'var(--text-muted)'};">
                             ${totalUseG > 0 ? UIUtils.formatNumber(totalUseG) + 'g' : '-'}
                         </span>
+                        <div class="pmix-usage-diff" style="font-size:0.72rem;margin-top:4px;white-space:nowrap;">${_usageDiffHtml(totalUseG, expectG)}</div>
                     </td>
-                    <!-- ③ 배합실 도료재고 사용량 / 잔량 LOT -->
-                    <td style="padding:8px 10px;min-width:185px;vertical-align:top;">
-                        <div style="display:flex;align-items:center;gap:5px;margin-bottom:4px;">
-                            <span style="font-size:0.7rem;color:var(--text-muted);white-space:nowrap;">배합실 도료재고</span>
-                            <span class="pmix-mix-room-bal" style="font-weight:700;font-size:0.85rem;">${residualProdLot ? `${UIUtils.formatNumber(mixRoomBal)}g` : '-'}</span>
-                        </div>
-                        <div style="margin-bottom:4px;">
-                            <select class="form-select pmix-residual-lot" style="font-size:0.78rem;width:100%;" ${isAltLocked ? 'disabled' : ''} onchange="PaintMixModule._onResidualLotChange(this,${i})">
-                                ${_mixRoomLotOptions(materialId, isAltLocked ? '' : residualProdLot, ignoreMixId)}
-                            </select>
-                        </div>
-                        <div style="display:flex;align-items:center;gap:4px;">
-                            <span style="font-size:0.7rem;color:var(--text-muted);white-space:nowrap;">사용량(g)</span>
-                            <input type="number" class="form-input pmix-residual-use-g" value="${isAltLocked ? '' : (residualUseG || '')}" min="0" step="1"
-                                style="text-align:right;width:90px;${useGDisabled ? 'background:var(--bg-secondary);color:var(--text-muted);' : ''}"
-                                ${useGDisabled ? 'disabled' : ''}
-                                oninput="PaintMixModule._onRowCalc(${i})">
-                        </div>
+                    <!-- ③ 배합실 도료재고 사용량 / 잔량 LOT (도료 한 종류에 LOT 여러 줄) -->
+                    <td style="padding:8px 10px;min-width:360px;vertical-align:top;">
+                        <div class="pmix-lot-lines">${lotLinesHtml}</div>
+                        <button type="button" class="btn btn-sm btn-outline pmix-lot-add" ${isAltLocked ? 'disabled' : ''} onclick="PaintMixModule._addLotLine(${i})">+ LOT 추가</button>
                     </td>
                     <!-- ④ 사용후 잔량(g) / 도료 LOT -->
-                    <td style="text-align:center;vertical-align:middle;padding:8px 10px;min-width:90px;">
-                        <div class="pmix-after-bal" style="font-weight:700;font-size:0.95rem;">${isAltLocked ? '-' : afterBalDisplay}</div>
-                        <div class="pmix-remaining-lot" style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;word-break:break-all;">
-                            ${!isAltLocked && residualProdLot ? `LOT: ${_esc(residualProdLot)}` : ''}
-                        </div>
+                    <td style="text-align:center;vertical-align:top;padding:8px 10px;min-width:110px;">
+                        <div class="pmix-after-list">${afterLinesHtml}</div>
                     </td>
                 </tr>`;
         }).join('');
@@ -22702,7 +23013,9 @@ var PaintMixModule = (function() {
                 <div class="form-group"><label class="form-label">비고</label><input type="text" class="form-input" id="pmixNote" value="${_esc(data.note || '')}"></div>
             </div>
             <div style="border:1px solid var(--border-color);border-radius:8px;overflow:hidden;">
-                <div style="padding:9px 12px;background:var(--bg-secondary);font-weight:700;">도료 구성 및 LOT 사용량</div>
+                <div style="padding:9px 12px;background:var(--bg-secondary);font-weight:700;">도료 구성 및 LOT 사용량
+                    <span style="margin-left:8px;font-weight:400;font-size:0.76rem;color:var(--text-muted);">계획수량 ${planQty ? UIUtils.formatNumber(planQty) + 'ea' : '없음'} · 예상 사용량은 도료 사용 분석의 개당 평균 기준(참고)</span>
+                </div>
                 <div class="data-table-wrapper">
                     <table class="data-table" style="font-size:0.82rem;">
                         <thead><tr><th>도료명</th><th>총 사용량(g)</th><th>배합실 도료재고 사용량 / 잔량 LOT</th><th>사용후 잔량(g) / 도료 LOT</th></tr></thead>
@@ -22712,19 +23025,33 @@ var PaintMixModule = (function() {
             </div>`;
     }
 
+    function _rowEl(rowIdx) { return document.querySelector(`.pmix-row[data-row="${rowIdx}"]`); }
+    function _ignoreMixIdNow() { return document.getElementById('pmixId')?.value || ''; }
+    function _lotLines(row) { return [...row.querySelectorAll('.pmix-lot-line')]; }
+    function _rowUseTotal(row) {
+        return _lotLines(row).reduce((sum, ln) => sum + (Number(ln.querySelector('.pmix-residual-use-g')?.value) || 0), 0);
+    }
+
+    // 같은 도료의 다른 줄에서 이미 고른 LOT는 선택할 수 없게 막는다(같은 LOT 이중 입력 방지).
+    function _refreshLotLocks(row) {
+        const selects = _lotLines(row).map(ln => ln.querySelector('.pmix-residual-lot')).filter(Boolean);
+        selects.forEach(sel => {
+            const usedByOthers = new Set(selects.filter(o => o !== sel).map(o => o.value).filter(Boolean));
+            [...sel.options].forEach(opt => {
+                if (!opt.value) return;
+                const bad = opt.dataset.bad === '1' && opt.value !== sel.value;
+                opt.disabled = bad || usedByOthers.has(opt.value);
+            });
+        });
+    }
+
     function _onResidualLotChange(selectEl, rowIdx) {
-        const row = document.querySelector(`.pmix-row[data-row="${rowIdx}"]`);
+        const row = _rowEl(rowIdx);
         if (!row) return;
-        const materialId = row.querySelector('.pmix-material-id')?.value || '';
-        const prodLot = selectEl.value;
-        const ignoreMixId = document.getElementById('pmixId')?.value || '';
-        const mixRoomBal = materialId && prodLot ? _mixRoomBalanceG(materialId, prodLot, ignoreMixId) : 0;
-        const balCell = row.querySelector('.pmix-mix-room-bal');
-        if (balCell) balCell.textContent = prodLot ? `${UIUtils.formatNumber(mixRoomBal)}g` : '-';
-        // LOT 미선택 시 잔량 사용량 비활성화
-        const useGInput = row.querySelector('.pmix-residual-use-g');
+        const line = selectEl.closest('.pmix-lot-line');
+        const useGInput = line && line.querySelector('.pmix-residual-use-g');
         if (useGInput) {
-            const hasLot = !!prodLot;
+            const hasLot = !!selectEl.value;
             useGInput.disabled = !hasLot;
             useGInput.style.background = hasLot ? '' : 'var(--bg-secondary)';
             useGInput.style.color = hasLot ? '' : 'var(--text-muted)';
@@ -22733,38 +23060,67 @@ var PaintMixModule = (function() {
         _onRowCalc(rowIdx);
     }
 
-    // 창고 캔 오픈("도료 오픈")은 폐지 — 창고→배합실 이동은 도료 창고 화면의 수기 출고 등록만 사용한다.
-    // 과거 저장된 warehouseCans/warehouseUseG는 hidden(-orig) 값으로 보존되어 총 사용량 표시에만 반영된다.
-    function _onRowCalc(rowIdx) {
-        const row = document.querySelector(`.pmix-row[data-row="${rowIdx}"]`);
+    // 모달을 연 직후, 여러 줄로 저장돼 있던 도료의 LOT 중복 선택 잠금을 적용한다
+    function _initRowLocks() {
+        document.querySelectorAll('.pmix-row').forEach(r => _refreshLotLocks(r));
+    }
+
+    function _addLotLine(rowIdx) {
+        const row = _rowEl(rowIdx);
         if (!row) return;
-        const residualUseG = Number(row.querySelector('.pmix-residual-use-g')?.value) || 0;
-        const warehouseUseG = Number(row.querySelector('.pmix-warehouse-useg-orig')?.value) || 0;
-        const balCell = row.querySelector('.pmix-mix-room-bal');
-        const mixRoomBal = balCell ? parseFloat((balCell.textContent || '0').replace(/[^0-9.]/g, '')) || 0 : 0;
-        const afterBalCell = row.querySelector('.pmix-after-bal');
-        if (!afterBalCell) return;
-        if (residualUseG === 0) {
-            afterBalCell.textContent = '-';
-            afterBalCell.style.color = '';
+        const materialId = row.querySelector('.pmix-material-id')?.value || '';
+        const ignoreMixId = _ignoreMixIdNow();
+        const used = new Set(_lotLines(row).map(ln => ln.querySelector('.pmix-residual-lot')?.value).filter(Boolean));
+        const next = _mixRoomLots(materialId, ignoreMixId).find(l => _isValidPaintLot(l.prodLot) && !used.has(l.prodLot));
+        if (!next) { UIUtils.toast('추가로 선택할 수 있는 잔량 LOT가 없습니다.', 'info'); return; }
+        const wrap = row.querySelector('.pmix-lot-lines');
+        wrap.insertAdjacentHTML('beforeend', _lotLineHtml(rowIdx, materialId, next.prodLot, 0, ignoreMixId, false));
+        _onRowCalc(rowIdx);
+        const lines = _lotLines(row);
+        lines[lines.length - 1].querySelector('.pmix-residual-use-g')?.focus();
+    }
+
+    function _removeLotLine(btn, rowIdx) {
+        const row = _rowEl(rowIdx);
+        const line = btn && btn.closest('.pmix-lot-line');
+        if (!row || !line) return;
+        if (_lotLines(row).length > 1) {
+            line.remove();
         } else {
-            const afterBal = Math.max(0, mixRoomBal - residualUseG);
-            afterBalCell.textContent = `${UIUtils.formatNumber(afterBal)}g`;
-            afterBalCell.style.color = afterBal === 0 ? 'var(--accent-red)' : '';
+            // 마지막 한 줄은 지우지 않고 사용량만 비운다
+            const useG = line.querySelector('.pmix-residual-use-g');
+            if (useG) useG.value = '';
         }
-        // 총 사용량 갱신
+        _onRowCalc(rowIdx);
+    }
+
+    // 총 사용량·LOT별 사용 후 잔량 갱신
+    function _onRowCalc(rowIdx) {
+        const row = _rowEl(rowIdx);
+        if (!row) return;
+        const materialId = row.querySelector('.pmix-material-id')?.value || '';
+        const ignoreMixId = _ignoreMixIdNow();
+        const residualUseG = _rowUseTotal(row);
+        const warehouseUseG = Number(row.querySelector('.pmix-warehouse-useg-orig')?.value) || 0;
+        _refreshLotLocks(row);
+        const afterList = row.querySelector('.pmix-after-list');
+        if (afterList) {
+            afterList.innerHTML = _lotLines(row).map(ln => _afterLineHtml(
+                materialId,
+                ln.querySelector('.pmix-residual-lot')?.value || '',
+                Number(ln.querySelector('.pmix-residual-use-g')?.value) || 0,
+                ignoreMixId,
+                false
+            )).join('');
+        }
         const totalUseEl = row.querySelector('.pmix-total-use-g');
         if (totalUseEl) {
             const total = residualUseG + warehouseUseG;
             totalUseEl.textContent = total > 0 ? `${UIUtils.formatNumber(total)}g` : '-';
             totalUseEl.style.color = total > 0 ? 'var(--accent-green,#16a34a)' : 'var(--text-muted)';
         }
-        // 사용후 잔량 LOT 갱신
-        const remLotEl = row.querySelector('.pmix-remaining-lot');
-        if (remLotEl) {
-            const rLot = row.querySelector('.pmix-residual-lot')?.value || '';
-            remLotEl.textContent = rLot ? `LOT: ${rLot}` : '';
-        }
+        const diffEl = row.querySelector('.pmix-usage-diff');
+        if (diffEl) diffEl.innerHTML = _usageDiffHtml(residualUseG + warehouseUseG, Number(row.dataset.expectG) || 0);
         // 미입력 필드 실시간 표시
         _validateRow(row);
         _applyAltGroupExclusivity(row);
@@ -22777,29 +23133,37 @@ var PaintMixModule = (function() {
         if (!altGroup) return;
         const groupRows = [...document.querySelectorAll('.pmix-row')].filter(r => (r.dataset.altGroup || '') === altGroup);
         if (groupRows.length < 2) return;
-        const myUseG = Number(row.querySelector('.pmix-residual-use-g')?.value) || 0;
+        const myUseG = _rowUseTotal(row);
         const activeRow = myUseG > 0
             ? row
-            : groupRows.find(r => r !== row && (Number(r.querySelector('.pmix-residual-use-g')?.value) || 0) > 0);
+            : groupRows.find(r => r !== row && _rowUseTotal(r) > 0);
         groupRows.forEach(r => {
             const locked = !!activeRow && r !== activeRow;
             r.style.opacity = locked ? '0.55' : '';
-            const lotSelect = r.querySelector('.pmix-residual-lot');
-            const useGInput = r.querySelector('.pmix-residual-use-g');
-            if (lotSelect) lotSelect.disabled = locked;
-            if (useGInput) useGInput.disabled = locked || !lotSelect?.value;
+            const addBtn = r.querySelector('.pmix-lot-add');
+            if (addBtn) addBtn.disabled = locked;
             if (locked && r !== row) {
-                if (lotSelect) lotSelect.value = '';
-                if (useGInput) useGInput.value = '';
-                const balCell = r.querySelector('.pmix-mix-room-bal');
-                if (balCell) balCell.textContent = '-';
-                const afterBalCell = r.querySelector('.pmix-after-bal');
-                if (afterBalCell) { afterBalCell.textContent = '-'; afterBalCell.style.color = ''; }
+                // 잠긴 도료는 LOT 줄을 빈 한 줄로 되돌린다
+                const materialId = r.querySelector('.pmix-material-id')?.value || '';
+                const idx = Number(r.dataset.row);
+                const wrap = r.querySelector('.pmix-lot-lines');
+                if (wrap) wrap.innerHTML = _lotLineHtml(idx, materialId, '', 0, _ignoreMixIdNow(), true);
+                const afterList = r.querySelector('.pmix-after-list');
+                if (afterList) afterList.innerHTML = _afterLineHtml(materialId, '', 0, '', true);
                 const totalUseEl = r.querySelector('.pmix-total-use-g');
                 if (totalUseEl) { totalUseEl.textContent = '-'; totalUseEl.style.color = 'var(--text-muted)'; }
-                const remLotEl = r.querySelector('.pmix-remaining-lot');
-                if (remLotEl) remLotEl.textContent = '';
-                _setFieldErr(lotSelect, false);
+                const diffEl = r.querySelector('.pmix-usage-diff');
+                if (diffEl) diffEl.innerHTML = '';
+            } else if (!locked) {
+                // 잠금이 풀린 도료: 줄이 잠긴 채 남아 있으면 선택·삭제 버튼을 다시 연다
+                _lotLines(r).forEach(ln => {
+                    const sel = ln.querySelector('.pmix-residual-lot');
+                    const inp = ln.querySelector('.pmix-residual-use-g');
+                    const del = ln.querySelector('.pmix-lot-del');
+                    if (sel) sel.disabled = false;
+                    if (del) del.disabled = false;
+                    if (inp) inp.disabled = !sel?.value;
+                });
             }
         });
     }
@@ -22814,12 +23178,14 @@ var PaintMixModule = (function() {
     function _validateRow(row) {
         if (!row) return true;
         let ok = true;
-        // 배합실: 사용량 입력 시 LOT 필수
-        const rUseG = Number(row.querySelector('.pmix-residual-use-g')?.value) || 0;
-        const rLotEl = row.querySelector('.pmix-residual-lot');
-        const rLotErr = rUseG > 0 && !rLotEl?.value;
-        _setFieldErr(rLotEl, rLotErr);
-        if (rLotErr) ok = false;
+        // 배합실: 줄마다 사용량 입력 시 LOT 필수
+        _lotLines(row).forEach(ln => {
+            const rUseG = Number(ln.querySelector('.pmix-residual-use-g')?.value) || 0;
+            const rLotEl = ln.querySelector('.pmix-residual-lot');
+            const rLotErr = rUseG > 0 && !rLotEl?.value;
+            _setFieldErr(rLotEl, rLotErr);
+            if (rLotErr) ok = false;
+        });
         return ok;
     }
 
@@ -22833,35 +23199,58 @@ var PaintMixModule = (function() {
 
     function _collectData() {
         const ignoreMixId = document.getElementById('pmixId')?.value || '';
-        const usages = [...document.querySelectorAll('.pmix-row')].map(row => {
+        // 도료 한 종류에 LOT 여러 줄 → LOT별 usage 여러 건으로 저장한다(기존 집계 코드는 usage 1건 = LOT 1개 기준).
+        // 창고 캔 오픈 과거값(warehouse*)은 도료당 한 번만 세어야 하므로 첫 건에만 붙인다.
+        const usages = [];
+        document.querySelectorAll('.pmix-row').forEach(row => {
             const materialId = row.querySelector('.pmix-material-id')?.value || '';
             const mat = (Storage.getAll(PAINT_MAT_STORE) || []).find(m => m.id === materialId);
-            const residualProdLot = row.querySelector('.pmix-residual-lot')?.value || '';
-            // 창고 캔 오픈("도료 오픈")은 폐지 — 과거 저장값을 hidden(-orig)에서 그대로 읽어와 보존한다.
             const warehouseProdLot = row.querySelector('.pmix-warehouse-lot-orig')?.value || '';
             const packUnit = Number(row.dataset.packUnit) || 0;
             const warehouseCans = Number(row.querySelector('.pmix-warehouse-cans-orig')?.value) || 0;
-            const residualUseG = Number(row.querySelector('.pmix-residual-use-g')?.value) || 0;
             const warehouseUseG = Number(row.querySelector('.pmix-warehouse-useg-orig')?.value) || 0;
             const lotInfo = _lotBalances(materialId, ignoreMixId).find(l => l.prodLot === warehouseProdLot);
-            return {
+            const base = {
                 materialId,
                 paintName: mat ? mat.name : '',
                 supplier: mat ? mat.supplier || '' : '',
                 role: row.querySelector('.pmix-role')?.value || '',
                 paintSpec: row.querySelector('.pmix-paint-spec')?.value || '',
-                packUnit,
-                residualProdLot,
-                warehouseProdLot,
-                prodLot: warehouseProdLot || residualProdLot,
-                lotNo: lotInfo ? lotInfo.lotNo : (warehouseProdLot || residualProdLot),
-                warehouseCans,
-                residualUseG,
-                warehouseUseG,
-                usageG: residualUseG + warehouseUseG,
-                quantity: _roundQty(warehouseCans * packUnit)
+                packUnit
             };
-        }).filter(u => u.materialId && (u.residualProdLot || u.warehouseProdLot) && (u.residualUseG > 0 || u.warehouseUseG > 0 || u.warehouseCans > 0));
+            const hasLegacyWarehouse = !!(warehouseProdLot || warehouseUseG > 0 || warehouseCans > 0);
+            // 같은 LOT가 두 줄에 있으면 합산한다(UI에서 막지만 방어)
+            const lotMap = new Map();
+            _lotLines(row).forEach(ln => {
+                const lot = ln.querySelector('.pmix-residual-lot')?.value || '';
+                const useG = Number(ln.querySelector('.pmix-residual-use-g')?.value) || 0;
+                if (!lot) return;
+                lotMap.set(lot, (lotMap.get(lot) || 0) + useG);
+            });
+            const lineList = [...lotMap.entries()].map(([lot, useG]) => ({ lot, useG }));
+            const kept = lineList.filter(l => l.useG > 0);
+            // 사용량 있는 LOT가 없어도 과거 창고 오픈값이 있으면 첫 LOT(없으면 빈 값)로 한 건 보존
+            if (!kept.length && hasLegacyWarehouse) kept.push({ lot: lineList[0] ? lineList[0].lot : '', useG: 0 });
+            kept.forEach((l, idx) => {
+                const carry = idx === 0;
+                const wLot = carry ? warehouseProdLot : '';
+                const wCans = carry ? warehouseCans : 0;
+                const wUseG = carry ? warehouseUseG : 0;
+                usages.push({
+                    ...base,
+                    residualProdLot: l.lot,
+                    warehouseProdLot: wLot,
+                    prodLot: wLot || l.lot,
+                    lotNo: (carry && lotInfo) ? lotInfo.lotNo : (wLot || l.lot),
+                    warehouseCans: wCans,
+                    residualUseG: l.useG,
+                    warehouseUseG: wUseG,
+                    usageG: l.useG + wUseG,
+                    quantity: _roundQty(wCans * packUnit)
+                });
+            });
+        });
+        const usagesFiltered = usages.filter(u => u.materialId && (u.residualProdLot || u.warehouseProdLot) && (u.residualUseG > 0 || u.warehouseUseG > 0 || u.warehouseCans > 0));
         return {
             _docKind: DOC_KIND,
             workId: document.getElementById('pmixWorkId')?.value || '',
@@ -22874,7 +23263,7 @@ var PaintMixModule = (function() {
             productionQty: Number(document.getElementById('pmixProductionQty')?.value) || 0,
             operator: document.getElementById('pmixOperator')?.value.trim() || '',
             note: document.getElementById('pmixNote')?.value.trim() || '',
-            usages
+            usages: usagesFiltered
         };
     }
 
@@ -22892,6 +23281,7 @@ var PaintMixModule = (function() {
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
             <button class="btn btn-primary" onclick="PaintMixModule.saveNew()">등록</button>
         `, 'xl');
+        _initRowLocks();
     }
 
     function openManualModal() {
@@ -22903,6 +23293,7 @@ var PaintMixModule = (function() {
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
             <button class="btn btn-primary" onclick="PaintMixModule.saveNew()">등록</button>
         `, 'xl');
+        _initRowLocks();
     }
 
     function openResidualAdjust(materialId, prodLot) {
@@ -22998,6 +23389,12 @@ var PaintMixModule = (function() {
     function _validate(data, ignoreMixId = '') {
         if (!data.date) return '배합일자를 입력하세요.';
         if (!data.usages.length) return '도료 LOT와 사용량(g)을 1개 이상 입력하세요.';
+        // 같은 도료·LOT가 여러 건이면 합계로 재고를 비교한다
+        const sumByLot = {};
+        data.usages.forEach(u => {
+            const k = `${u.materialId}__${u.residualProdLot}`;
+            sumByLot[k] = (sumByLot[k] || 0) + (Number(u.residualUseG) || 0);
+        });
         for (const u of data.usages) {
             if (u.residualUseG > 0) {
                 if (!u.residualProdLot) return `${u.paintName || '도료'}의 잔량 LOT를 선택하세요.`;
@@ -23007,8 +23404,9 @@ var PaintMixModule = (function() {
                     return `${u.paintName || '도료'} 잔량 LOT "${u.residualProdLot}"은(는) 제조 LOT 형식(YYMMDD)이 아니어서 사용 등록할 수 없습니다. 배합실 도료재고에서 '조정'으로 올바른 LOT로 옮긴 뒤 선택하세요.`;
                 }
                 const mixRoomBal = _mixRoomBalanceG(u.materialId, u.residualProdLot, ignoreMixId);
-                if (u.residualUseG > mixRoomBal) {
-                    return `${u.paintName || '도료'} 잔량 LOT ${u.residualProdLot} 사용량(${UIUtils.formatNumber(u.residualUseG)}g)이 배합실 도료재고(${UIUtils.formatNumber(mixRoomBal)}g)를 초과합니다.`;
+                const lotSumG = sumByLot[`${u.materialId}__${u.residualProdLot}`] || 0;
+                if (lotSumG > mixRoomBal) {
+                    return `${u.paintName || '도료'} 잔량 LOT ${u.residualProdLot} 사용량(${UIUtils.formatNumber(lotSumG)}g)이 배합실 도료재고(${UIUtils.formatNumber(mixRoomBal)}g)를 초과합니다.`;
                 }
             }
         }
@@ -23084,6 +23482,7 @@ var PaintMixModule = (function() {
             <button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>
             <button class="btn btn-primary" onclick="PaintMixModule.saveEdit('${_js(id)}')">저장</button>
         `, 'xl');
+        _initRowLocks();
     }
 
     async function saveEdit(id) {
@@ -23349,10 +23748,10 @@ var PaintMixModule = (function() {
         toggleAsResidual, deleteAsResidual,
         getHiddenWorkIds: function() { return _hiddenWorkIds; },
         ensureHiddenWorksLoaded: _loadHiddenWorks,
-        _onResidualLotChange, _onRowCalc,
+        _onResidualLotChange, _onRowCalc, _addLotLine, _removeLotLine,
         _validateRow, _validateAllRows,
         renderResidualStock, filterResidualStock, exportResidualData, openResidualAdjust, saveResidualAdjust,
-        openMixResidualAdjust, saveMixResidualAdjust, deleteMixResidual, openResidualHistory, saveResidualAction, openResidualRecipients, saveResidualRecipients, _onResLotBlur,
+        openMixResidualAdjust, saveMixResidualAdjust, deleteMixResidual, openResidualHistory, getMixRoomSummary, notifyOutgoingWithResidual, saveResidualAction, openResidualRecipients, saveResidualRecipients, _onResLotBlur,
         onResCategoryChange, onResSupplierChange,
         openWarehouseInboundHistory, searchWarehouseInboundHistory,
         saveNew, edit, saveEdit, remove, exportData,

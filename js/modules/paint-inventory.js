@@ -1879,6 +1879,9 @@ const PaintInventoryModule = (function() {
         const isOutsourcing = !!(destEl && destEl.value === OUTSOURCING_DEST);
         const grp = document.getElementById('detailOutOutsourcingGroup');
         if (grp) grp.style.display = isOutsourcing ? '' : 'none';
+        // 외주처 출고분은 배합실로 들어가지 않으므로 배합실 잔량 경고는 숨긴다
+        const mixWarn = document.getElementById('detailOutMixRoomWarn');
+        if (mixWarn) mixWarn.style.display = isOutsourcing ? 'none' : '';
         if (isOutsourcing && typeof SalesOutsourcingModule !== 'undefined' && SalesOutsourcingModule.ensurePartnersLoaded) {
             SalesOutsourcingModule.ensurePartnersLoaded().then(function() {
                 const sel = document.getElementById('detailOutOutsourcingName');
@@ -1916,6 +1919,7 @@ const PaintInventoryModule = (function() {
         UIUtils.showModal(
             `<span class="material-symbols-outlined" style="vertical-align:middle;color:var(--accent-red);">output</span> 도료 출고 등록`,
             `${fifoWarningHtml}
+            <div id="detailOutMixRoomWarn"></div>
             <div style="margin-bottom:12px;padding:10px 14px;background:var(--bg-secondary);border-radius:8px;font-size:0.85rem;">
                 <span style="font-weight:700;">${mat.name}</span>
                 <span style="color:var(--text-muted);margin:0 8px;">|</span>
@@ -1965,6 +1969,56 @@ const PaintInventoryModule = (function() {
             const qtyInput = document.getElementById('detailOutQty');
             if (qtyInput) qtyInput.focus();
         }, 100);
+
+        _fillMixRoomWarning(matId);
+    }
+
+    // ── 배합실 잔량 경고 — 배합실에 이미 남아 있는 도료를 또 출고하려 할 때 ──────────
+    // 배합실 재고 계산은 도장 공정 모듈(PaintMixModule, 지연 로드)에 있다.
+    async function _getMixRoomSummary(matId, waitReady) {
+        try {
+            if (typeof PaintMixModule === 'undefined' && typeof Router !== 'undefined' && Router.ensureLazyLoaded) {
+                await Router.ensureLazyLoaded('paint-mix');
+            }
+            if (typeof PaintMixModule === 'undefined' || !PaintMixModule.getMixRoomSummary) return null;
+            // 배합 기록 스토어는 백그라운드로 늦게 로드될 수 있다 — 비어 있는 상태를 "잔량 없음"으로 오판하지 않게 기다린다.
+            for (let i = 0; waitReady && i < 20; i++) {
+                const sm = PaintMixModule.getMixRoomSummary(matId);
+                if (sm.ready) return sm;
+                await new Promise(function(r) { setTimeout(r, 500); });
+            }
+            return PaintMixModule.getMixRoomSummary(matId);
+        } catch (e) {
+            console.warn('[PaintInventory] 배합실 잔량 조회 실패:', e);
+            return null;
+        }
+    }
+
+    async function _fillMixRoomWarning(matId) {
+        const boxId = 'detailOutMixRoomWarn';
+        const box = document.getElementById(boxId);
+        if (!box) return;
+        box.innerHTML = '<div style="margin-bottom:12px;font-size:0.8rem;color:var(--text-muted);">배합실 잔량 확인 중…</div>';
+        const sm = await _getMixRoomSummary(matId, true);
+        const el = document.getElementById(boxId);
+        if (!el) return;  // 그 사이 팝업이 닫힘
+        if (!sm) { el.innerHTML = ''; return; }
+        if (!sm.ready) {
+            el.innerHTML = '<div style="margin-bottom:12px;font-size:0.8rem;color:var(--text-muted);">배합실 잔량을 확인하지 못했습니다(데이터 로딩 중). 잠시 후 다시 열어 주세요.</div>';
+            return;
+        }
+        if (sm.totalG <= 0) { el.innerHTML = ''; return; }
+        const f = UIUtils.formatNumber;
+        const cans = sm.packKg > 0 ? ' (약 ' + (Math.round(sm.totalG / (sm.packKg * 1000) * 10) / 10) + '캔)' : '';
+        const lotTxt = sm.lots.map(function(l) { return l.lotNo + ' ' + f(l.balanceG) + 'g'; }).join(' · ');
+        const heavy = sm.diffG > 0 && sm.inG >= sm.useG * 3;
+        el.innerHTML = '<div style="margin-bottom:12px;padding:10px 14px;background:rgba(220,38,38,0.08);border:1px solid #dc2626;border-radius:8px;color:#b91c1c;font-size:0.85rem;">'
+            + '<div style="display:flex;align-items:center;gap:8px;"><span class="material-symbols-outlined" style="font-size:18px;">warning</span><strong>배합실 잔량 경고</strong></div>'
+            + '<p style="margin:5px 0 0 26px;">이 도료는 배합실에 이미 <b>' + f(sm.totalG) + 'g' + cans + '</b> 남아 있습니다. 잔량을 먼저 사용한 뒤 출고하세요.</p>'
+            + '<p style="margin:3px 0 0 26px;font-size:0.8rem;">LOT별 잔량: ' + lotTxt + '</p>'
+            + '<p style="margin:3px 0 0 26px;font-size:0.8rem;">최근 ' + sm.days + '일 배합실 입고 ' + f(sm.inG) + 'g · 사용 ' + f(sm.useG) + 'g'
+            + (heavy ? ' — <b>입고가 사용량보다 훨씬 많습니다. 사용 기록 누락 여부를 확인하세요.</b>' : '') + '</p>'
+            + '</div>';
     }
 
     async function _saveDetailOutgoing(matId, prodLot, lotNo) {
@@ -3105,6 +3159,17 @@ const PaintInventoryModule = (function() {
             }
         }
 
+        // 배합실에 잔량이 있는 도료의 출고 — 출고가 반영되기 전에 잔량을 잡아 둔다(관리자 알림·경고용)
+        const residualPriors = [];
+        for (const item of checkedRows) {
+            if (item.paintMixId || item.destination === OUTSOURCING_DEST) continue;
+            const sm = await _getMixRoomSummary(item.materialId, false);
+            if (!sm || !sm.ready || sm.totalG <= 0) continue;
+            const m = (Storage.getAll(MATERIALS_STORE) || []).find(x => x.id === item.materialId);
+            residualPriors.push({ materialId: item.materialId, paintName: m ? m.name : '', prodLot: item.prodLot, qty: item.qty, summary: sm });
+        }
+        if (residualPriors.length && !(await _confirmResidualOutgoing(residualPriors))) return;
+
         const listupDate = _currentListupDate();
         const date = _paintInvSaveDate(listupDate);
         const loginUser = (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? (AuthModule.getCurrentUser() || {}) : {};
@@ -3173,7 +3238,38 @@ const PaintInventoryModule = (function() {
         _outListupManualRows = (_outListupManualRows || []).filter(r => !doneKeys.has(r.key));
         _notifyPaintOutgoing(checkedRows, issuer);
         UIUtils.toast(`출고 ${checkedRows.length}건 완료 (출고자: ${issuer})`, 'success');
+        if (residualPriors.length) {
+            UIUtils.toast('배합실에 잔량이 남아 있는 도료를 출고했습니다: ' + residualPriors.map(function(r) { return r.paintName; }).join(', ')
+                + ' — 관리자에게 알림이 발송됩니다.', 'warning');
+            if (typeof PaintMixModule !== 'undefined' && PaintMixModule.notifyOutgoingWithResidual) {
+                PaintMixModule.notifyOutgoingWithResidual(residualPriors);
+            }
+        }
         await _refreshAfterStockChange(listupDate);
+    }
+
+    // 출고 완료 직전 확인창 — 배합실에 잔량이 있는 도료가 포함되면 한 번 더 묻는다.
+    // UIUtils.confirm 은 X로 닫아도 Enter 키 처리가 남아 나중에 출고될 수 있어, 버튼으로만 진행되는 모달을 쓴다.
+    function _confirmResidualOutgoing(priors) {
+        return new Promise(function(resolve) {
+            const f = UIUtils.formatNumber;
+            const rows = priors.map(function(r) {
+                const lots = r.summary.lots.map(function(l) { return l.lotNo + ' ' + f(l.balanceG) + 'g'; }).join(' · ');
+                return '<li style="margin-bottom:6px;"><strong>' + _escapeHtml(r.paintName || '-') + '</strong> 출고 ' + f(r.qty) + '캔 (LOT ' + _escapeHtml(r.prodLot || '-') + ')'
+                    + '<br>배합실 잔량 <b style="color:#b91c1c;">' + f(r.summary.totalG) + 'g</b> <span style="font-size:0.8rem;color:var(--text-muted);">' + _escapeHtml(lots) + '</span></li>';
+            }).join('');
+            const finish = function(ok) { UIUtils.closeModal(); resolve(ok); };
+            UIUtils.showModal({
+                title: '배합실 잔량 경고',
+                body: '<p style="margin:0 0 8px;font-size:0.9rem;">아래 도료는 배합실에 잔량이 남아 있습니다. 그래도 출고하시겠습니까?</p>'
+                    + '<ul style="margin:0;padding-left:18px;font-size:0.85rem;">' + rows + '</ul>'
+                    + '<p style="margin:8px 0 0;font-size:0.8rem;color:var(--text-muted);">출고하면 관리자에게 알림이 발송됩니다.</p>',
+                buttons: [
+                    { label: '그래도 출고', class: 'btn-danger', onClick: function() { finish(true); } },
+                    { label: '취소', class: 'btn-secondary', onClick: function() { finish(false); } }
+                ]
+            });
+        });
     }
 
     function _notifyPaintOutgoing(items, issuer) {
