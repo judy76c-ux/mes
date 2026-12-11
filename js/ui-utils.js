@@ -1235,9 +1235,18 @@ const UIUtils = (function () {
         return { close: close };
     }
 
+    /** 불량 입력 칸의 이름 아래에 붙이는 설명 한 줄. 길면 …으로 줄이고 전체는 마우스를 올리면 보인다.
+        설명이 없어도 빈 줄을 둬서 옆 칸과 입력란 높이가 맞게 한다. */
+    function defectDescLine(defect) {
+        const text = String((defect && defect.description) || '').replace(/\s+/g, ' ').trim()
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        return `<div title="${text}" style="font-size:0.68rem;font-weight:400;line-height:1.3;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">${text || '&nbsp;'}</div>`;
+    }
+
     // ── Public API ───────────────────────────────────────────────────────
     return {
         guardClick,
+        defectDescLine,
         today,
         now,
         monthAgo,

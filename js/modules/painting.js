@@ -14608,13 +14608,14 @@ const PaintingInspectionModule = (function() {
                                 </div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
                     ${injectionDefects.map(d => `
-                                        <div style="display:flex; flex-direction:column; gap:4px;">
+                                        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                                             <label style="font-size:0.78rem; font-weight:600; margin:0; color:var(--text-secondary); display:flex; align-items:flex-start; gap:6px; min-width:0;">
                                                 <button type="button" title="불량유형 보기" onclick="LaserInspectionModule.showDefectTypeView('${d.id}')" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--border);border-radius:50%;background:#fff;color:var(--accent-blue);cursor:pointer;flex:0 0 20px;padding:0;margin-top:1px;">
                                                     <span class="material-symbols-outlined" style="font-size:14px;">search</span>
                                                 </button>
                                                 <span style="flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.25;" title="${(d.name || '').replace(/"/g, '&quot;')}">${d.name}</span>
                                             </label>
+                                            ${UIUtils.defectDescLine(d)}
                                             <input type="text" inputmode="numeric" enterkeyhint="done" id="inj-${d.id}" value="" placeholder="-" style="padding:6px; border:1px solid var(--border); border-radius:4px; text-align:center; font-weight:700; font-size:0.9rem;" oninput="this.value=this.value.replace(/[^0-9]/g,'');PaintingInspectionModule._updateDefectTotal()">
                                         </div>
                                     `).join('')}
@@ -14629,13 +14630,14 @@ const PaintingInspectionModule = (function() {
                                 </div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
                     ${paintingDefects.map(d => `
-                                        <div style="display:flex; flex-direction:column; gap:4px;">
+                                        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                                             <label style="font-size:0.78rem; font-weight:600; margin:0; color:var(--text-secondary); display:flex; align-items:flex-start; gap:6px; min-width:0;">
                                                 <button type="button" title="불량유형 보기" onclick="LaserInspectionModule.showDefectTypeView('${d.id}')" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--border);border-radius:50%;background:#fff;color:var(--accent-blue);cursor:pointer;flex:0 0 20px;padding:0;margin-top:1px;">
                                                     <span class="material-symbols-outlined" style="font-size:14px;">search</span>
                                                 </button>
                                                 <span style="flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.25;" title="${(d.name || '').replace(/"/g, '&quot;')}">${d.name}</span>
                                             </label>
+                                            ${UIUtils.defectDescLine(d)}
                                             <input type="text" inputmode="numeric" enterkeyhint="done" id="paint-${d.id}" value="" placeholder="-" style="padding:6px; border:1px solid var(--border); border-radius:4px; text-align:center; font-weight:700; font-size:0.9rem;" oninput="this.value=this.value.replace(/[^0-9]/g,'');PaintingInspectionModule._updateDefectTotal()">
                                         </div>
                                     `).join('')}
@@ -14650,13 +14652,14 @@ const PaintingInspectionModule = (function() {
                                 </div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
                     ${platingDefects.map(d => `
-                                        <div style="display:flex; flex-direction:column; gap:4px;">
+                                        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                                             <label style="font-size:0.78rem; font-weight:600; margin:0; color:var(--text-secondary); display:flex; align-items:flex-start; gap:6px; min-width:0;">
                                                 <button type="button" title="불량유형 보기" onclick="LaserInspectionModule.showDefectTypeView('${d.id}')" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--border);border-radius:50%;background:#fff;color:var(--accent-blue);cursor:pointer;flex:0 0 20px;padding:0;margin-top:1px;">
                                                     <span class="material-symbols-outlined" style="font-size:14px;">search</span>
                                                 </button>
                                                 <span style="flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.25;" title="${(d.name || '').replace(/"/g, '&quot;')}">${d.name}</span>
                                             </label>
+                                            ${UIUtils.defectDescLine(d)}
                                             <input type="text" inputmode="numeric" enterkeyhint="done" id="plate-${d.id}" value="" placeholder="-" style="padding:6px; border:1px solid var(--border); border-radius:4px; text-align:center; font-weight:700; font-size:0.9rem;" oninput="this.value=this.value.replace(/[^0-9]/g,'');PaintingInspectionModule._updateDefectTotal()">
                                         </div>
                                     `).join('')}
@@ -14671,13 +14674,14 @@ const PaintingInspectionModule = (function() {
                                 </div>
                 <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
                     ${laserDefects.map(d => `
-                                        <div style="display:flex; flex-direction:column; gap:4px;">
+                                        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                                             <label style="font-size:0.78rem; font-weight:600; margin:0; color:var(--text-secondary); display:flex; align-items:flex-start; gap:6px; min-width:0;">
                                                 <button type="button" title="불량유형 보기" onclick="LaserInspectionModule.showDefectTypeView('${d.id}')" style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border:1px solid var(--border);border-radius:50%;background:#fff;color:var(--accent-blue);cursor:pointer;flex:0 0 20px;padding:0;margin-top:1px;">
                                                     <span class="material-symbols-outlined" style="font-size:14px;">search</span>
                                                 </button>
                                                 <span style="flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.25;" title="${(d.name || '').replace(/"/g, '&quot;')}">${d.name}</span>
                                             </label>
+                                            ${UIUtils.defectDescLine(d)}
                                             <input type="text" inputmode="numeric" enterkeyhint="done" id="laser-${d.id}" value="" placeholder="-" style="padding:6px; border:1px solid var(--border); border-radius:4px; text-align:center; font-weight:700; font-size:0.9rem;" oninput="this.value=this.value.replace(/[^0-9]/g,'');PaintingInspectionModule._updateDefectTotal()">
                                         </div>
                                     `).join('')}
@@ -17537,8 +17541,9 @@ const PaintingInspectionModule = (function() {
             return `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;">` +
                 list.map(dt => {
                     const val = defectMap[dt.id] || defectMap[dt.name] || 0;
-                    return `<div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
-                        <div style="font-size:0.78rem;font-weight:600;color:${color};margin-bottom:6px;">${dt.name}</div>
+                    return `<div style="background:var(--bg-secondary);border:1px solid var(--border);border-radius:8px;padding:10px 12px;min-width:0;">
+                        <div style="font-size:0.78rem;font-weight:600;color:${color};">${dt.name}</div>
+                        <div style="margin-bottom:6px;">${UIUtils.defectDescLine(dt)}</div>
                         <input type="text" class="form-input defect-count-input" data-defect-id="${dt.id}"
                             value="${val > 0 ? val : ''}" placeholder="-" inputmode="numeric" enterkeyhint="done" data-ime-dismiss="true"
                             style="text-align:right;font-weight:700;font-size:1rem;padding:4px 8px;"

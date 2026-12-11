@@ -5469,7 +5469,7 @@ var LaserInspectionModule = (function() {
                 </div>
                 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;">
                     ${defects.map(d => `
-                        <div style="display:flex;flex-direction:column;gap:4px;">
+                        <div style="display:flex;flex-direction:column;gap:4px;min-width:0;">
                             <label style="font-size:0.78rem;font-weight:600;margin:0;color:var(--text-secondary);display:flex;align-items:flex-start;gap:6px;min-width:0;">
                                 <button type="button" title="불량유형 보기"
                                     onclick="LaserInspectionModule.showDefectTypeView('${d.id}')"
@@ -5478,6 +5478,7 @@ var LaserInspectionModule = (function() {
                                 </button>
                                 <span style="flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word;line-height:1.25;" title="${(d.name||'').replace(/"/g,'&quot;')}">${d.name}</span>
                             </label>
+                            ${UIUtils.defectDescLine(d)}
                             <input type="text" inputmode="numeric" enterkeyhint="done" data-ime-dismiss="true" id="${prefix}${d.id}" data-defect-name="${d.name}"
                                 value="${Number(dd[d.name]||0)>0?dd[d.name]:''}" placeholder="-"
                                 style="padding:6px;border:1px solid var(--border-color);border-radius:4px;text-align:center;font-weight:700;font-size:0.9rem;"
