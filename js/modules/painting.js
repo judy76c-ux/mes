@@ -17865,16 +17865,14 @@ const PaintingInspectionModule = (function() {
                 editNotifyUsers
             );
 
-            // 해당 작업의 상태를 "검사 완료"로 유지
+            // 상태(부분/완료)는 남은 수량으로 다시 계산한다. 수정 저장으로 부분검사를 완료 처리하지 않는다.
             const workId = inspection.workId || inspection.productId;
             if (workId) {
-                await Storage.update(PAINTING_WORK_STORE, workId, {
-                    inspectionStatus: 'completed',
+                await _refreshWorkInspectionProgress(workId, {
                     inspectionDate: inspectionDate,
                     inspectionStartTime: inspectionStartTime,
                     inspectionEndTime: inspectionEndTime,
-                    inspectors: inspectors,
-                    updatedAt: new Date().toISOString()
+                    inspectors: inspectors
                 });
             }
             UIUtils.closeModal();
@@ -17995,6 +17993,7 @@ const PaintingInspectionModule = (function() {
             date: data.date || inspection.date,
             inspectionStartTime: data.inspectionStartTime || inspection.inspectionStartTime,
             inspectionEndTime: data.inspectionEndTime || inspection.inspectionEndTime,
+            inspectionQty,
             goodQty,
             defectQty,
             defects: data.defects || inspection.defects || [],
