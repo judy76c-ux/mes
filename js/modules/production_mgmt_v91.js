@@ -42906,69 +42906,101 @@ var QualityPerformanceModule = (function() {
         _flt.type = type;
         try { openImprovement(part); } finally { _flt.type = keep; }
     }
+    const AUTO_CSS = `
+        .qa-wrap { overflow-x:auto; }
+        .qa-table { width:max-content; table-layout:auto; border-collapse:collapse; font-size:.82rem; }
+        .qa-table th, .qa-table td { border:1px solid var(--border-color); padding:6px 10px; white-space:nowrap; vertical-align:middle; text-align:left; }
+        .qa-table th { background:var(--bg-secondary); font-size:.76rem; font-weight:700; text-align:center; }
+        .qa-table .num { text-align:right; font-variant-numeric:tabular-nums; }
+        .qa-table .mid { text-align:center; }
+        .qa-table .text { white-space:normal; word-break:keep-all; overflow-wrap:break-word; line-height:1.55; vertical-align:top; }
+        .qa-table .sub { font-size:.72rem; color:var(--text-muted); }
+        .qa-table .empty { color:var(--text-muted); text-align:left; }`;
     function _renderAuto() {
         const el = document.getElementById('qperfAuto'); if (!el) return;
-        const wrap = body => `<div class="card" style="padding:12px 16px;margin-bottom:16px;border-top:3px solid var(--accent-blue);">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                <div><h4 style="margin:0;font-size:1rem;">자동 분석</h4><div style="font-size:.74rem;color:var(--text-muted);">검사 기록을 정해진 규칙으로 살핀 결과입니다. 원인은 후보이므로 현장 확인이 필요합니다.</div></div>
-            </div>${body}</div>`;
+        const wrap = body => `<style>${AUTO_CSS}</style><div class="card" style="padding:12px 16px;margin-bottom:16px;border-top:3px solid var(--accent-blue);">
+            <div><h4 style="margin:0;font-size:1rem;">자동 분석</h4><div style="font-size:.74rem;color:var(--text-muted);">검사 기록을 정해진 규칙으로 살핀 결과입니다. 원인은 후보이므로 현장 확인이 필요합니다.</div></div>
+            ${body}</div>`;
         if (!isEffectDataReady()) { el.innerHTML = wrap('<div style="margin-top:10px;color:var(--text-muted);font-size:.84rem;">검사 기록을 아직 불러오는 중입니다. 잠시 후 「조회」를 눌러 주세요.</div>'); return; }
         const r = _autoAnalysis();
         const pct = v => (v * 100).toFixed(v < 0.1 ? 2 : 1) + '%';
+        const md = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+        const red = v => `<strong style="color:var(--accent-red);">${v}</strong>`;
         const canRegister = typeof AuthModule === 'undefined' || !AuthModule.canWritePage || AuthModule.canWritePage('improvement-activity');
         const button = (type, part) => {
             const task = _openTask(type, part);
             if (!task && !canRegister) return '';
             return `<button class="btn btn-sm btn-outline" style="white-space:nowrap;min-height:0;padding:2px 9px;font-size:.73rem;border-radius:7px;" onclick="QualityPerformanceModule.registerAuto('${_esc(_js(type))}', '${_esc(_js(part || ''))}')">${task ? '진행 중 과제' : '개선 등록'}</button>`;
         };
-        const section = (title, color, body) => `<div style="margin-top:12px;border-left:3px solid ${color};padding-left:12px;">
-            <div style="font-size:.86rem;font-weight:800;color:${color};margin-bottom:4px;">${title}</div>${body}</div>`;
-        const row = (text, action) => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:3px 0;font-size:.83rem;"><span>${text}</span>${action || ''}</div>`;
-        const none = msg => `<div style="font-size:.8rem;color:var(--text-muted);">${msg}</div>`;
-        const more = list => list.length > AUTO.listMax ? none(`외 ${list.length - AUTO.listMax}건`) : '';
+        const section = (title, color, body) => `<div style="margin-top:16px;">
+            <div style="font-size:.88rem;font-weight:800;color:${color};margin-bottom:5px;">${title}</div>${body}</div>`;
+        const table = (heads, rows, emptyText) => `<div class="qa-wrap"><table class="qa-table">
+            <thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+            <tbody>${rows || `<tr><td class="empty" colspan="${heads.length}">${emptyText}</td></tr>`}</tbody></table></div>`;
+        const more = (list, cols) => list.length > AUTO.listMax ? `<tr><td class="empty" colspan="${cols}">외 ${list.length - AUTO.listMax}건</td></tr>` : '';
 
-        const surge = r.surges.length ? r.surges.slice(0, AUTO.listMax).map(x => row(
-            `<strong>${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8, 10))} ${_esc(x.part)}</strong> ${_esc(x.type)} <strong style="color:var(--accent-red);">${pct(x.rate)}</strong> (${_fmt(x.qty)} / ${_fmt(x.input)}) — 평소 ${pct(x.base)}${x.base > 0 ? `의 ${(x.rate / x.base).toFixed(1)}배` : ', 새로 발생'} <span style="color:var(--text-muted);">${_esc(x.line)}</span>`,
-            button(x.type, x.part))).join('') + more(r.surges) : none(`최근 ${AUTO.surgeDays}일 안에 평소의 ${AUTO.surgeRatio}배를 넘게 튄 검사가 없습니다.`);
+        const surgeRows = r.surges.slice(0, AUTO.listMax).map(x => `<tr>
+            <td class="mid">${md(x.date)}</td><td><strong>${_esc(x.part)}</strong></td><td>${_esc(x.line)}</td><td>${_esc(x.type)}</td>
+            <td class="num">${_fmt(x.qty)} / ${_fmt(x.input)}</td><td class="num">${red(pct(x.rate))}</td><td class="num">${pct(x.base)}</td>
+            <td class="num">${x.base > 0 ? (x.rate / x.base).toFixed(1) + '배' : '새로 발생'}</td><td class="mid">${button(x.type, x.part)}</td></tr>`).join('');
+        const surge = table(['일자', '품명', '검사', '불량 유형', '불량 / 검사', '불량률', '평소', '평소 대비', '개선'],
+            surgeRows && surgeRows + more(r.surges, 9), `최근 ${AUTO.surgeDays}일 안에 평소의 ${AUTO.surgeRatio}배를 넘게 튄 검사가 없습니다.`);
 
-        const priority = r.priorities.length ? r.priorities.map((pr, i) => {
+        const priorityRows = r.priorities.map((pr, i) => {
             const cat = r.catOf(pr.type), g = _defectGuide(pr.type, cat);
-            const guide = [
-                g.causes.length ? `<div><strong>원인 후보</strong> ${g.causes.map(([k, v]) => `${k}: ${v.map(_esc).join(', ')}`).join(' / ')}</div>` : '',
-                g.actions.length ? `<div><strong>조치 제안</strong> ${g.actions.map(_esc).join(' · ')}</div>` : '',
-                cat === 'injection' ? '<div><strong>참고</strong> 사출 불량이므로 사출 담당에게 금형·성형조건 확인을 요청하세요.</div>' : '',
-                !g.causes.length && !g.actions.length ? '<div style="color:var(--text-muted);">관리/설정의 불량 유형에 원인·조치를 입력하면 여기에 제안이 나옵니다.</div>' : ''
-            ].join('');
-            return `<div style="padding:5px 0;${i ? 'border-top:1px dashed var(--border-color);' : ''}">
-                ${row(`<strong>${i + 1}. ${_esc(pr.type)}</strong> <span style="color:${_defectCat(cat).color};font-size:.74rem;">${_defectCat(cat).label}</span> ${_fmt(pr.qty)}개 · 전체 불량의 <strong style="color:var(--accent-red);">${(pr.share * 100).toFixed(1)}%</strong> — 아래 ${pr.parts.length}개 품명이 ${(pr.cover * 100).toFixed(0)}%`)}
-                <div style="display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px;">${pr.parts.map(x => `<span style="display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--border-color);border-radius:8px;font-size:.78rem;white-space:nowrap;">${_esc(x.part)} <strong>${pct(x.rate)}</strong>${button(pr.type, x.part)}</span>`).join('')}</div>
-                <div style="font-size:.78rem;color:var(--text-secondary);line-height:1.6;">${guide}</div>
-            </div>`;
-        }).join('') : none('선택한 조건에 불량이 없습니다.');
+            const empty = '<span class="sub">관리/설정의 불량 유형에 입력하면 나옵니다.</span>';
+            const causes = g.causes.map(([k, v]) => `<div><strong>${k}</strong> ${v.map(_esc).join(', ')}</div>`).join('') || empty;
+            const actions = (g.actions.map(v => `<div>· ${_esc(v)}</div>`).join('') || empty)
+                + (cat === 'injection' ? '<div class="sub">사출 담당에게 금형·성형조건 확인 요청</div>' : '');
+            const parts = pr.parts.length ? pr.parts : [null];
+            const span = `rowspan="${parts.length}"`;
+            return parts.map((x, j) => `<tr>
+                ${j ? '' : `<td class="mid" ${span}>${i + 1}</td>
+                <td ${span}><strong>${_esc(pr.type)}</strong><div class="sub" style="color:${_defectCat(cat).color};">${_defectCat(cat).label}</div></td>
+                <td class="num" ${span}>${_fmt(pr.qty)}</td><td class="num" ${span}>${red((pr.share * 100).toFixed(1) + '%')}</td>`}
+                <td>${x ? _esc(x.part) : '-'}</td><td class="num">${x ? `<strong>${pct(x.rate)}</strong>` : '-'}</td><td class="mid">${x ? button(pr.type, x.part) : ''}</td>
+                ${j ? '' : `<td class="text" ${span}><div style="width:19em;">${causes}</div></td><td class="text" ${span}><div style="width:11em;">${actions}</div></td>`}
+            </tr>`).join('');
+        }).join('');
+        const priority = table(['순위', '불량 유형', '불량 수', '점유', '주요 품명', '품명 불량률', '개선', '원인 후보', '조치 제안'], priorityRows, '선택한 조건에 불량이 없습니다.');
 
         const t = r.trends;
-        const trend = !t.enough ? none('비교할 두 기간의 검사 기록이 부족합니다.') : (t.worse.length || t.better.length) ? [
-            ...t.worse.slice(0, AUTO.listMax).map(x => row(`<strong style="color:var(--accent-red);">▲ 악화</strong> <strong>${_esc(x.type)}</strong> ${pct(x.before)} → ${pct(x.now)}${x.part ? ` — 가장 많이 늘어난 품명: ${_esc(x.part)}` : ''}`, button(x.type, x.part))),
-            ...t.better.slice(0, AUTO.listMax).map(x => row(`<strong style="color:var(--accent-green);">▼ 개선</strong> <strong>${_esc(x.type)}</strong> ${pct(x.before)} → ${pct(x.now)} — 바꾼 조건이 있으면 표준에 남기세요.`))
-        ].join('') : none('뚜렷하게 늘거나 준 불량이 없습니다.');
+        const trendRow = (x, worse) => `<tr>
+            <td class="mid"><strong style="color:var(--accent-${worse ? 'red' : 'green'});">${worse ? '▲ 악화' : '▼ 개선'}</strong></td>
+            <td><strong>${_esc(x.type)}</strong></td><td class="num">${pct(x.before)}</td><td class="num">${pct(x.now)}</td>
+            <td class="num" style="color:var(--accent-${worse ? 'red' : 'green'});">${worse ? '+' : '-'}${(Math.abs(x.now - x.before) * 100).toFixed(2)}%p</td>
+            <td>${worse && x.part ? _esc(x.part) : '-'}</td><td class="mid">${worse ? button(x.type, x.part) : ''}</td></tr>`;
+        const trendRows = t.enough ? t.worse.slice(0, AUTO.listMax).map(x => trendRow(x, true)).join('') + t.better.slice(0, AUTO.listMax).map(x => trendRow(x, false)).join('') : '';
+        const weeks = AUTO.trendDays / 7;
+        const trend = table(['구분', '불량 유형', `이전 ${weeks}주`, `최근 ${weeks}주`, '증감', '가장 많이 늘어난 품명', '개선'],
+            trendRows, t.enough ? '뚜렷하게 늘거나 준 불량이 없습니다.' : '비교할 두 기간의 검사 기록이 부족합니다.');
 
-        const pattern = r.patterns.length ? r.patterns.slice(0, AUTO.listMax).map(x => x.kind === 'time'
-            ? row(`<strong>${_esc(x.part)}</strong> ${_esc(x.type)} — ${x.pm > x.am ? '오후' : '오전'}에 높음 (오전 ${pct(x.am)} / 오후 ${pct(x.pm)}). ${x.pm > x.am ? '점심시간 부스·지그 청소와 필터 상태를 확인하세요.' : '작업 시작 전 설비 예열·청소 상태를 확인하세요.'}`, button(x.type, x.part))
-            : row(`<strong>레이져 ${_esc(x.machine)}</strong> ${_esc(x.type)} ${pct(x.rate)} — 다른 호기 평균 ${pct(x.rest)}. 해당 호기의 설정과 지그·취급 상태를 비교하세요. <span style="color:var(--text-muted);">(생산 품목 차이일 수 있음)</span>`)
-        ).join('') + more(r.patterns) : none('시간대나 호기에 따른 뚜렷한 차이가 없습니다.');
+        const patternRows = r.patterns.slice(0, AUTO.listMax).map(x => {
+            const time = x.kind === 'time', late = time && x.pm > x.am;
+            const cells = time
+                ? [`<strong>${_esc(x.part)}</strong>`, late ? '오후' : '오전', pct(late ? x.pm : x.am), late ? '오전' : '오후', pct(late ? x.am : x.pm),
+                    late ? '점심시간 부스·지그 청소와 필터 상태' : '작업 시작 전 설비 예열·청소 상태']
+                : [`<strong>레이져 ${_esc(x.machine)}</strong>`, _esc(x.machine), pct(x.rate), '다른 호기 평균', pct(x.rest),
+                    '설정과 지그·취급 상태 비교 <span class="sub">(생산 품목 차이일 수 있음)</span>'];
+            return `<tr><td class="mid">${time ? '시간대' : '호기'}</td><td>${cells[0]}</td><td>${_esc(x.type)}</td>
+                <td>${cells[1]}</td><td class="num">${red(cells[2])}</td><td>${cells[3]}</td><td class="num">${cells[4]}</td>
+                <td>${cells[5]}</td><td class="mid">${time ? button(x.type, x.part) : ''}</td></tr>`;
+        }).join('');
+        const pattern = table(['구분', '대상', '불량 유형', '높은 쪽', '불량률', '비교', '불량률', '확인할 일', '개선'],
+            patternRows && patternRows + more(r.patterns, 9), '시간대나 호기에 따른 뚜렷한 차이가 없습니다.');
 
         const untracked = r.priorities.filter(pr => !_openTask(pr.type, ''));
-        const gaps = [
-            r.noGuide.length ? row(`원인·조치가 비어 있는 주요 불량: <strong>${r.noGuide.map(_esc).join(', ')}</strong> — 관리/설정의 불량 유형에서 입력하세요.`) : '',
-            untracked.length ? row(`개선 과제가 없는 최우선 불량: <strong>${untracked.map(x => _esc(x.type)).join(', ')}</strong>`) : ''
-        ].join('');
+        const gapRows = [
+            r.noGuide.length ? ['원인·조치가 비어 있는 주요 불량', r.noGuide, '관리/설정의 불량 유형에서 입력'] : null,
+            untracked.length ? ['개선 과제가 없는 최우선 불량', untracked.map(x => x.type), '위 표의 「개선 등록」으로 과제 만들기'] : null
+        ].filter(Boolean).map(([k, list, todo]) => `<tr><td>${k}</td><td class="text"><div style="width:26em;"><strong>${list.map(_esc).join(', ')}</strong></div></td><td>${todo}</td></tr>`).join('');
 
         el.innerHTML = wrap(`
             ${section(`긴급 — 최근 ${AUTO.surgeDays}일 급증 (기준일 ${r.anchor})`, '#dc2626', surge)}
             ${section('최우선 개선 대상 — 선택한 기간', '#ea580c', priority)}
-            ${section(`최근 변화 — 기준일까지 ${AUTO.trendDays / 7}주와 그 앞 ${AUTO.trendDays / 7}주`, '#7c3aed', trend)}
+            ${section(`최근 변화 — 기준일까지 ${weeks}주와 그 앞 ${weeks}주`, '#7c3aed', trend)}
             ${section('패턴 — 시간대·호기', '#2563eb', pattern)}
-            ${gaps ? section('관리 보완', '#64748b', gaps) : ''}`);
+            ${gapRows ? section('관리 보완', '#64748b', table(['항목', '해당 불량', '할 일'], gapRows, '')) : ''}`);
     }
 
     // ── 개선 효과 — 대책 적용일 전 4주와 후 4주 비교 ─────────────────────────
