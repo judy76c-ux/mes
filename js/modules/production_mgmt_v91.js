@@ -41943,14 +41943,27 @@ var QualityPerformanceModule = (function() {
                     <button class="btn btn-primary btn-sm" onclick="QualityPerformanceModule.openRecordModal()"><span class="material-symbols-outlined">add_circle</span> 실적 등록</button>
                 </div>
             </div>
-            <div class="filter-bar" style="flex-wrap:wrap;gap:10px;">
-                <div class="form-group"><label class="form-label">년도</label><select class="form-select" id="qperfYear" onchange="QualityPerformanceModule.search()">${Array.from({length:5},(_,i)=>y-2+i).map(v=>`<option value="${v}" ${v===y?'selected':''}>${v}년</option>`).join('')}</select></div>
-                <div class="form-group"><label class="form-label">월</label><select class="form-select" id="qperfMonth" onchange="QualityPerformanceModule.search()"><option value="">전체</option>${Array.from({length:12},(_,i)=>i+1).map(v=>`<option value="${v}">${v}월</option>`).join('')}</select></div>
+            <style>
+                #qperfFilterBar { flex-wrap:wrap; gap:8px; padding:12px 14px; align-items:flex-end; }
+                #qperfFilterBar .form-select, #qperfFilterBar .form-input { width:auto; min-width:0; height:36px; padding-top:0; padding-bottom:0; font-size:.8rem; }
+                #qperfFilterBar .form-select { padding-left:10px; padding-right:26px; }
+                #qperfFilterBar input[type="date"] { width:132px; padding-left:8px; padding-right:6px; }
+                #qperfFilterBar .form-label { white-space:nowrap; }
+                #qperfFilterBar .btn { height:36px; padding:0 12px; white-space:nowrap; }
+                #qperfFilterBar #qperfF_line { max-width:150px; }
+                #qperfFilterBar #qperfF_car, #qperfFilterBar #qperfF_type { max-width:130px; }
+                #qperfFilterBar #qperfF_part { max-width:190px; }
+            </style>
+            <div class="filter-bar" id="qperfFilterBar">
+                <div class="form-group"><label class="form-label">년도</label><select class="form-select" id="qperfYear" onchange="QualityPerformanceModule.setPeriod()">${Array.from({length:5},(_,i)=>y-2+i).map(v=>`<option value="${v}" ${v===y?'selected':''}>${v}년</option>`).join('')}</select></div>
+                <div class="form-group"><label class="form-label">월</label><select class="form-select" id="qperfMonth" onchange="QualityPerformanceModule.setPeriod()"><option value="">전체</option>${Array.from({length:12},(_,i)=>i+1).map(v=>`<option value="${v}">${v}월</option>`).join('')}</select></div>
+                <div class="form-group"><label class="form-label">기간 검색</label><div style="display:flex;align-items:center;gap:4px;white-space:nowrap;"><input type="date" class="form-input" id="qperfFrom" aria-label="시작일" onchange="QualityPerformanceModule.setRange()"><span style="color:var(--text-muted);">~</span><input type="date" class="form-input" id="qperfTo" aria-label="종료일" onchange="QualityPerformanceModule.setRange()"></div></div>
                 <div class="form-group"><label class="form-label">실적구분</label><select class="form-select" id="qperfCategory" onchange="QualityPerformanceModule.search()"><option value="">전체</option>${CATS.map(c=>`<option value="${c.k}">${c.label}</option>`).join('')}</select></div>
                 <div class="form-group"><label class="form-label">집계 기준</label><select class="form-select" id="qperfAgg" onchange="QualityPerformanceModule.switchAgg(this.value)">${AGGS.map(a=>`<option value="${a.k}" ${a.k===_agg?'selected':''}>${a.label}</option>`).join('')}</select></div>
+                <div id="qperfDimFilters" style="display:contents;"></div>
                 <div class="form-group" style="align-self:flex-end;"><button class="btn btn-outline" onclick="QualityPerformanceModule.search()"><span class="material-symbols-outlined">search</span> 조회</button></div>
             </div>
-            <div id="qperfDimFilters"></div>
+            <div id="qperfFilterNote"></div>
             <div id="qperfTypeFocus"></div>
             <div id="qperfSummary"></div>
             <div id="qperfTrend"></div>
@@ -42008,19 +42021,42 @@ var QualityPerformanceModule = (function() {
      * (예전에는 「실적 등록」으로 손입력한 기록만 보여서 공정 현황이 하나도 안 올라왔다)
      * 워스트 개선대책은 autoKey로 따로 저장해 두었다가 여기서 붙인다.
      */
-    function _autoProcessRows(year, byDay, strat) {
+    // ── 불량 구분 (설정의 불량 유형 구분: 사출·도장·도금·레이져·인쇄) ─────────
+    const DEFECT_CATS = [
+        { k:'injection', label:'사출', color:'#ea580c' },
+        { k:'painting', label:'도장', color:'#2563eb' },
+        { k:'plating', label:'도금', color:'#0d9488' },
+        { k:'laser', label:'레이져', color:'#7c3aed' },
+        { k:'printing', label:'인쇄', color:'#db2777' },
+        { k:'', label:'구분 미지정', color:'#64748b' }
+    ];
+    function _defectCat(k) { return DEFECT_CATS.find(c => c.k === k) || DEFECT_CATS[DEFECT_CATS.length - 1]; }
+    /** 이름만 있는 기록의 구분. 같은 이름이 여러 구분에 있으면 임의로 정하지 않고 미지정으로 둔다. */
+    function _catByName() {
         const map = {};
-        const add = (process, date, line, carModel, partName, inputQty, defectQty, reworkQty, defects, attrs) => {
+        (Storage.getAll(DB.STORES.DEFECT_TYPES) || []).forEach(d => {
+            if (!d || !d.name) return;
+            const k = d.type || 'injection';
+            map[d.name] = map[d.name] === undefined || map[d.name] === k ? k : '';
+        });
+        return name => map[name] || '';
+    }
+
+    function _autoProcessRows(year, byDay, strat, range) {
+        const map = {};
+        const catOf = _catByName();
+        const add = (process, date, line, carModel, partName, inputQty, defectQty, reworkQty, defects, attrs, catDefects) => {
             const d = String(date || '').slice(0, 10);
             const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7));
             if (y !== Number(year) || !m) return;
+            if (range && (d < range.from || d > range.to)) return;
             const part = [carModel, partName].map(s => String(s || '').trim()).filter(Boolean).join(' ');
             // 층별 분석(strat)은 그 속성이 해당되지 않는 검사(null)를 뺀다
             const layer = strat ? strat(attrs) : null;
             if (strat && layer === null) return;
             // byDay(일별 추이)·층별일 때만 더 잘게 나눈다. 기본 키는 대책 기록(autoKey)과 연결되므로 바꾸지 않는다.
             const key = ['auto', y, m, process, line || '', part].concat(byDay ? [d] : [], strat ? [layer] : []).join('|');
-            if (!map[key]) map[key] = { id:key, autoKey:key, _auto:true, date: byDay ? d : `${y}-${String(m).padStart(2,'0')}-01`, year:y, month:m, category:'process', process, line:line || '', partName:part, carModel:carModel||'', inputQty:0, defectQty:0, reworkQty:0, defectsByType:{} };
+            if (!map[key]) map[key] = { id:key, autoKey:key, _auto:true, date: byDay ? d : `${y}-${String(m).padStart(2,'0')}-01`, year:y, month:m, category:'process', process, line:line || '', partName:part, carModel:carModel||'', inputQty:0, defectQty:0, reworkQty:0, defectsByType:{}, defectsByCat:{} };
             const r = map[key];
             if (strat) r.layer = layer;
             if (!r.carModel && carModel) r.carModel = carModel;
@@ -42030,6 +42066,14 @@ var QualityPerformanceModule = (function() {
             Object.entries(defects || {}).forEach(([name, n]) => {
                 n = Number(n) || 0;
                 if (name && n > 0) r.defectsByType[name] = (r.defectsByType[name] || 0) + n;
+            });
+            // 구분이 기록에 있으면(도장검사) 그대로, 없으면(레이져검사) 이름으로 찾는다
+            const entries = catDefects || Object.entries(defects || {}).map(([name, n]) => [catOf(name), name, n]);
+            entries.forEach(([cat, name, n]) => {
+                n = Number(n) || 0;
+                if (!name || !(n > 0)) return;
+                const bucket = r.defectsByCat[cat] || (r.defectsByCat[cat] = {});
+                bucket[name] = (bucket[name] || 0) + n;
             });
         };
 
@@ -42054,7 +42098,8 @@ var QualityPerformanceModule = (function() {
             const work = paintWork[i.workId] || {};
             const lots = i.lotNo || (Array.isArray(work.lots) ? work.lots.map(l => l && l.lotNo).filter(Boolean).join(', ') : '') || work.lotNo || '';
             add(paintLine === '도장-B' ? PROC_PAINT_B : PROC_PAINT_A, i.date, '도장검사', carModel, partName, i.inspectionQty, i.defectQty, i.reworkQty, defects,
-                { kind:'paint', color: i.color || work.color || '', lot: lots, startTime: work.startTime || String(i.paintingTime || '').split('~')[0] });
+                { kind:'paint', color: i.color || work.color || '', lot: lots, startTime: work.startTime || String(i.paintingTime || '').split('~')[0] },
+                (Array.isArray(i.defects) ? i.defects : []).filter(x => x && x.defectName).map(x => [x.defectType || catOf(x.defectName), x.defectName, x.defectCount]));
         });
 
         const laserWork = {};
@@ -42118,8 +42163,48 @@ var QualityPerformanceModule = (function() {
     function _emptyFilter() { return { line:'', car:'', part:'', type:'' }; }
     let _flt = _emptyFilter();
     let _baseMemo = null; // search() 한 번 안에서는 검사 기록 집계를 다시 하지 않는다
-    function _selYear() { return Number(document.getElementById('qperfYear')?.value) || new Date().getFullYear(); }
-    function _selMonth() { return document.getElementById('qperfMonth')?.value || ''; }
+    const DAILY_MAX_DAYS = 62; // 기간이 이보다 길면 추이는 월별, 관리도는 주별로 묶는다
+    /** 기간 검색값. 없으면 null. 한쪽만 넣으면 시작일~오늘, 또는 그해 1월 1일~종료일. */
+    function _range() {
+        // 날짜를 타이핑하는 중의 "0002-.." 같은 값은 무시한다
+        const read = id => { const v = document.getElementById(id)?.value || ''; return /^20\d\d-\d\d-\d\d$/.test(v) ? v : ''; };
+        let from = read('qperfFrom'), to = read('qperfTo');
+        if (!from && !to) return null;
+        if (!from) from = to.slice(0, 4) + '-01-01';
+        if (!to) to = from > UIUtils.today() ? from : UIUtils.today();
+        if (from > to) [from, to] = [to, from];
+        return { from, to };
+    }
+    function _selYear() {
+        const range = _range();
+        if (range) return Number(range.to.slice(0, 4));
+        return Number(document.getElementById('qperfYear')?.value) || new Date().getFullYear();
+    }
+    function _selMonth() { return _range() ? '' : document.getElementById('qperfMonth')?.value || ''; }
+    /** 추이·관리도를 날짜 단위로 볼지 */
+    function _isDailyView() {
+        const range = _range();
+        return range ? _dayDiff(range.from, range.to) < DAILY_MAX_DAYS : !!_selMonth();
+    }
+    function _clearRange() { ['qperfFrom', 'qperfTo'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; }); }
+    /** 년도·월을 고르면 기간 검색은 해제한다 */
+    function setPeriod() { _clearRange(); search(); }
+    function setRange() { search(); }
+    /** 기간 안의 검사 기록 + 달 전체가 기간에 드는 수기 실적 */
+    function _rangeRows(range, byDay, strat) {
+        let rows = [];
+        for (let y = Number(range.from.slice(0, 4)); y <= Number(range.to.slice(0, 4)); y++) {
+            rows = rows.concat(_autoProcessRows(y, byDay, strat, range));
+            if (strat) continue;
+            rows = rows.concat(_all().filter(r => {
+                if (Number(r.year) !== y || !Number(r.month)) return false;
+                const first = `${y}-${String(r.month).padStart(2, '0')}-01`;
+                const last = new Date(Date.UTC(y, Number(r.month), 0)).toISOString().slice(0, 10);
+                return first >= range.from && last <= range.to;
+            }));
+        }
+        return rows;
+    }
     /** 년·월·실적구분까지만 건 실적 행 */
     function _baseRows() {
         if (_baseMemo && _baseMemo.rows) return _baseMemo.rows;
@@ -42128,9 +42213,9 @@ var QualityPerformanceModule = (function() {
         return rows;
     }
     function _periodRows(byDay) {
-        const year = _selYear(), month = _selMonth();
+        const year = _selYear(), month = _selMonth(), range = _range();
         const cat = document.getElementById('qperfCategory')?.value || '';
-        let data = _all().filter(r => Number(r.year) === year).concat(_autoProcessRows(year, byDay));
+        let data = range ? _rangeRows(range, byDay) : _all().filter(r => Number(r.year) === year).concat(_autoProcessRows(year, byDay));
         if (month) data = data.filter(r => Number(r.month) === Number(month));
         if (cat) data = data.filter(r => r.category === cat);
         return data;
@@ -42177,6 +42262,7 @@ var QualityPerformanceModule = (function() {
     }
     function resetFilter() {
         _flt = _emptyFilter();
+        _clearRange();
         ['qperfMonth', 'qperfCategory'].forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
         search();
     }
@@ -42190,20 +42276,36 @@ var QualityPerformanceModule = (function() {
         const lineOpts = [{ v:'A', t:'도장-A (레이져 포함)' }, { v:'B', t:'도장-B' }, { v:'laser', t:'레이져 전체' }]
             .concat(uniq(base.filter(_isLaserRow).map(r => r.line)).filter(l => l !== LASER_LINE).map(l => ({ v:l, t:l })));
         const plain = list => uniq(list).map(v => ({ v, t:v }));
+        // 목록에서 각 불량이 속한 구분 — 기록에 남은 구분 중 수량이 가장 많은 쪽
+        const byName = _catByName();
+        const catQty = {};
+        _catItems(base).forEach(x => { if (!catQty[x.type] || x.qty > catQty[x.type].qty) catQty[x.type] = x; });
+        const catOf = t => catQty[t] ? catQty[t].cat : byName(t);
         const select = (key, label, opts) => {
             const cur = _flt[key];
             // 월을 바꿔 선택값이 목록에서 사라져도 선택 상태는 보이게 둔다
             if (cur && !opts.some(o => o.v === cur)) opts = opts.concat({ v:cur, t:cur });
-            return `<div class="form-group"><label class="form-label">${label}</label><select class="form-select" id="qperfF_${key}" onchange="QualityPerformanceModule.setFilter('${key}', this.value)" style="${cur ? 'border-color:var(--accent-blue);font-weight:700;' : ''}"><option value="">전체</option>${opts.map(o => `<option value="${_esc(o.v)}" ${o.v === cur ? 'selected' : ''}>${_esc(o.t)}</option>`).join('')}</select></div>`;
+            const option = o => `<option value="${_esc(o.v)}" ${o.v === cur ? 'selected' : ''}>${_esc(o.t)}</option>`;
+            const body = key !== 'type' ? opts.map(option).join('') : DEFECT_CATS.map(c => {
+                const own = opts.filter(o => _defectCat(catOf(o.v)).k === c.k);
+                return own.length ? `<optgroup label="${c.label}">${own.map(option).join('')}</optgroup>` : '';
+            }).join('');
+            return `<div class="form-group"><label class="form-label">${label}</label><select class="form-select" id="qperfF_${key}" onchange="QualityPerformanceModule.setFilter('${key}', this.value)" style="${cur ? 'border-color:var(--accent-blue);font-weight:700;' : ''}"><option value="">전체</option>${body}</select></div>`;
         };
-        el.innerHTML = `<div class="filter-bar" style="flex-wrap:wrap;gap:10px;">
+        el.innerHTML = `
             ${select('line', '라인', lineOpts)}
             ${select('car', '차종', plain(byLine.map(_resolveCarModel)))}
             ${select('part', '품명', plain(byCar.map(r => _anaKey('part', r))))}
             ${select('type', '불량유형', plain([].concat(...byPart.map(r => _rowTypes(r).map(([t]) => t)))))}
-            <div class="form-group" style="align-self:flex-end;"><button class="btn btn-outline" onclick="QualityPerformanceModule.resetFilter()"><span class="material-symbols-outlined">restart_alt</span> 초기화</button></div>
-        </div>
-        ${_flt.type ? `<div style="margin:-4px 0 12px;font-size:.76rem;color:var(--text-muted);">불량유형 선택 중: 불량률 = <strong>${_esc(_flt.type)}</strong> 수량 ÷ 조건에 맞는 전체 검사수량. 목표 비교는 표시하지 않습니다.</div>` : ''}`;
+            <div class="form-group" style="order:1;"><button class="btn btn-outline" onclick="QualityPerformanceModule.resetFilter()"><span class="material-symbols-outlined">restart_alt</span> 초기화</button></div>`;
+        const note = document.getElementById('qperfFilterNote');
+        if (!note) return;
+        const range = _range();
+        const lines = [];
+        if (range) lines.push(`기간 검색 중: <strong>${range.from} ~ ${range.to}</strong> (년도·월 선택은 적용하지 않습니다. 손으로 등록한 월 실적은 그 달 전체가 기간에 들 때만 포함합니다.)`);
+        if (_flt.type) lines.push(`불량유형 선택 중: 불량률 = <strong>${_esc(_flt.type)}</strong> 수량 ÷ 조건에 맞는 전체 검사수량. 목표 비교는 표시하지 않습니다.`);
+        note.innerHTML = lines.length ? `<div style="margin:-10px 0 12px;font-size:.76rem;color:var(--text-muted);">${lines.join('<br>')}</div>` : '';
+        ['qperfYear', 'qperfMonth'].forEach(id => { const e = document.getElementById(id); if (e) e.style.opacity = range ? '.45' : ''; });
     }
 
     // ── 선택한 불량유형이 많이 나온 품명·라인 ───────────────────────────────
@@ -42258,22 +42360,24 @@ var QualityPerformanceModule = (function() {
     function _renderTrend() {
         const el = document.getElementById('qperfTrend'); if (!el) return;
         if (_trendChart) { try { _trendChart.destroy(); } catch (e) {} _trendChart = null; }
-        const month = _selMonth();
+        const month = _selMonth(), range = _range(), daily = _isDailyView();
         // 일별은 날짜가 있는 검사 기록만 쓴다. 손으로 등록한 실적은 월 단위라 뺀다.
-        const rows = month ? _applyFilter(_periodRows(true).filter(r => r._auto)) : _filtered();
+        const rows = daily ? _applyFilter(_periodRows(true).filter(r => r._auto)) : _filtered();
         const map = {};
         rows.forEach(r => {
-            const k = month ? r.date : `${r.year}-${String(r.month).padStart(2, '0')}`;
+            const k = daily ? r.date : `${r.year}-${String(r.month).padStart(2, '0')}`;
             (map[k] || (map[k] = [])).push(r);
         });
         const points = Object.keys(map).sort().map(k => {
             const s = _sum(map[k]);
-            return { key:k, label: month ? `${Number(k.slice(8, 10))}일` : `${Number(k.slice(5, 7))}월`, input:s.input, defect:s.defect, rate: s.input > 0 ? Number((s.defect / s.input * 100).toFixed(2)) : 0 };
+            const label = daily ? (month ? `${Number(k.slice(8, 10))}일` : `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}`)
+                : (range ? `${k.slice(2, 4)}.${k.slice(5, 7)}` : `${Number(k.slice(5, 7))}월`);
+            return { key:k, label, input:s.input, defect:s.defect, rate: s.input > 0 ? Number((s.defect / s.input * 100).toFixed(2)) : 0 };
         });
         el.innerHTML = `<div class="card" style="padding:12px 16px;margin-bottom:16px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
-                <h4 style="margin:0;font-size:1rem;">${month ? `${_selYear()}년 ${Number(month)}월 일별` : `${_selYear()}년 월별`} 불량 추이</h4>
-                <span style="font-size:.74rem;color:var(--text-muted);">${month ? '도장·레이져 검사 기록 기준 (손으로 등록한 월 실적은 제외)' : '월을 선택하면 일별로 보여 줍니다.'}</span>
+                <h4 style="margin:0;font-size:1rem;">${range ? `${range.from} ~ ${range.to} ${daily ? '일별' : '월별'}` : month ? `${_selYear()}년 ${Number(month)}월 일별` : `${_selYear()}년 월별`} 불량 추이</h4>
+                <span style="font-size:.74rem;color:var(--text-muted);">${daily ? '도장·레이져 검사 기록 기준 (손으로 등록한 월 실적은 제외)' : range ? `기간이 ${DAILY_MAX_DAYS}일 이하면 일별로 보여 줍니다.` : '월을 선택하면 일별로 보여 줍니다.'}</span>
             </div>
             <div style="position:relative;height:230px;">${points.length ? '<canvas id="qperfTrendChart"></canvas>' : '<div style="height:100%;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:.82rem;">표시할 실적이 없습니다.</div>'}</div>
         </div>`;
@@ -42337,41 +42441,76 @@ var QualityPerformanceModule = (function() {
         ({ pareto:_toolPareto, heat:_toolHeat, control:_toolControl, change:_toolChange, layer:_toolLayer }[_tool] || _toolPareto)(body);
     }
 
-    // 파레토 — 불량유형을 많은 순으로 세우고 누적 점유율 80%까지를 핵심 불량으로 본다
-    function _pareto(rows) {
-        const ranked = _defectTypeTotals(rows);
-        const total = ranked.reduce((s, [, n]) => s + n, 0);
+    // 파레토 — 불량유형을 많은 순으로 세우고 누적 점유율 80%까지를 핵심 불량으로 본다.
+    // 사출·도장·레이져 등 구분별로 나눠 보며, 같은 이름도 구분이 다르면 따로 센다.
+    let _paretoCat = null; // null이면 전체 구분
+    function setParetoCat(k) { _paretoCat = k === 'all' ? null : k === 'none' ? '' : k; _renderTools(); }
+    function _catItems(rows) {
+        const catOf = _catByName();
+        const map = {};
+        const put = (cat, type, n) => {
+            const key = cat + '|' + type;
+            (map[key] || (map[key] = { cat: _defectCat(cat).k, type, qty: 0 })).qty += Number(n) || 0;
+        };
+        rows.forEach(r => {
+            if (r.defectsByCat) Object.entries(r.defectsByCat).forEach(([cat, types]) => Object.entries(types).forEach(([t, n]) => put(cat, t, n)));
+            else _rowTypes(r).forEach(([t, n]) => put(catOf(t), t, n));
+        });
+        return Object.values(map).filter(x => x.qty > 0);
+    }
+    function _pareto(items) {
+        const ranked = items.slice().sort((a, b) => b.qty - a.qty);
+        const total = ranked.reduce((s, x) => s + x.qty, 0);
         let sum = 0;
-        return ranked.map(([type, qty]) => {
+        return ranked.map(x => {
             const vital = sum / total < 0.8;
-            sum += qty;
-            return { type, qty, share: qty / total * 100, cum: sum / total * 100, vital };
+            sum += x.qty;
+            return { ...x, share: x.qty / total * 100, cum: sum / total * 100, vital };
         });
     }
     function _toolPareto(el) {
-        const list = _pareto(_applyFilter(_baseRows(), true));
-        if (!list.length) { el.innerHTML = _toolEmpty('불량 내역이 없습니다.'); return; }
+        const items = _catItems(_applyFilter(_baseRows(), true));
+        if (!items.length) { el.innerHTML = _toolEmpty('불량 내역이 없습니다.'); return; }
+        const grand = items.reduce((s, x) => s + x.qty, 0);
+        const groups = DEFECT_CATS.map(c => {
+            const own = items.filter(x => x.cat === c.k);
+            return { ...c, items: own, qty: own.reduce((s, x) => s + x.qty, 0) };
+        }).filter(g => g.qty > 0);
+        const selected = groups.find(g => g.k === _paretoCat);
+        const list = _pareto(selected ? selected.items : items);
         const vital = list.filter(x => x.vital);
-        el.innerHTML = `${_toolNote(`전체 ${list.length}종 중 <strong style="color:var(--accent-red);">${vital.length}종</strong>(${vital.map(x => _esc(x.type)).join(', ')})이 불량의 <strong>${vital[vital.length - 1].cum.toFixed(1)}%</strong>를 차지합니다. 막대나 표의 행을 누르면 그 불량만 봅니다.`)}
-            <div style="position:relative;height:260px;margin-bottom:10px;"><canvas id="qperfPareto"></canvas></div>
-            ${_toolTable(['순위', '불량유형', '불량수', '점유율', '누적'], list.map((x, i) => `<tr style="cursor:pointer;" onclick="QualityPerformanceModule.drill('${_esc(_js(x.type))}')">
+        const dup = new Set(items.map(x => x.type).filter((t, i, all) => all.indexOf(t) !== i));
+        const name = x => !selected && dup.has(x.type) ? `${x.type} (${_defectCat(x.cat).label})` : x.type;
+
+        const catButton = (key, label, qty, color, on) => `<button class="btn btn-sm btn-outline" onclick="QualityPerformanceModule.setParetoCat('${key}')" style="white-space:nowrap;border-color:${color};${on ? `background:${color};color:#fff;` : `color:${color};`}">${label} ${_fmt(qty)}${key === 'all' ? '' : ` (${(qty / grand * 100).toFixed(1)}%)`}</button>`;
+        const buttons = `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">${catButton('all', '전체', grand, '#334155', !selected)}${groups.map(g => catButton(g.k || 'none', g.label, g.qty, g.color, selected === g)).join('')}</div>`;
+
+        // 구분별 순위표를 나란히
+        const table = g => `<div style="min-width:0;max-width:100%;">
+            <div style="font-size:.84rem;font-weight:800;color:${g.color};margin-bottom:6px;border-bottom:2px solid ${g.color};padding-bottom:3px;">${g.label} 불량 ${_fmt(g.qty)} <span style="font-weight:500;font-size:.74rem;">(전체의 ${(g.qty / grand * 100).toFixed(1)}%)</span></div>
+            ${_toolTable(['순위', '불량유형', '불량수', '구분 내 점유율', '누적'], _pareto(g.items).map((x, i) => `<tr style="cursor:pointer;" onclick="QualityPerformanceModule.drill('${_esc(_js(x.type))}')">
                 <td style="text-align:center;font-weight:800;color:${x.vital ? 'var(--accent-red)' : 'var(--text-muted)'};">${i + 1}</td>
                 <td style="white-space:nowrap;font-weight:${x.vital ? 800 : 500};">${_esc(x.type)}</td>
                 <td style="text-align:right;white-space:nowrap;">${_fmt(x.qty)}</td>
                 <td style="text-align:right;white-space:nowrap;">${x.share.toFixed(1)}%</td>
-                <td style="text-align:right;white-space:nowrap;">${x.cum.toFixed(1)}%</td></tr>`).join(''))}`;
+                <td style="text-align:right;white-space:nowrap;">${x.cum.toFixed(1)}%</td></tr>`).join(''))}
+        </div>`;
+        el.innerHTML = `${buttons}${_toolNote(`${selected ? selected.label + ' 불량' : '전체'} ${list.length}종 중 <strong style="color:var(--accent-red);">${vital.length}종</strong>(${vital.map(x => _esc(name(x))).join(', ')})이 <strong>${vital[vital.length - 1].cum.toFixed(1)}%</strong>를 차지합니다. 막대 색은 불량 구분이며, 막대나 표의 행을 누르면 그 불량만 봅니다.`)}
+            <div style="position:relative;height:260px;margin-bottom:12px;"><canvas id="qperfPareto"></canvas></div>
+            <div style="display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;">${(selected ? [selected] : groups).map(table).join('')}</div>`;
         const canvas = document.getElementById('qperfPareto');
         if (!canvas || typeof Chart === 'undefined') return;
         const top = list.slice(0, 15);
         _toolChart = new Chart(canvas, {
             type:'bar',
-            data: { labels: top.map(x => x.type), datasets: [
-                { type:'bar', label:'불량수', data: top.map(x => x.qty), backgroundColor: top.map(x => x.vital ? 'rgba(220,38,38,0.75)' : 'rgba(100,116,139,0.45)'), borderRadius:3, yAxisID:'y', order:2 },
-                { type:'line', label:'누적 점유율(%)', data: top.map(x => Number(x.cum.toFixed(1))), borderColor:'#2563eb', backgroundColor:'#2563eb', borderWidth:2, pointRadius:3, yAxisID:'y1', order:1 }
+            data: { labels: top.map(name), datasets: [
+                { type:'bar', label:'불량수', data: top.map(x => x.qty), backgroundColor: top.map(x => _defectCat(x.cat).color), borderRadius:3, yAxisID:'y', order:2 },
+                { type:'line', label:'누적 점유율(%)', data: top.map(x => Number(x.cum.toFixed(1))), borderColor:'#dc2626', backgroundColor:'#dc2626', borderWidth:2, pointRadius:3, yAxisID:'y1', order:1 }
             ] },
             options: { responsive:true, maintainAspectRatio:false,
                 onClick: (ev, hit) => { if (hit.length) drill(top[hit[0].index].type); },
-                plugins: { legend: { labels:{ boxWidth:10, font:{ size:11 } } } },
+                plugins: { legend: { display:false },
+                    tooltip: { callbacks: { title: ctx => { const x = top[ctx[0].dataIndex]; return `${x.type} · ${_defectCat(x.cat).label} 불량`; } } } },
                 scales: { x:{ grid:{ display:false }, ticks:{ font:{ size:10 } } }, y:{ beginAtZero:true },
                     y1:{ position:'right', min:0, max:100, grid:{ drawOnChartArea:false }, ticks:{ callback: v => v + '%' } } } }
         });
@@ -42425,18 +42564,18 @@ var QualityPerformanceModule = (function() {
     }
     function _weekStart(date) { return _addDays(date, -((new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7)); }
     function _toolControl(el) {
-        const month = _selMonth();
+        const daily = _isDailyView();
         const rows = _applyFilter(_periodRows(true).filter(r => r._auto));
         const map = {};
-        rows.forEach(r => { const k = month ? r.date : _weekStart(r.date); (map[k] || (map[k] = [])).push(r); });
+        rows.forEach(r => { const k = daily ? r.date : _weekStart(r.date); (map[k] || (map[k] = [])).push(r); });
         const raw = Object.keys(map).sort().map(k => {
             const s = _sum(map[k]);
-            return { key:k, label: `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}${month ? '' : ' 주'}`, input:s.input, defect:s.defect };
+            return { key:k, label: `${Number(k.slice(5, 7))}/${Number(k.slice(8, 10))}${daily ? '' : ' 주'}`, input:s.input, defect:s.defect };
         }).filter(p => p.input > 0);
-        if (raw.length < 8) { el.innerHTML = _toolEmpty(`관리한계선을 계산하려면 ${month ? '검사한 날이' : '검사한 주가'} 8개 이상 필요합니다. (현재 ${raw.length}개)${month ? ' 월을 「전체」로 두면 주 단위로 볼 수 있습니다.' : ''}`); return; }
+        if (raw.length < 8) { el.innerHTML = _toolEmpty(`관리한계선을 계산하려면 ${daily ? '검사한 날이' : '검사한 주가'} 8개 이상 필요합니다. (현재 ${raw.length}개)${daily ? ' 기간을 넓히거나 월을 「전체」로 두세요.' : ''}`); return; }
         const { mean, points } = _controlLimits(raw);
         const out = points.filter(p => p.out);
-        el.innerHTML = `${_toolNote(`${month ? '일별' : '주별'} 불량률 · 평균 ${(mean * 100).toFixed(2)}% · 빨간 점선(관리상한)을 넘으면 평소 흔들림을 벗어난 <strong>이상 급증</strong>입니다.`)}
+        el.innerHTML = `${_toolNote(`${daily ? '일별' : '주별'} 불량률 · 평균 ${(mean * 100).toFixed(2)}% · 빨간 점선(관리상한)을 넘으면 평소 흔들림을 벗어난 <strong>이상 급증</strong>입니다.`)}
             <div style="font-size:.84rem;margin-bottom:8px;">${out.length
                 ? `<strong style="color:var(--accent-red);">이상 급증 ${out.length}건:</strong> ${out.map(p => `${p.label} ${(p.rate * 100).toFixed(2)}%`).join(' · ')}`
                 : '<strong style="color:var(--accent-green);">관리상한을 넘은 구간이 없습니다.</strong>'}</div>
@@ -42475,23 +42614,34 @@ var QualityPerformanceModule = (function() {
         }).filter(x => x.cur.input >= MIN_QTY && x.prev.input >= MIN_QTY);
     }
     function _toolChange(el) {
-        const month = Number(_selMonth());
-        if (!month) { el.innerHTML = _toolEmpty('위에서 월을 선택하면 전월과 비교합니다.'); return; }
-        const year = _selYear();
-        const py = month === 1 ? year - 1 : year, pm = month === 1 ? 12 : month - 1;
+        const month = Number(_selMonth()), range = _range();
+        if (!month && !range) { el.innerHTML = _toolEmpty('위에서 월을 선택하면 전월과, 기간을 넣으면 직전 같은 길이의 기간과 비교합니다.'); return; }
         const cat = document.getElementById('qperfCategory')?.value || '';
-        const prevRows = _applyFilter(_dataFor(py, pm).filter(r => !cat || r.category === cat));
-        const list = _monthChange(_filtered(), prevRows);
+        let source, prevName, curName, title;
+        if (range) {
+            const days = _dayDiff(range.from, range.to) + 1;
+            const prev = { from: _addDays(range.from, -days), to: _addDays(range.from, -1) };
+            source = _rangeRows(prev, false);
+            prevName = '이전 기간'; curName = '선택 기간';
+            title = `${prev.from} ~ ${prev.to} → ${range.from} ~ ${range.to} (${days}일씩)`;
+        } else {
+            const year = _selYear();
+            const py = month === 1 ? year - 1 : year, pm = month === 1 ? 12 : month - 1;
+            source = _dataFor(py, pm);
+            prevName = `${pm}월`; curName = `${month}월`;
+            title = `${py}년 ${pm}월 → ${year}년 ${month}월`;
+        }
+        const list = _monthChange(_filtered(), _applyFilter(source.filter(r => !cat || r.category === cat)));
         const table = (title, color, items) => `<div style="min-width:0;max-width:100%;">
             <div style="font-size:.84rem;font-weight:800;color:${color};margin-bottom:6px;">${title}</div>
-            ${_toolTable(['품명', `${pm}월`, `${month}월`, '증감', `${month}월 검사수량`], items.length ? items.map(x => `<tr>
+            ${_toolTable(['품명', prevName, curName, '증감', `${curName} 검사수량`], items.length ? items.map(x => `<tr>
                 <td style="white-space:nowrap;font-weight:700;">${_esc(x.key)}</td>
                 <td style="text-align:right;white-space:nowrap;">${_rate(x.prev.defect, x.prev.input)}</td>
                 <td style="text-align:right;white-space:nowrap;">${_rate(x.cur.defect, x.cur.input)}</td>
                 <td style="text-align:right;white-space:nowrap;font-weight:800;color:${color};">${x.diff > 0 ? '▲' : '▼'} ${Math.abs(x.diff * 100).toFixed(2)}%p</td>
                 <td style="text-align:right;white-space:nowrap;">${_fmt(x.cur.input)}</td></tr>`).join('') : '<tr><td colspan="5" style="text-align:center;padding:16px;color:var(--text-muted);">해당 품명이 없습니다.</td></tr>')}
         </div>`;
-        el.innerHTML = `${_toolNote(`${py}년 ${pm}월 → ${year}년 ${month}월 불량률 변화. 두 달 모두 검사수량 ${MIN_QTY}개 이상인 품명만 비교합니다.`)}
+        el.innerHTML = `${_toolNote(`${title} 불량률 변화. 두 기간 모두 검사수량 ${MIN_QTY}개 이상인 품명만 비교합니다.`)}
             <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start;">
                 ${table('나빠진 품명', 'var(--accent-red)', list.filter(x => x.diff > 1e-9).sort((a, b) => b.diff - a.diff).slice(0, CHANGE_TOP))}
                 ${table('좋아진 품명', 'var(--accent-green)', list.filter(x => x.diff < -1e-9).sort((a, b) => a.diff - b.diff).slice(0, CHANGE_TOP))}
@@ -42519,10 +42669,11 @@ var QualityPerformanceModule = (function() {
     const NO_VALUE = '(기록 없음)';
     const LAYER_TOP = 20;
     function _layerRows(layer) {
-        const year = _selYear(), month = _selMonth();
+        const year = _selYear(), month = _selMonth(), range = _range();
         const cat = document.getElementById('qperfCategory')?.value || '';
         if (cat && cat !== 'process') return [];
-        let rows = _autoProcessRows(year, false, a => { const v = layer.of(a); return v === null ? null : v || NO_VALUE; });
+        const strat = a => { const v = layer.of(a); return v === null ? null : v || NO_VALUE; };
+        let rows = range ? _rangeRows(range, false, strat) : _autoProcessRows(year, false, strat);
         if (month) rows = rows.filter(r => Number(r.month) === Number(month));
         return _applyFilter(rows);
     }
@@ -42668,6 +42819,7 @@ var QualityPerformanceModule = (function() {
         const lineName = { '': '전체 라인', A: '도장-A', B: '도장-B', laser: '레이져 전체' }[_flt.line] || _flt.line;
         ImprovementActivityModule.openQualityFromAnalysis({
             source: 'analysis', year: _selYear(), month: Number(_selMonth()) || '',
+            periodText: _range() ? `${_range().from} ~ ${_range().to}` : '',
             line: lineName, lineKey: _flt.line, car: _flt.car, part, defectType: _flt.type,
             qty: s.defect, input: s.input, ppm: s.ppm, share: total.defect > 0 ? s.defect / total.defect * 100 : 0
         });
@@ -43573,7 +43725,7 @@ var QualityPerformanceModule = (function() {
     function exportData() { const rows = _filtered().map(r => [r.year,r.month,_catLabel(r.category),r.process||'',r.line||'',r.partName||'',r.defectType||'',r.partner||'',r.inputQty||0,r.defectQty||0,r.reworkQty||0,r.rootCause||'',r.correctiveAction||'',r.effectiveness||'',r.actionStatus||'']); Storage.exportToCSV(['년도','월','구분','공정','라인','품목','불량유형','고객/외주처','대상수량','불량수','재작업수','근본원인','개선대책','유효성평가','상태'], rows, '품질실적'); }
     function _esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function _js(s) { return String(s ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
-    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst, renderDefectAnalysisInto, setFilter, resetFilter, setFocusSort, openImprovement, getEffect, isEffectDataReady, setTool, setHeatCol, setLayer, drill };
+    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst, renderDefectAnalysisInto, setFilter, resetFilter, setFocusSort, openImprovement, getEffect, isEffectDataReady, setTool, setHeatCol, setLayer, drill, setPeriod, setRange, setParetoCat };
 })();
 
 /**

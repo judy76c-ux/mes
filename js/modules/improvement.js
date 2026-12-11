@@ -224,9 +224,9 @@ var ImprovementActivityModule = (function() {
     }
 
     // ── 품질개선 활동: 품질 실적 라인별 WORST 연계 ─────────────────────────
-    function _period(ref) { return ref ? `${ref.year}년 ${ref.month ? ref.month + '월' : '연간'}` : ''; }
+    function _period(ref) { return ref ? ref.periodText || `${ref.year}년 ${ref.month ? ref.month + '월' : '연간'}` : ''; }
     function _qualityRefKey(ref) {
-        return [ref.year || '', ref.month || '', ref.line || '', ref.defectType || '', ref.part || ''].join('|');
+        return [ref.year || '', ref.month || '', ref.line || '', ref.defectType || '', ref.part || ''].concat(ref.periodText ? [ref.periodText] : []).join('|');
     }
     /** WORST 항목에 연결된 품질개선 활동 (같은 년·월·라인·불량유형) */
     function findQualityActivity(ref) {
