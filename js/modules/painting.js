@@ -4595,7 +4595,8 @@ const PaintingWorkModule = (function() {
         opts = opts || {};
         var wip = [];
         if (typeof LaserWipModule !== 'undefined' && typeof LaserWipModule.getWipLotDetail === 'function') {
-            wip = (LaserWipModule.getWipLotDetail(carModel, partName) || [])
+            // 컬러를 넘겨 다른 컬러(예: WHITE 작업에 BK+CLEAR 재공품)의 LOT이 섞이지 않게 한다.
+            wip = (LaserWipModule.getWipLotDetail(carModel, partName, opts.color || '') || [])
                 .map(function(l) {
                     var row = {
                         lotNo: l.lotNo || '-',
@@ -5097,7 +5098,7 @@ const PaintingWorkModule = (function() {
         var isLaserWip = (document.getElementById('addPwIsLaserWip') || {}).value === '1';
         var allLots;
         if (isLaserWip) {
-            allLots = getLaserWipLots(cm, pn);
+            allLots = getLaserWipLots(cm, pn, { color: planColor });
         } else if (injPartName) {
             allLots = getInjectionLotsByInjPart(injPartName, planColor, cm, planDate);
         } else {
@@ -7097,7 +7098,9 @@ const PaintingWorkModule = (function() {
             }
         } catch (eRwConf) { /* 무시 */ }
         if (isLaserWipProduct) {
-            var wipLots = getLaserWipLots(carModel, partName);
+            var wipLots = getLaserWipLots(carModel, partName, {
+                color: ((document.getElementById('addPwColorHidden') || document.getElementById('editPwColor') || {}).value || '').trim()
+            });
             if (wipLots.some(function (l) {
                 return l.lotNo === lot || _lotOptionKey(l) === lot;
             })) return true;
@@ -7697,9 +7700,10 @@ const PaintingWorkModule = (function() {
         saveNew();   // 정산 표시가 붙은 상태로 재시도 → 이번엔 통과
     }
 
-    function _siteReturnSectionHtml(isLaserWipProduct, carModel, partName) {
+    function _siteReturnSectionHtml(isLaserWipProduct, carModel, partName, workId, workColor) {
+        var laserWipHtml = '';
         if (isLaserWipProduct) {
-            var wipLots = getLaserWipLots(carModel, partName);
+            var wipLots = getLaserWipLots(carModel, partName, { color: workColor || '' });
             var wipRowsHtml = wipLots.length
                 ? wipLots.map(function (l) {
                     return '<div style="display:flex;justify-content:space-between;gap:10px;padding:4px 2px;' +
@@ -7711,7 +7715,7 @@ const PaintingWorkModule = (function() {
                         '</div>';
                 }).join('')
                 : '<div style="font-size:0.8rem;color:var(--text-muted);">현재 재공품 잔량이 없습니다.</div>';
-            return '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed rgba(220,38,38,0.3);">' +
+            laserWipHtml = '<div style="margin-top:12px;padding-top:12px;border-top:1px dashed rgba(220,38,38,0.3);">' +
                 '<div style="font-size:0.82rem;font-weight:700;color:#7c2d12;margin-bottom:6px;">' +
                 '<span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;margin-right:4px;">bolt</span>' +
                 '레이져 후 재공품 — 별도 반납 불필요' +
@@ -7724,12 +7728,15 @@ const PaintingWorkModule = (function() {
                 '<div style="background:var(--bg-secondary);border-radius:8px;padding:8px 10px;">' + wipRowsHtml + '</div>' +
                 '</div>';
         }
-        return '<div id="pwSiteReturnSection" style="margin-top:12px;padding-top:12px;border-top:1px dashed rgba(220,38,38,0.3);">' +
+        // 재공품 제품이라도 사출창고에서 현장 입고된 LOT이 남았으면 반납할 수 있어야 하므로
+        // 재공품 안내 아래에 반납 섹션을 함께 둔다(남은 자재가 없으면 "반납할 자재가 없습니다"만 표시).
+        return laserWipHtml + '<div id="pwSiteReturnSection" data-work-id="' + _pwEsc(workId || '') + '" style="margin-top:12px;padding-top:12px;border-top:1px dashed rgba(220,38,38,0.3);">' +
             '<div style="font-size:0.82rem;font-weight:700;color:#7c2d12;margin-bottom:6px;">' +
             '<span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;margin-right:4px;">undo</span>' +
             '남은 사출 소재 — 사출창고로 반납' +
             '</div>' +
             '<div id="pwSiteReturnLotRows" style="font-size:0.82rem;color:var(--text-muted);">위 사출 LOT 목록에서 LOT을 선택하면 이 작업 기준 잔량이 표시됩니다.</div>' +
+            '<input type="text" class="form-input" id="pwSiteReturnReason" placeholder="반납 사유 (예: 계획 축소로 반납)" style="margin-top:8px;font-size:0.82rem;">' +
             '<button type="button" class="btn btn-sm btn-outline" style="margin-top:8px;" onclick="PaintingWorkModule.processSiteReturn()">' +
             '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">undo</span> 반납 처리' +
             '</button>' +
@@ -7782,11 +7789,14 @@ const PaintingWorkModule = (function() {
         });
 
         var maps = _computeSiteInboundLotMaps({
-            line: _currentLine,
+            line: ((document.getElementById('addPwLineHidden') || document.getElementById('editPwLineHidden') || {}).value || '').trim() || _currentLine,
             carModel: carModel,
             partName: productPart || injPartName,
             color: workColor,
             date: workDate,
+            // 수정 화면: 이 실적의 기존 저장분을 형제 실적으로 중복 집계하지 않도록 자기 id를 넘긴다.
+            id: _workViewId || ((document.getElementById('pwSiteReturnSection') || {}).getAttribute
+                ? document.getElementById('pwSiteReturnSection').getAttribute('data-work-id') : '') || undefined,
             lots: liveLots
         });
         var candidates = [];
@@ -7842,12 +7852,13 @@ const PaintingWorkModule = (function() {
         }
         var reasonEl = document.getElementById('addPwPlanReason') || document.getElementById('editPwPlanReason');
         var reasonDetailEl = document.getElementById('addPwPlanReasonDetail') || document.getElementById('editPwPlanReasonDetail');
+        var ownReasonEl = document.getElementById('pwSiteReturnReason');
+        var ownReason = ((ownReasonEl || {}).value || '').trim();
         var reason = ((reasonEl || {}).value || '').trim();
         var reasonDetail = ((reasonDetailEl || {}).value || '').trim();
-        if (!reason || !reasonDetail) {
-            UIUtils.toast('반납 처리 전에 위 계획 미달 사유를 먼저 입력해 주세요.', 'warning');
-            if (reasonEl && !reason) reasonEl.focus();
-            else if (reasonDetailEl) reasonDetailEl.focus();
+        if (!ownReason && !(reason && reasonDetail)) {
+            UIUtils.toast('반납 사유를 입력해 주세요.', 'warning');
+            if (ownReasonEl) ownReasonEl.focus();
             return;
         }
         if (typeof PaintingInputModule === 'undefined' || !PaintingInputModule.createSiteReturn) {
@@ -7864,22 +7875,27 @@ const PaintingWorkModule = (function() {
         var injColorForReturn = (_collectLots().find(function (l) { return l.color; }) || {}).color || '';
 
         try {
+            var _retSection = document.getElementById('pwSiteReturnSection');
+            var _retWorkId = _workViewId || (_retSection && _retSection.getAttribute('data-work-id')) || '';
+            var _retLine = ((document.getElementById('addPwLineHidden') || document.getElementById('editPwLineHidden') || {}).value || '').trim() || _currentLine;
             await PaintingInputModule.createSiteReturn({
-                line: _currentLine,
+                line: _retLine,
                 carModel: carModel,
                 partName: injPartName,
                 color: injColorForReturn,
                 lots: lots,
-                reason: reason + ' · ' + reasonDetail,
+                reason: ownReason || (reason + ' · ' + reasonDetail),
                 returnedBy: (typeof AuthModule !== 'undefined' && AuthModule.getCurrentUser) ? (AuthModule.getCurrentUser() || {}).displayName || '' : '',
                 // _workViewId — 이 반납 섹션이 열려 있는 실적(수정/보기 화면)의 id. 이걸 안 넘기면
                 // 반납이 어느 실적 몫인지 refWorkId로 확정되지 않아, 투입 LOT과 다른 LOT을 반납했을 때
                 // 유실/반납 열 계산이 LOT 매칭에만 의존하게 되고 어긋나면 '유실'로 잘못 잡힌다.
-                workId: _workViewId || undefined
+                workId: _retWorkId || undefined
             });
             setStatus('✓ 반납 처리 완료 (' + UIUtils.formatNumber(totalQty) + ' EA) — 사출창고 물류담당자 확인 대기 중', '#16a34a');
             UIUtils.toast('반납 처리되었습니다. 사출창고 물류담당자 확인을 기다려 주세요.', 'success');
             _renderSiteReturnRows();
+            // ①번 미반영 표에도 반납분이 바로 반영되게 다시 계산
+            try { _updateLotSummary(); } catch (eSum) { /* 표 갱신 실패는 무시 */ }
         } catch (e) {
             console.error('[PaintingWorkModule] 반납 처리 실패:', e);
             setStatus('반납 처리 실패: ' + (e && e.message ? e.message : e), '#dc2626');
@@ -8058,9 +8074,13 @@ const PaintingWorkModule = (function() {
         // 예) 도장-A → 레이져 → 도장-B : 도장-A 실적 입력 시 false, 도장-B 실적 입력 시 true
         // ※ effectiveLine 을 먼저 확정해야 함 (뒤에 두면 var 호이스팅으로 '' → startsWith('') 항상 true)
         var _prods4Laser = Storage.getAll(DB.STORES.PRODUCTS) || [];
-        var _prod4Laser = _prods4Laser.find(function(mp) {
+        var _prod4LaserCands = _prods4Laser.filter(function(mp) {
             return mp.carModel === carModel && mp.partName === partName;
         });
+        // 컬러별로 공정이 다를 수 있으므로 같은 컬러 제품을 우선한다.
+        var _prod4Laser = (color && _prod4LaserCands.find(function(mp) {
+            return String(mp.color || '').trim().toLowerCase() === String(color).trim().toLowerCase();
+        })) || _prod4LaserCands[0];
         var isLaserWipProduct = (function() {
             if (!_prod4Laser) return false;
             var lineLow = String(effectiveLine || '').toLowerCase().replace(/\s+/g, '');
@@ -8463,9 +8483,10 @@ const PaintingWorkModule = (function() {
               '</label>' +
               '</div>' +
               _buildNotifySelectorHtml('plan', '메시지를 받을 담당자를 여러 명 선택하세요. 역할별로 묶어서 표시합니다.') +
-              _siteReturnSectionHtml(isLaserWipProduct, carModel, partName) +
               '</div>'
             : '';
+        // 반납은 계획 미달 여부와 무관하게 항상 쓸 수 있도록 별도 영역으로 둔다.
+        var siteReturnHtml = _siteReturnSectionHtml(isLaserWipProduct, carModel, partName, '', color);
 
         // ⑦ 비고
         var noteHtml =
@@ -8531,7 +8552,7 @@ const PaintingWorkModule = (function() {
             '<input type="hidden" id="addPwIsLaserWip"       value="' + (isLaserWipProduct ? '1' : '0') + '">';
 
         UIUtils.showModal('도장 작업 실적 등록',
-            bannerHtml + hiddenHtml + qtyRowHtml + timeRowHtml + reasonHtml + lotSectionHtml + planQtyReasonHtml + noteHtml,
+            bannerHtml + hiddenHtml + qtyRowHtml + timeRowHtml + reasonHtml + lotSectionHtml + siteReturnHtml + planQtyReasonHtml + noteHtml,
             '<button class="btn btn-secondary" onclick="UIUtils.closeModal()">취소</button>' +
             '<button class="btn btn-primary" onclick="PaintingWorkModule.saveNew()">' +
             '<span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">save</span> 등록</button>',
@@ -8938,7 +8959,7 @@ const PaintingWorkModule = (function() {
 
         var _isLaserWipSave = (document.getElementById('addPwIsLaserWip') || {}).value === '1';
         var allLots = _isLaserWipSave
-            ? getLaserWipLots(cm, pn)
+            ? getLaserWipLots(cm, pn, { color: _saveColor })
             : (injPartName ? getInjectionLotsByInjPart(injPartName, _saveColor, cm) : getInjectionLots(cm, pn));
         var injPartSeen = {};
         var injPartNames = [];
@@ -9278,10 +9299,16 @@ const PaintingWorkModule = (function() {
             var carModel = String((d && d.carModel) || '').trim();
             if (!line || !partName) return false;
             var products = Storage.getAll(DB.STORES.PRODUCTS) || [];
-            var prod = products.find(function (p) {
+            var workColor = String((d && d.color) || '').trim().toLowerCase();
+            var prodCands = products.filter(function (p) {
                 if (String(p.partName || '').trim() !== partName) return false;
                 return !carModel || !p.carModel || String(p.carModel).trim() === carModel;
             });
+            // 같은 품명이라도 컬러별로 공정이 다르다(예: BK+CLEAR는 레이저 경유, WHITE는 아님).
+            // 작업 컬러와 일치하는 제품을 우선 사용한다.
+            var prod = (workColor && prodCands.find(function (p) {
+                return String(p.color || '').trim().toLowerCase() === workColor;
+            })) || prodCands[0];
             if (!prod) return false;
             var seenLaser = false;
             for (var i = 1; i <= 4; i++) {
@@ -11805,6 +11832,11 @@ const PaintingWorkModule = (function() {
             '</div></div>' +
             '</div>' +
 
+            // 투입 < 현장입고면 남은 사출 소재를 반납할 수 있어야 한다(계획 미달 여부와 무관).
+            _siteReturnSectionHtml((function () {
+                try { return typeof _isLaserWipWork === 'function' && !!_isLaserWipWork(d); } catch (e) { return false; }
+            })(), d.carModel, d.partName, d.id, d.color) +
+
             editPlanReasonHtml +
             editQtyDiffHtml +
 
@@ -11928,6 +11960,10 @@ const PaintingWorkModule = (function() {
               _buildNotifySelectorHtml('editPlan', '계획 미달 통보를 받을 담당자를 여러 명 선택하세요.', d.planManagerRecipients) +
               '</div>'
             : '';
+        // 수정 화면에서도 투입 < 현장입고면 계획 미달 여부와 무관하게 반납할 수 있어야 한다.
+        const editSiteReturnHtml = _siteReturnSectionHtml((function () {
+            try { return typeof _isLaserWipWork === 'function' && !!_isLaserWipWork(d); } catch (e) { return false; }
+        })(), d.carModel, d.partName, d.id, d.color);
         const editQtyDiffHtml =
             '<div id="qtyDiffWarning" style="display:' + (editQtyDiffVisible ? 'block' : 'none') + ';margin-bottom:12px;background:rgba(239,68,68,0.07);border:1px solid rgba(239,68,68,0.45);border-radius:8px;padding:12px;">' +
             '<div style="font-size:0.82rem;color:#dc2626;font-weight:700;margin-bottom:10px;">' +
@@ -12010,6 +12046,7 @@ const PaintingWorkModule = (function() {
             '<span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">add</span> LOT 추가</button>' +
             '</div></div>' +
             '</div>' +
+            editSiteReturnHtml +
             editPlanReasonHtml +
             editQtyDiffHtml +
 

@@ -7010,6 +7010,38 @@ var LaserStandbyModule = (function() {
         return `${carModel || ''}||${partName || ''}||${color || ''}`;
     }
 
+    // 표시용 컬러. 2도(도장-A → 레이저 → 도장-B) 제품은 레이저 대기까지 1도 컬러(BK)로만 보여 주고,
+    // CLEAR는 도장-B 이후 완제품에서 BK+CLEAR가 된다. 저장·집계 키(_itemKey)는 마스터 컬러 그대로 둔다.
+    function _standbyDisplayColor(carModel, partName, color) {
+        const c = String(color == null ? '' : color).trim();
+        if (!c || c === '-' || c.indexOf('+') < 0) return c;
+        const car = String(carModel || '').trim();
+        const part = String(partName || '').trim();
+        const products = (Storage.getAll(DB.STORES.PRODUCTS) || []).filter(function(p) {
+            return String(p.carModel || '').trim() === car && String(p.partName || '').trim() === part;
+        });
+        const prod = products.find(function(p) { return String(p.color || '').trim() === c; });
+        if (!prod) return c;
+        // 레이저 앞뒤에 도장 공정이 모두 있으면 2도 제품(도장-A→레이저→도장-B, 도장-B→레이저→도장-B 모두)
+        const isDual = function(p) {
+            const seq = [1, 2, 3, 4].map(function(i) {
+                return String(p['process' + i] || '').toLowerCase().replace(/\s+/g, '');
+            }).filter(Boolean);
+            const iL = seq.findIndex(function(v) { return v.indexOf('레이') > -1 || v.indexOf('laser') > -1; });
+            if (iL < 0) return false;
+            const isPaint = function(v) { return /^도장.?[ab]$/.test(v); };
+            return seq.slice(0, iL).some(isPaint) && seq.slice(iL + 1).some(isPaint);
+        };
+        if (!isDual(prod)) return c;
+        const stage = c.split('+')[0].trim();
+        if (!stage) return c;
+        // 같은 품명에 단독 1도 컬러 제품이 따로 있으면 구분이 사라지므로 마스터 컬러 유지
+        const clash = products.some(function(p) {
+            return p !== prod && !isDual(p) && String(p.color || '').trim() === stage;
+        });
+        return clash ? c : stage;
+    }
+
     function _normalizeQty(value) {
         const qty = parseInt(String(value || '').replace(/,/g, ''), 10);
         return Number.isFinite(qty) && qty > 0 ? qty : 0;
@@ -9748,7 +9780,7 @@ var LaserStandbyModule = (function() {
             }
             const cm = _escapeHtml(item.carModel || '-');
             const pn = _escapeHtml(item.partName || '-');
-            const cl = _escapeHtml((item.color && item.color !== '-') ? item.color : '-');
+            const cl = _escapeHtml((item.color && item.color !== '-') ? (_standbyDisplayColor(item.carModel, item.partName, item.color) || item.color) : '-');
             const pendingQty = pendingByKey[key] || 0;
             return lines.map(function(ln, li) {
                 const seq = lineSeq++;
@@ -10691,7 +10723,7 @@ var LaserStandbyModule = (function() {
                                 ${item.unmatchedProduct ? `<span title="제품 마스터에 없는 품명입니다. 도장/사출 품명이 그대로 들어온 유령 품목일 수 있습니다." style="margin-left:4px;font-size:0.64rem;font-weight:700;color:var(--accent-red);background:rgba(239,68,68,.10);border:1px solid rgba(239,68,68,.35);border-radius:4px;padding:0 4px;white-space:nowrap;">⚠ 미등록 품명</span>` : ''}
                             </td>
                             <td style="padding:5px 6px;font-size:0.74rem;color:var(--text-muted);border-bottom:1px solid var(--border-color);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-                                ${item.color && item.color !== '-' ? item.color : ''}
+                                ${item.color && item.color !== '-' ? (_standbyDisplayColor(item.carModel, item.partName, item.color) || item.color) : ''}
                             </td>
                             <td style="padding:5px 6px;font-family:monospace;font-size:0.72rem;color:var(--accent-green);border-bottom:1px solid var(--border-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${paintLotText}">
                                 ${paintLotText}
@@ -11958,7 +11990,7 @@ var LaserStandbyModule = (function() {
         });
 
         UIUtils.showModal(
-            `📦 ${carModel} · ${partName}${color && color !== '-' ? ' · ' + color : ''}`,
+            `📦 ${carModel} · ${partName}${color && color !== '-' ? ' · ' + (_standbyDisplayColor(carModel, partName, color) || color) : ''}`,
             `
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:10px 14px;
                         background:var(--bg-secondary);border-radius:8px;font-size:0.85rem;flex-wrap:wrap;">

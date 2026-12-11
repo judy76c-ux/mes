@@ -6926,7 +6926,12 @@ function _num(value) {
     function _isDualCoatLaserProduct(prod) {
         if (!prod) return false;
         const seq = _productProcessSeq(prod);
-        return seq.includes('도장-A') && seq.includes('레이져') && seq.includes('도장-B');
+        // 레이저 앞뒤에 도장 공정이 모두 있으면 2도 제품이다.
+        // 도장-A → 레이저 → 도장-B 뿐 아니라 도장-B → 레이저 → 도장-B(예: P702 PRND Lens)도 포함한다.
+        const iL = seq.indexOf('도장-A') >= 0 || seq.indexOf('도장-B') >= 0 ? seq.indexOf('레이져') : -1;
+        if (iL < 0) return false;
+        const isPaint = function(v) { return v === '도장-A' || v === '도장-B'; };
+        return seq.slice(0, iL).some(isPaint) && seq.slice(iL + 1).some(isPaint);
     }
 
     function _resolveWipColorKey(carModel, partName, recordColor) {
@@ -6939,8 +6944,17 @@ function _num(value) {
         const prod = byExact || dual || products[0];
 
         if (_isDualCoatLaserProduct(prod) && prod.color) {
-            const canonical = String(prod.color).trim();
-            const aliases = new Set([canonical]);
+            // 2도(도장-A → 레이저 → 도장-B) 제품: 레이저 공정까지는 1도 컬러(BK)로만 관리한다.
+            // CLEAR는 도장-B 작업 이후 완제품에서 마스터 컬러(BK+CLEAR)로 합쳐진다.
+            const master = String(prod.color).trim();
+            const stageColor = master.indexOf('+') >= 0 ? master.split('+')[0].trim() : master;
+            // 같은 품명에 1도 컬러만 가진 별도 제품(예: 단독 BK)이 있으면 섞이지 않게 마스터 컬러를 유지한다.
+            const clash = !!stageColor && products.some(function(p) {
+                return p !== prod && !_isDualCoatLaserProduct(p) && String(p.color || '').trim() === stageColor;
+            });
+            const canonical = (stageColor && !clash) ? stageColor : master;
+            const aliases = new Set([master, canonical]);
+            master.split('+').forEach(function(t) { t = t.trim(); if (t && !clash) aliases.add(t); });
             if (prod.paintColorA) aliases.add(String(prod.paintColorA).trim());
             if (prod.paintColorB) aliases.add(String(prod.paintColorB).trim());
             if (!rc || aliases.has(rc)) return canonical;

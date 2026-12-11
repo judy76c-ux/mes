@@ -75,7 +75,7 @@ var ImprovementActivityModule = (function() {
         const monthRows = _monthRows();
         const sum = _summary(_ofType(state.type));
         container.innerHTML = _renderApplePage(rows, monthRows, sum);
-        if (state.type === 'quality') _renderQualityWorst();
+        if (state.type === 'quality') { _renderQualityWorst(); _renderEffectBoard(); }
         return;
         container.innerHTML = `
             <div class="fade-in-up">
@@ -165,6 +165,7 @@ var ImprovementActivityModule = (function() {
                 </div>
 
                 ${state.type === 'quality' ? `
+                <div id="iaEffectBoard"></div>
                 <div class="card" style="margin-bottom:14px;">
                     <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
                         <div>
@@ -225,7 +226,7 @@ var ImprovementActivityModule = (function() {
     // ── 품질개선 활동: 품질 실적 라인별 WORST 연계 ─────────────────────────
     function _period(ref) { return ref ? `${ref.year}년 ${ref.month ? ref.month + '월' : '연간'}` : ''; }
     function _qualityRefKey(ref) {
-        return [ref.year || '', ref.month || '', ref.line || '', ref.defectType || ''].join('|');
+        return [ref.year || '', ref.month || '', ref.line || '', ref.defectType || '', ref.part || ''].join('|');
     }
     /** WORST 항목에 연결된 품질개선 활동 (같은 년·월·라인·불량유형) */
     function findQualityActivity(ref) {
@@ -298,6 +299,192 @@ var ImprovementActivityModule = (function() {
         });
     }
 
+    /** 품질 실적 분석 화면의 조건(라인·품명·불량유형)으로 품질개선 활동 등록 창을 연다 */
+    function openQualityFromAnalysis(ref) {
+        if (!ref || !ref.line || !ref.defectType) return;
+        const existing = findQualityActivity(ref);
+        if (existing) { openDetail(existing.id); return; }
+        const target = [ref.line, ref.part].filter(Boolean).join(' ');
+        const rate = ref.input > 0 ? (ref.qty / ref.input * 100).toFixed(2) + '%' : '-';
+        openProposalModal('', {
+            activityType: 'quality',
+            qualityRef: ref,
+            category: 'problem',
+            process: ref.line,
+            title: `${target} ${ref.defectType} 불량 개선`,
+            problem: `${_period(ref)} ${target} — ${ref.defectType} ${UIUtils.formatNumber(ref.qty)}건 / 검사수량 ${UIUtils.formatNumber(ref.input)} (불량률 ${rate})`
+        });
+    }
+
+    // ── 개선 효과 (대책 적용일 전후 4주 비교) ─────────────────────────────
+    const EFFECT_LABELS = {
+        noapply:  { label: '적용일 미입력', color: '#64748b' },
+        nobase:   { label: '판정 불가',     color: '#64748b' },
+        watching: { label: '관찰 중',       color: '#2563eb' },
+        hold:     { label: '판정 보류',     color: '#a16207' },
+        good:     { label: '효과 있음',     color: '#047857', next: '표준화한 뒤 완료 처리하세요.' },
+        partial:  { label: '일부 효과',     color: '#c2410c', next: '추가 대책이 필요합니다.' },
+        none:     { label: '효과 없음',     color: '#b91c1c', next: '원인을 다시 분석하세요.' }
+    };
+    const FINAL_EFFECTS = ['good', 'partial', 'none'];
+    let _effectChart = null;
+    function _pct(rate) { return (rate * 100).toFixed(2) + '%'; }
+    function _change(e) {
+        if (e.reduction == null) return '-';
+        const v = Math.abs(e.reduction * 100).toFixed(1) + '%';
+        return e.reduction > 0 ? `${v} 감소` : e.reduction < 0 ? `${v} 증가` : '변화 없음';
+    }
+    function _effectBadge(status) {
+        const m = EFFECT_LABELS[status] || EFFECT_LABELS.noapply;
+        return `<span style="display:inline-flex;padding:3px 10px;border-radius:999px;border:1px solid ${m.color};color:${m.color};font-size:.75rem;font-weight:800;white-space:nowrap;">${m.label}</span>`;
+    }
+    function _canWrite() {
+        return typeof AuthModule === 'undefined' || !AuthModule.canWritePage || AuthModule.canWritePage('improvement-activity');
+    }
+    /** 품질 실적 모듈(지연 로드)과 검사 기록이 준비됐으면 true */
+    async function _ensureEffectEngine() {
+        try {
+            if (typeof QualityPerformanceModule === 'undefined' && typeof Router !== 'undefined' && Router.ensureLazyLoaded) {
+                await Router.ensureLazyLoaded('quality-performance');
+            }
+        } catch (e) { console.warn('[Improvement] 품질 실적 모듈 로드 실패:', e); }
+        return typeof QualityPerformanceModule !== 'undefined' && typeof QualityPerformanceModule.getEffect === 'function'
+            && QualityPerformanceModule.isEffectDataReady();
+    }
+    function _effectOf(r, cache) {
+        return QualityPerformanceModule.getEffect(r.qualityRef, r.applyDate, { closedAt: r.closedAt, cache });
+    }
+    const _NOT_READY = '<div style="color:var(--text-muted);font-size:.85rem;">검사 기록을 아직 불러오는 중입니다. 잠시 후 다시 열어 주세요.</div>';
+
+    async function _renderEffectBoard() {
+        if (!document.getElementById('iaEffectBoard')) return;
+        const ready = await _ensureEffectEngine();
+        const el = document.getElementById('iaEffectBoard');
+        if (!el) return;
+        const wrap = body => `<div class="card" style="margin-bottom:14px;"><div class="card-header"><h3 style="margin:0;font-size:1rem;">개선 효과 현황</h3><p style="margin:4px 0 0;color:var(--text-muted);font-size:0.82rem;">대책 적용일 전 4주와 후 4주의 불량률을 비교합니다. 30% 이상 줄면 「효과 있음」입니다.</p></div><div class="card-body">${body}</div></div>`;
+        if (!ready) { el.innerHTML = wrap(_NOT_READY); return; }
+        const cache = {};
+        const items = _ofType('quality').filter(r => r.status !== 'rejected' && r.qualityRef).map(r => ({ r, e: _effectOf(r, cache) }));
+        const count = fn => items.filter(fn).length;
+        const tiles = [
+            ['대책 진행 중', count(x => x.e.status === 'noapply' && x.r.status !== 'closed'), '#f97316'],
+            ['효과 확인 대기', count(x => ['watching', 'hold', 'nobase'].includes(x.e.status)), '#2563eb'],
+            ['성공', count(x => x.e.status === 'good' && !x.e.recurrence), '#047857'],
+            ['재대책 필요', count(x => ['partial', 'none'].includes(x.e.status)), '#c2410c'],
+            ['재발 경고', count(x => x.e.recurrence), '#b91c1c']
+        ].map(([label, n, color]) => `<div style="border:1px solid var(--border-color);border-top:3px solid ${color};border-radius:8px;padding:8px 12px;"><div style="font-size:1.3rem;font-weight:900;color:${n ? color : 'var(--text-muted)'};">${n}</div><div style="font-size:.76rem;color:var(--text-muted);">${label}</div></div>`).join('');
+        const rows = items.filter(x => x.e.status !== 'noapply');
+        const table = rows.length ? `<div class="data-table-wrapper" style="margin-top:12px;overflow-x:auto;"><table class="data-table data-table--content" style="width:max-content;table-layout:auto;font-size:.8rem;">
+            <thead><tr>${['개선 과제', '적용일', '개선 전', '개선 후', '증감', '판정'].map(h => `<th style="white-space:nowrap;">${h}</th>`).join('')}</tr></thead>
+            <tbody>${rows.sort((a, b) => String(b.r.applyDate).localeCompare(String(a.r.applyDate))).map(({ r, e }) => `<tr style="cursor:pointer;" onclick="ImprovementActivityModule.openDetail('${_esc(_js(r.id))}')">
+                <td style="white-space:nowrap;font-weight:700;">${_esc(r.title)}</td>
+                <td style="white-space:nowrap;">${_esc(r.applyDate)}</td>
+                <td style="white-space:nowrap;text-align:right;">${e.before.input ? _pct(e.before.rate) : '-'}</td>
+                <td style="white-space:nowrap;text-align:right;">${e.after.input ? _pct(e.after.rate) : '-'}</td>
+                <td style="white-space:nowrap;text-align:right;font-weight:700;">${_change(e)}</td>
+                <td style="white-space:nowrap;">${_effectBadge(e.status)}${e.status === 'watching' ? ` <span style="font-size:.74rem;color:var(--text-muted);">${e.daysLeft}일 남음</span>` : ''}${e.recurrence ? ' <strong style="color:#b91c1c;">재발 경고</strong>' : ''}${FINAL_EFFECTS.includes(e.status) && !r.effectSnapshot ? ' <span style="font-size:.74rem;color:var(--text-muted);">확정 전</span>' : ''}</td>
+            </tr>`).join('')}</tbody></table></div>` : '<div style="margin-top:10px;font-size:.82rem;color:var(--text-muted);">대책 적용일이 입력된 과제가 없습니다. 과제의 D 실행 단계에서 적용일을 입력하세요.</div>';
+        el.innerHTML = wrap(`<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;">${tiles}</div>${table}`);
+    }
+
+    async function _renderEffectPanel(id) {
+        if (!document.getElementById('iaEffectPanel')) return;
+        const ready = await _ensureEffectEngine();
+        const el = document.getElementById('iaEffectPanel');
+        const r = Storage.getById(STORE, id);
+        if (!el || !r) return;
+        if (_effectChart) { try { _effectChart.destroy(); } catch (e) {} _effectChart = null; }
+        const wrap = body => `<div class="card"><div class="card-body"><h4 style="margin-top:0;">개선 효과 (자동 비교)</h4>${body}</div></div>`;
+        if (!ready) { el.innerHTML = wrap(_NOT_READY); return; }
+        const e = _effectOf(r, {});
+        if (e.status === 'noapply') { el.innerHTML = wrap('<div style="color:var(--text-muted);font-size:.85rem;">D 실행 또는 C 점검 단계에서 <strong>대책 적용일</strong>을 입력하고 저장하면 전후 4주 불량률을 자동으로 비교합니다.</div>'); return; }
+        const m = EFFECT_LABELS[e.status];
+        const note = e.status === 'watching' ? `적용 후 4주가 지나지 않았습니다. ${e.daysLeft}일 뒤에 판정합니다. 아래는 중간 수치입니다.`
+            : e.status === 'hold' ? '적용 후 생산량이 적어 아직 판정할 수 없습니다. 데이터가 더 쌓이면 판정합니다.'
+            : e.status === 'nobase' ? '적용일 전 4주에 이 불량 기록이 없어 비교할 수 없습니다. 적용일을 확인하세요.'
+            : e.recurrence ? '효과를 본 뒤 다시 나빠졌습니다. 대책이 유지되는지 확인하세요.'
+            : m.next;
+        const box = (title, x, from, to) => `<div style="border:1px solid var(--border-color);border-radius:8px;padding:10px 14px;">
+            <div style="font-size:.76rem;color:var(--text-muted);">${title} (${from} ~ ${to < from ? from : to})</div>
+            <div style="font-size:1.3rem;font-weight:900;">${x.input ? _pct(x.rate) : '-'}</div>
+            <div style="font-size:.76rem;color:var(--text-secondary);">불량 ${UIUtils.formatNumber(x.defect)} / 검사 ${UIUtils.formatNumber(x.input)}</div></div>`;
+        const snap = r.effectSnapshot;
+        el.innerHTML = wrap(`
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">${_effectBadge(e.status)}<strong>${_change(e)}</strong><span style="font-size:.82rem;color:var(--text-secondary);">${note}</span></div>
+            ${e.recurrence ? `<div style="padding:8px 12px;border:1px solid #fca5a5;background:rgba(220,38,38,.08);color:#b91c1c;border-radius:8px;font-size:.84rem;margin-bottom:10px;"><strong>재발 경고</strong> — 최근 4주(${e.recurrence.from} ~ ${e.recurrence.to}) 불량률이 ${_pct(e.recurrence.rate)}로 다시 올라왔습니다.</div>` : ''}
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;">${box('개선 전', e.before, e.beforeFrom, e.beforeTo)}${box('개선 후', e.after, e.afterFrom, e.afterTo)}</div>
+            ${e.side.length ? `<div style="margin-top:8px;font-size:.82rem;color:#c2410c;"><strong>다른 불량 증가:</strong> ${e.side.map(x => `${_esc(x.type)} ${_pct(x.before)} → ${_pct(x.after)}`).join(' · ')}</div>` : ''}
+            <div style="font-size:.76rem;color:var(--text-muted);margin:10px 0 4px;">주별 ${_esc(r.qualityRef.defectType)} 불량률 — 빨간 점선이 대책 적용일</div>
+            <div style="position:relative;height:200px;"><canvas id="iaEffectChart"></canvas></div>
+            ${FINAL_EFFECTS.includes(e.status) ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;">
+                <span style="font-size:.78rem;color:var(--text-muted);">${snap ? `${_esc(String(snap.judgedAt).slice(0, 10))} 확정: ${(EFFECT_LABELS[snap.status] || {}).label || ''}` : '판정을 확정하면 결과가 과제에 저장되고 게시판에 업무알림이 등록됩니다.'}</span>
+                ${_canWrite() ? `<button class="btn btn-sm btn-primary" id="iaConfirmEffect" onclick="ImprovementActivityModule.confirmEffect('${_esc(_js(id))}')">${snap ? '다시 확정' : '판정 확정'}</button>` : ''}
+            </div>` : ''}`);
+        const canvas = document.getElementById('iaEffectChart');
+        if (!canvas || typeof Chart === 'undefined') return;
+        const split = e.weeks.findIndex(w => w.isAfter);
+        _effectChart = new Chart(canvas, {
+            type: 'bar',
+            data: { labels: e.weeks.map(w => w.label), datasets: [{ label: '불량률(%)', data: e.weeks.map(w => w.input ? Number((w.rate * 100).toFixed(2)) : null),
+                backgroundColor: e.weeks.map(w => w.isAfter ? 'rgba(4,120,87,0.65)' : 'rgba(100,116,139,0.55)'), borderRadius: 3 }] },
+            options: { responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false }, tooltip: { callbacks: { afterBody: items => { const w = e.weeks[items[0].dataIndex]; return `불량 ${w.defect} / 검사 ${w.input}`; } } } },
+                scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { callback: v => v + '%' } } } },
+            plugins: [{ id: 'applyLine', afterDraw(chart) {
+                if (split <= 0) return;
+                const { ctx, chartArea, scales } = chart;
+                const x = (scales.x.getPixelForValue(split - 1) + scales.x.getPixelForValue(split)) / 2;
+                ctx.save(); ctx.setLineDash([5, 4]); ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(x, chartArea.top); ctx.lineTo(x, chartArea.bottom); ctx.stroke(); ctx.restore();
+            } }]
+        });
+    }
+
+    let _confirming = false;
+    async function confirmEffect(id) {
+        if (_confirming || !_canWrite()) return; // 연타하면 알림이 두 번 등록된다
+        _confirming = true;
+        try {
+            if (!(await _ensureEffectEngine())) { UIUtils.toast('검사 기록을 아직 불러오는 중입니다.', 'warning'); return; }
+            const old = Storage.getById(STORE, id); if (!old) return;
+            // 화면에 입력 중인 내용도 함께 저장한다
+            const { patch } = _getPdcaPatch(old);
+            const r = { ...old, ...patch };
+            const e = _effectOf(r, {});
+            if (!FINAL_EFFECTS.includes(e.status)) { UIUtils.toast('바뀐 적용일로는 아직 판정할 수 없습니다.', 'warning'); return; }
+            const label = EFFECT_LABELS[e.status].label;
+            const text = `${label} — ${r.qualityRef.defectType} 불량률 ${_pct(e.before.rate)} → ${_pct(e.after.rate)} (${_change(e)}, 적용일 ${r.applyDate})`;
+            patch.effectSnapshot = { status: e.status, applyDate: r.applyDate, before: e.before, after: e.after, reduction: e.reduction, judgedAt: new Date().toISOString() };
+            if (!r.effect) patch.effect = text;
+            await Storage.update(STORE, id, patch);
+            try {
+                const user = typeof AuthModule !== 'undefined' ? AuthModule.getCurrentUser() : null;
+                await Storage.add(DB.STORES.BOARD_POSTS, {
+                    id: Storage.generateId ? Storage.generateId() : `notif_${Date.now()}`,
+                    category: '업무알림',
+                    title: `[개선활동] 효과 판정: ${label} — ${r.title}`,
+                    content: `${r.owner || r.proposer || '담당자'}님, 개선활동의 효과 판정이 확정되었습니다.
+
+제목: ${r.title}
+${text}
+다음 조치: ${EFFECT_LABELS[e.status].next}`,
+                    author: user?.name || '관리자',
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                    replies: []
+                });
+                UIUtils.toast('판정을 확정하고 게시판에 알림을 등록했습니다.', 'success');
+            } catch (err) {
+                console.warn('알림 등록 실패:', err);
+                UIUtils.toast('판정은 저장했지만 알림 등록에 실패했습니다.', 'warning');
+            }
+            _refreshHost();
+            openDetail(id);
+        } finally {
+            _confirming = false;
+        }
+    }
+
     function setType(type) {
         state.type = TYPES[type] ? type : 'suggestion';
         state.status = ''; state.stage = '';
@@ -333,7 +520,7 @@ var ImprovementActivityModule = (function() {
             <td><strong>${_esc(r.proposer || '-')}</strong>${r.recipient ? `<div style="font-size:0.75rem;color:var(--text-muted);">→ ${_esc(r.recipient)}</div>` : ''}</td>
             <td>${_typeOf(r) === 'quality'
                 ? (r.qualityRef
-                    ? `${_badge(r.qualityRef.line || '-', 'rgba(220,38,38,.12)', '#b91c1c')}<div style="font-size:0.75rem;margin-top:2px;"><strong>${_esc(r.qualityRef.defectType || '-')}</strong> <span style="color:var(--text-muted);">${_period(r.qualityRef)} WORST ${r.qualityRef.rank || '-'}</span></div>`
+                    ? `${_badge(r.qualityRef.line || '-', 'rgba(220,38,38,.12)', '#b91c1c')}<div style="font-size:0.75rem;margin-top:2px;"><strong>${_esc(r.qualityRef.defectType || '-')}</strong> <span style="color:var(--text-muted);">${_period(r.qualityRef)}${r.qualityRef.rank ? ' WORST ' + r.qualityRef.rank : ''}</span></div>${r.qualityRef.part ? `<div style="font-size:0.75rem;color:var(--text-muted);">${_esc(r.qualityRef.part)}</div>` : ''}`
                     : _badge('품질개선', 'rgba(220,38,38,.12)', '#b91c1c'))
                 : (r.category === 'proposal' ? _badge('개선제안','rgba(16,185,129,.12)','#047857') : _badge('문제점','rgba(239,68,68,.12)','#b91c1c'))}</td>
             <td><strong>${_esc(r.title || '-')}</strong><div style="font-size:0.78rem;color:var(--text-muted);">${_esc(r.process || '-')}</div></td>
@@ -425,7 +612,7 @@ var ImprovementActivityModule = (function() {
         return `<div style="display:grid;gap:12px;">
             ${isQuality ? `<div style="padding:10px 14px;background:rgba(220,38,38,0.06);border:1px solid #fecaca;border-radius:8px;font-size:0.85rem;">
                 <strong style="color:#b91c1c;">품질개선 활동</strong> — ${ref
-                    ? `품질 실적 ${_period(ref)} <strong>${_esc(ref.line)}</strong> 불량 유형 WORST ${ref.rank}위 <strong>${_esc(ref.defectType)}</strong> (${UIUtils.formatNumber(ref.qty)}건 · ${UIUtils.formatNumber(ref.ppm)} PPM)`
+                    ? `품질 실적 ${_period(ref)} <strong>${_esc(ref.line)}${ref.part ? ' · ' + _esc(ref.part) : ''}</strong>${ref.rank ? ` 불량 유형 WORST ${ref.rank}위` : ''} <strong>${_esc(ref.defectType)}</strong> (${UIUtils.formatNumber(ref.qty)}건 · ${UIUtils.formatNumber(ref.ppm)} PPM)`
                     : '품질 실적 WORST 항목과 연결하지 않은 품질개선 과제입니다.'}
                 <div style="margin-top:4px;font-size:0.78rem;color:var(--text-muted);">품질개선 활동은 관리자 검토 없이 P 계획 단계부터 진행합니다.</div>
             </div>` : ''}
@@ -687,8 +874,10 @@ var ImprovementActivityModule = (function() {
                         <button class="btn btn-sm btn-danger" onclick="ImprovementActivityModule.setApproval('${_js(id)}','rejected')">반려</button>
                     </div>
                 </div></div>` : ''}
+                ${isApproved && _typeOf(r) === 'quality' && r.qualityRef ? '<div id="iaEffectPanel"></div>' : ''}
                 ${isApproved ? _pdcaForm(r) : ''}
             </div>`, footerBtns, 'xxl');
+        _renderEffectPanel(id);
         if (r.pdcaStage === 'do') {
             _doIaPastedFiles = [];
             setTimeout(() => { document.addEventListener('paste', _doIaDocPasteHandler); }, 50);
@@ -811,6 +1000,12 @@ var ImprovementActivityModule = (function() {
         const isRecipient = r.recipientRef && currentUserKey && r.recipientRef === currentUserKey;
         const planReadOnly = (stage === 'plan') && r.recipientRef && !isRecipient && !isAdmin;
 
+        const applyDateField = _typeOf(r) === 'quality' && r.qualityRef ? `
+                <div class="form-group"><label class="form-label">대책 적용일</label>
+                    <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:4px;">현장에 대책을 적용한 날입니다. 이 날의 전후 4주 불량률을 자동으로 비교합니다.</div>
+                    <input type="date" class="form-input" id="iaApplyDate" value="${_esc(r.applyDate || '')}">
+                </div>` : '';
+
         let fields = prevHtml;
         if (stage === 'plan') {
             if (r.recipient && !isRecipient && !isAdmin) {
@@ -869,6 +1064,7 @@ var ImprovementActivityModule = (function() {
                         ${_participantCheckboxes(r.doParticipants || r.participants || [], 'do')}
                     </div>
                 </div>
+                ${applyDateField}
                 <div class="form-group"><label class="form-label">실행/개선 실시 사항 <span style="color:var(--accent-red)">*</span></label>
                     <textarea class="form-textarea" id="iaDoActions" rows="3" placeholder="실제 실행하거나 개선한 내용을 구체적으로 기록">${_esc(r.doActions||'')}</textarea>
                 </div>
@@ -889,6 +1085,7 @@ var ImprovementActivityModule = (function() {
                 </div>`;
         } else if (stage === 'check') {
             fields += `
+                ${applyDateField}
                 <div class="form-group"><label class="form-label">성과 평가 / 결과 분석</label>
                     <textarea class="form-textarea" id="iaResult" rows="4" placeholder="목표 대비 실제 결과를 평가하고 데이터로 분석">${_esc(r.result||'')}</textarea>
                 </div>
@@ -978,6 +1175,7 @@ var ImprovementActivityModule = (function() {
         const patch = { updatedAt: new Date().toISOString() };
         if (newOwner !== null) patch.owner = newOwner;
         if (g('iaDue') !== null) patch.dueDate = g('iaDue');
+        if (g('iaApplyDate') !== null) patch.applyDate = g('iaApplyDate');
         if (trim('iaGoal') !== null) patch.goal = trim('iaGoal');
         if (trim('iaPlan') !== null) patch.actionPlan = trim('iaPlan');
         if (trim('iaRootCause') !== null) patch.rootCause = trim('iaRootCause');
@@ -1104,5 +1302,5 @@ var ImprovementActivityModule = (function() {
         Storage.exportToCSV(['등록일','제안자','구분','공정','제목','PDCA','상태','승인','실행업무자','예정일','목표','효과','비용'], rows, '개선활동');
     }
 
-    return { render, setFilter, setMonth, setType, openQualityFromWorst, findQualityActivity, selectPerson, openProposalModal, saveProposal, openDetail, vote, setApproval, savePdca, nextPdcaStage, prevPdcaStage, completePdca, remove, exportData };
+    return { render, setFilter, setMonth, setType, openQualityFromWorst, openQualityFromAnalysis, confirmEffect, findQualityActivity, selectPerson, openProposalModal, saveProposal, openDetail, vote, setApproval, savePdca, nextPdcaStage, prevPdcaStage, completePdca, remove, exportData };
 })();
