@@ -157,7 +157,6 @@ const AuthModule = (function () {
         { id:'spc-film',                  label:'도막두께 SPC',       group:'공정품질' },
         { id:'spc-gloss',                 label:'광택 SPC',           group:'공정품질' },
         { id:'quality-performance',       label:'품질 실적',          group:'공정품질' },
-        { id:'painting-quality-performance', label:'도장품 실적',     group:'공정품질' },
         { id:'improvement-activity',      label:'개선활동',           group:'공정품질' },
         { id:'limit-samples',             label:'한도 견본',          group:'공정품질' },
         { id:'work-training',             label:'작업교육',           group:'공정품질' },
@@ -207,7 +206,7 @@ const AuthModule = (function () {
         { key:'five_s',           label:'3\uc8155S \uad00\ub9ac',       pages:['five-s'] },
         { key:'quality_prod',     label:'\ucd08\uc911\uc885\ubb3c \uad00\ub9ac', pages:['prod-quality','pq-standard','pq-color-gloss','pq-film','pq-items','pq-item-list'] },
         { key:'quality_spc',      label:'SPC \uad00\ub9ac',            pages:['prod-spc','spc-color','spc-film','spc-gloss'] },
-        { key:'quality_perf',     label:'\ud488\uc9c8 \uc2e4\uc801',    pages:['quality-performance','painting-quality-performance'] },
+        { key:'quality_perf',     label:'\ud488\uc9c8 \uc2e4\uc801',    pages:['quality-performance'] },
         { key:'quality_improve',  label:'\uac1c\uc120\ud65c\ub3d9',     pages:['improvement-activity'] },
         { key:'quality_limit',    label:'\ud55c\ub3c4 \uacac\ubcf8',    pages:['limit-samples'] },
         { key:'quality_training', label:'작업교육', pages:['work-training'] },
@@ -244,7 +243,7 @@ const AuthModule = (function () {
         'prod-standards': ['prod-standards','work-standard','robot-pg-std','drying-std','customer-return-nc-std'],
         // 로봇 프로그램 기준서 접근 권한이 있는 역할은 도장로봇 메뉴 접근도 받는다 (_syncMenuAccessPages)
         'paint-robot': ['paint-robot','robot-pg-std'],
-        'quality-performance': ['quality-performance','painting-quality-performance'],
+        'quality-performance': ['quality-performance'],
         'certifications-mgmt': ['certifications-mgmt','cert-standard','cert-eval','cert-ledger','cert-multiskill-eval','cert-multiskill-analysis','gauge-rr-variable','gauge-rr-attribute','cert-status','inspectors-mgmt','operators-mgmt'],
         'safety-hub': ['safety-hub','safety-standard','safety-msds','safety-checklist','safety-ppe','safety-rules'],
         'fire-safety-hub': ['fire-safety-hub','fire-facility-check','fire-ext-check','fire-edu']

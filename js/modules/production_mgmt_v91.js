@@ -41900,6 +41900,36 @@ var QualityPerformanceModule = (function() {
         { k:'carModel', label:'차종별' }
     ];
     let _agg = 'overall';
+    const TABS = [
+        { k:'overview', label:'현황', hint:'요약·추이·라인별', icon:'query_stats' },
+        { k:'auto', label:'자동 분석', hint:'급증·개선 제안', icon:'lightbulb' },
+        { k:'analysis', label:'불량 분석', hint:'파레토·유형·품목', icon:'bar_chart' },
+        { k:'table', label:'집계·실적', hint:'집계표·워스트·원장', icon:'table_chart' }
+    ];
+    let _tab = 'overview';
+    function setTab(k) {
+        _tab = TABS.some(t => t.k === k) ? k : 'overview';
+        _applyTab();
+        // 숨겨진 상태에서 그린 차트는 크기가 0이라, 보이게 된 뒤 다시 그린다
+        if (_tab === 'overview') { _renderTrend(); _renderCharts(); }
+        else if (_tab === 'analysis') { _anaHost = null; _renderTools(); _renderDefectAnalysis(); }
+    }
+    function _applyTab() {
+        TABS.forEach(t => {
+            const pane = document.getElementById('qperfPane_' + t.k);
+            if (pane) pane.style.display = t.k === _tab ? '' : 'none';
+            const btn = document.getElementById('qperfTab_' + t.k);
+            if (!btn) return;
+            const on = t.k === _tab;
+            btn.setAttribute('aria-selected', on ? 'true' : 'false');
+            btn.style.borderColor = on ? 'var(--accent-blue)' : 'var(--border-color)';
+            btn.querySelector('.qperf-tab-icon').style.background = on ? 'var(--accent-blue)' : 'var(--bg-secondary)';
+            btn.querySelector('.qperf-tab-icon span').style.color = on ? '#fff' : 'var(--text-muted)';
+        });
+        // 집계 기준은 집계표에만 쓴다
+        const agg = document.getElementById('qperfAgg')?.closest('.form-group');
+        if (agg) agg.style.display = _tab === 'table' ? '' : 'none';
+    }
 
     function render(container) {
         const y = new Date().getFullYear();
@@ -41908,35 +41938,15 @@ var QualityPerformanceModule = (function() {
         container.innerHTML = `
         <div class="fade-in-up">
             <div class="mes-apple-menu-hero" style="padding:16px 20px;margin-bottom:20px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                <div style="display:flex;gap:10px;flex:1;flex-wrap:wrap;">
-                    <button type="button" onclick="QualityPerformanceModule.search()"
-                        style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
-                               border:2px solid var(--accent-blue);background:var(--bg-primary);color:var(--text-primary);
-                               cursor:pointer;min-width:160px;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.06);">
-                        <span style="display:inline-flex;align-items:center;justify-content:center;
-                                     width:42px;height:42px;border-radius:10px;flex-shrink:0;
-                                     background:var(--accent-blue);">
-                            <span class="material-symbols-outlined" style="font-size:24px;color:#fff;">query_stats</span>
+                <div role="tablist" style="display:flex;gap:10px;flex:1;flex-wrap:wrap;">
+                    ${TABS.map(t => `<button type="button" role="tab" id="qperfTab_${t.k}" onclick="QualityPerformanceModule.setTab('${t.k}')"
+                        style="display:flex;align-items:center;gap:10px;padding:9px 15px;border-radius:14px;border:2px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);cursor:pointer;min-width:150px;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.06);">
+                        <span class="qperf-tab-icon" style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:10px;flex-shrink:0;"><span class="material-symbols-outlined" style="font-size:21px;">${t.icon}</span></span>
+                        <span style="display:flex;flex-direction:column;gap:2px;white-space:nowrap;">
+                            <span style="font-size:0.9rem;font-weight:700;">${t.label}</span>
+                            <span style="font-size:0.72rem;color:var(--text-muted);">${t.hint}</span>
                         </span>
-                        <span style="display:flex;flex-direction:column;gap:2px;">
-                            <span style="font-size:0.92rem;font-weight:700;">품질 실적</span>
-                            <span style="font-size:0.73rem;color:var(--text-muted);">실적 현황 조회</span>
-                        </span>
-                    </button>
-                    <button type="button" onclick="Router.navigate('painting-quality-performance')"
-                        style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
-                               border:1.5px solid var(--border-color);background:var(--bg-primary);color:var(--text-primary);
-                               cursor:pointer;min-width:160px;text-align:left;box-shadow:0 1px 4px rgba(0,0,0,.06);">
-                        <span style="display:inline-flex;align-items:center;justify-content:center;
-                                     width:42px;height:42px;border-radius:10px;flex-shrink:0;
-                                     background:var(--bg-secondary);">
-                            <span class="material-symbols-outlined" style="font-size:24px;color:var(--text-muted);">lab_profile</span>
-                        </span>
-                        <span style="display:flex;flex-direction:column;gap:2px;">
-                            <span style="font-size:0.92rem;font-weight:700;">도장검사 실적</span>
-                            <span style="font-size:0.73rem;color:var(--text-muted);">도장 검사 현황</span>
-                        </span>
-                    </button>
+                    </button>`).join('')}
                 </div>
                 <div style="display:flex;gap:8px;flex-shrink:0;">
                     <button class="btn btn-outline btn-sm" onclick="QualityPerformanceModule.openTargetModal()"><span class="material-symbols-outlined">flag</span> 목표 설정</button>
@@ -41964,16 +41974,26 @@ var QualityPerformanceModule = (function() {
                 <div class="form-group" style="align-self:flex-end;"><button class="btn btn-outline" onclick="QualityPerformanceModule.search()"><span class="material-symbols-outlined">search</span> 조회</button></div>
             </div>
             <div id="qperfFilterNote"></div>
-            <div id="qperfTypeFocus"></div>
-            <div id="qperfSummary"></div>
-            <div id="qperfTrend"></div>
-            <div id="qperfTools"></div>
-            <div id="qperfCharts"></div>
-            <div id="qperfCarDefects"></div>
-            <div id="qperfAggregate"></div>
-            <div id="qperfWorst"></div>
-            <div id="qperfRecords"></div>
+            <div id="qperfPane_overview">
+                <div id="qperfSummary"></div>
+                <div id="qperfTrend"></div>
+                <div id="qperfCharts"></div>
+            </div>
+            <div id="qperfPane_auto">
+                <div id="qperfAuto"></div>
+            </div>
+            <div id="qperfPane_analysis">
+                <div id="qperfTypeFocus"></div>
+                <div id="qperfTools"></div>
+                <div id="qperfCarDefects"></div>
+            </div>
+            <div id="qperfPane_table">
+                <div id="qperfAggregate"></div>
+                <div id="qperfWorst"></div>
+                <div id="qperfRecords"></div>
+            </div>
         </div>`;
+        _applyTab();
         search();
     }
 
@@ -42078,7 +42098,7 @@ var QualityPerformanceModule = (function() {
         };
 
         let paint = Storage.getAll(DB.STORES.PAINTING_INSPECTIONS) || [];
-        // 도장검사 실적 화면과 같은 기준으로 중복 검사 기록은 뺀다.
+        // 도장검사 화면과 같은 기준으로 중복 검사 기록은 뺀다.
         if (typeof PaintingInspectionModule !== 'undefined' && typeof PaintingInspectionModule._excludeDuplicateInspections === 'function') {
             paint = PaintingInspectionModule._excludeDuplicateInspections(paint, paint);
         }
@@ -42258,6 +42278,7 @@ var QualityPerformanceModule = (function() {
     function setFilter(key, value) {
         _flt[key] = value || '';
         if (key === 'car') _flt.part = '';
+        if (key === 'type' && value) setTab('analysis');
         search();
     }
     function resetFilter() {
@@ -42418,6 +42439,7 @@ var QualityPerformanceModule = (function() {
     function drill(type, part) {
         _flt.type = type || '';
         if (part) _flt.part = part;
+        setTab('analysis');
         search();
         const el = document.getElementById('qperfTypeFocus');
         if (el && el.scrollIntoView) el.scrollIntoView({ behavior:'smooth', block:'start' });
@@ -42668,14 +42690,14 @@ var QualityPerformanceModule = (function() {
     ];
     const NO_VALUE = '(기록 없음)';
     const LAYER_TOP = 20;
-    function _layerRows(layer) {
+    function _layerRows(layer, ignoreType) {
         const year = _selYear(), month = _selMonth(), range = _range();
         const cat = document.getElementById('qperfCategory')?.value || '';
         if (cat && cat !== 'process') return [];
         const strat = a => { const v = layer.of(a); return v === null ? null : v || NO_VALUE; };
         let rows = range ? _rangeRows(range, false, strat) : _autoProcessRows(year, false, strat);
         if (month) rows = rows.filter(r => Number(r.month) === Number(month));
-        return _applyFilter(rows);
+        return _applyFilter(rows, ignoreType);
     }
     function _toolLayer(el) {
         const layer = LAYERS.find(x => x.k === _layerKey) || LAYERS[0];
@@ -42705,6 +42727,248 @@ var QualityPerformanceModule = (function() {
                 <td style="text-align:right;white-space:nowrap;color:${high ? 'var(--accent-red)' : 'var(--text-secondary)'};">${avg > 0 ? ratio.toFixed(1) + '배' : '-'}</td>
                 <td>${_defectChips(g.ranked, g.defect, 3)}</td></tr>`;
         }).join('')) + (list.length > LAYER_TOP ? `<div style="font-size:.74rem;color:var(--text-muted);margin-top:4px;">불량률 상위 ${LAYER_TOP}개만 표시 (전체 ${list.length}개)</div>` : '');
+    }
+
+    // ── 자동 분석 (규칙 기반) ────────────────────────────────────────────────
+    // 같은 데이터면 항상 같은 결과가 나오는 규칙만 쓴다. 원인·조치는 설정의 불량 유형에 입력한 내용이다.
+    const AUTO = {
+        surgeDays: 14, surgeBaseDays: 90, surgeRatio: 3, surgeGap: 0.02, surgeCount: 50, surgeQty: 100, surgeBaseQty: 500, // 급증
+        topTypes: 3, topParts: 4, partCover: 0.6,                                   // 최우선 대상
+        trendDays: 28, trendRatio: 1.3, trendGap: 0.001, trendCount: 100,           // 최근 변화
+        patternQty: 1000, patternRatio: 1.5, timeGap: 0.01, machineGap: 0.001,      // 패턴
+        listMax: 5
+    };
+    /** 분석 기준일 — 선택한 기간의 마지막 날 (오늘을 넘지 않는다) */
+    function _anchorDate() {
+        const today = UIUtils.today(), range = _range();
+        let end;
+        if (range) end = range.to;
+        else {
+            const year = _selYear(), month = Number(_selMonth());
+            end = month ? new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) : `${year}-12-31`;
+        }
+        return end < today ? end : today;
+    }
+    function _typeCount(rows, type) {
+        return rows.reduce((s, r) => s + ((_rowTypes(r).find(([t]) => t === type) || [type, 0])[1]), 0);
+    }
+    function _groupBy(rows, keyOf) {
+        const map = new Map();
+        rows.forEach(r => { const k = keyOf(r); if (!map.has(k)) map.set(k, []); map.get(k).push(r); });
+        return map;
+    }
+    /** 급증 — 하루치 검사의 어떤 불량률이 같은 품명·검사단계 평소의 몇 배 이상 */
+    function _findSurges(daily, anchor) {
+        const since = _addDays(anchor, -(AUTO.surgeDays - 1));
+        const found = [];
+        _groupBy(daily, r => `${_anaKey('part', r)}\u0001${_lineDetail(r)}`).forEach(rows => {
+            _groupBy(rows.filter(r => r.date >= since && r.date <= anchor), r => r.date).forEach((dayRows, date) => {
+                const input = _sum(dayRows).input;
+                if (input < AUTO.surgeQty) return;
+                const baseFrom = _addDays(date, -AUTO.surgeBaseDays);
+                const baseRows = rows.filter(r => r.date >= baseFrom && r.date < date);
+                const baseInput = _sum(baseRows).input;
+                if (baseInput < AUTO.surgeBaseQty) return;
+                _defectTypeTotals(dayRows).forEach(([type, qty]) => {
+                    const rate = qty / input, base = _typeCount(baseRows, type) / baseInput;
+                    if (qty >= AUTO.surgeCount && rate >= base * AUTO.surgeRatio && rate - base >= AUTO.surgeGap) {
+                        found.push({ date, part: _anaKey('part', dayRows[0]), line: _lineDetail(dayRows[0]), type, qty, input, rate, base });
+                    }
+                });
+            });
+        });
+        return found.sort((x, y) => (y.rate - y.base) * y.input - (x.rate - x.base) * x.input);
+    }
+    /** 최우선 대상 — 많은 불량 유형과 그 불량이 몰린 품명 */
+    function _findPriorities(rows) {
+        const ranked = _defectTypeTotals(rows);
+        const total = ranked.reduce((s, [, n]) => s + n, 0);
+        const byPart = _groupBy(rows, r => _anaKey('part', r));
+        return ranked.slice(0, AUTO.topTypes).map(([type, qty]) => {
+            const parts = Array.from(byPart, ([part, list]) => {
+                const n = _typeCount(list, type), input = _sum(list).input;
+                return { part, qty: n, input, rate: input > 0 ? n / input : 0 };
+            }).filter(x => x.qty > 0).sort((x, y) => y.qty - x.qty);
+            const picked = [];
+            let covered = 0;
+            for (const x of parts) {
+                if (picked.length >= AUTO.topParts || covered / qty >= AUTO.partCover) break;
+                picked.push(x); covered += x.qty;
+            }
+            return { type, qty, share: total > 0 ? qty / total : 0, parts: picked, cover: qty > 0 ? covered / qty : 0 };
+        });
+    }
+    /** 최근 변화 — 기준일까지 4주와 그 앞 4주 */
+    function _findTrends(daily, anchor) {
+        const recentFrom = _addDays(anchor, -(AUTO.trendDays - 1));
+        const prevFrom = _addDays(recentFrom, -AUTO.trendDays);
+        const recent = daily.filter(r => r.date >= recentFrom && r.date <= anchor);
+        const prev = daily.filter(r => r.date >= prevFrom && r.date < recentFrom);
+        const rIn = _sum(recent).input, pIn = _sum(prev).input;
+        const result = { recentFrom, anchor, worse: [], better: [], enough: rIn > 0 && pIn > 0 };
+        if (!result.enough) return result;
+        const types = new Set(_defectTypeTotals(recent).concat(_defectTypeTotals(prev)).map(([t]) => t));
+        types.forEach(type => {
+            const rn = _typeCount(recent, type), pn = _typeCount(prev, type);
+            const now = rn / rIn, before = pn / pIn;
+            if (rn >= AUTO.trendCount && now >= before * AUTO.trendRatio && now - before >= AUTO.trendGap) {
+                // 늘어난 양이 가장 큰 품명
+                const prevBy = _groupBy(prev, r => _anaKey('part', r));
+                const top = Array.from(_groupBy(recent, r => _anaKey('part', r)), ([part, list]) => {
+                    const old = prevBy.get(part) || [];
+                    const oldInput = _sum(old).input;
+                    const expected = oldInput > 0 ? _typeCount(old, type) / oldInput * _sum(list).input : 0;
+                    return { part, up: _typeCount(list, type) - expected };
+                }).sort((x, y) => y.up - x.up)[0];
+                result.worse.push({ type, before, now, qty: rn, part: top && top.up > 0 ? top.part : '' });
+            } else if (pn >= AUTO.trendCount && now <= before * (2 - AUTO.trendRatio) && before - now >= AUTO.trendGap) {
+                result.better.push({ type, before, now });
+            }
+        });
+        result.worse.sort((x, y) => (y.now - y.before) - (x.now - x.before));
+        result.better.sort((x, y) => (y.before - y.now) - (x.before - x.now));
+        return result;
+    }
+    /** 패턴 — 같은 품명의 오전/오후 차이, 한 레이져 호기만 높은 불량 */
+    function _findPatterns(priorities, timeRows, machineRows) {
+        const found = [];
+        const MORNING = '오전 (06~12시)', AFTERNOON = '오후 (12~17시)';
+        priorities.forEach(pr => pr.parts.forEach(x => {
+            const own = timeRows.filter(r => _anaKey('part', r) === x.part);
+            const am = own.filter(r => r.layer === MORNING), pm = own.filter(r => r.layer === AFTERNOON);
+            const amIn = _sum(am).input, pmIn = _sum(pm).input;
+            if (amIn < AUTO.patternQty || pmIn < AUTO.patternQty) return;
+            const a = _typeCount(am, pr.type) / amIn, b = _typeCount(pm, pr.type) / pmIn;
+            const high = Math.max(a, b), low = Math.min(a, b);
+            if (high >= low * AUTO.patternRatio && high - low >= AUTO.timeGap) {
+                found.push({ kind: 'time', type: pr.type, part: x.part, am: a, pm: b, ratio: low > 0 ? high / low : 0, gap: high - low });
+            }
+        }));
+        const machines = Array.from(_groupBy(machineRows.filter(r => r.layer !== NO_VALUE), r => r.layer));
+        if (machines.length > 1) {
+            _defectTypeTotals(machineRows).slice(0, 5).forEach(([type]) => {
+                machines.forEach(([machine, list]) => {
+                    const others = machineRows.filter(r => r.layer !== machine && r.layer !== NO_VALUE);
+                    const input = _sum(list).input, otherInput = _sum(others).input;
+                    if (input < AUTO.patternQty || otherInput < AUTO.patternQty) return;
+                    const mine = _typeCount(list, type) / input, rest = _typeCount(others, type) / otherInput;
+                    if (mine >= rest * AUTO.patternRatio && mine - rest >= AUTO.machineGap) {
+                        found.push({ kind: 'machine', type, machine, rate: mine, rest, gap: mine - rest });
+                    }
+                });
+            });
+        }
+        return found.sort((x, y) => y.gap - x.gap);
+    }
+    /** 설정의 불량 유형에 입력한 원인·조치 */
+    function _defectGuide(type, cat) {
+        const same = (Storage.getAll(DB.STORES.DEFECT_TYPES) || []).filter(d => d && d.name === type);
+        const d = same.find(x => (x.type || 'injection') === cat) || same[0] || {};
+        const c = d.causes || {};
+        const lines = v => String(v || '').split('\n').map(x => x.replace(/^[\s\-·]+/, '').replace(/[\s,]+$/, '')).filter(Boolean);
+        return {
+            causes: [['설비', c.machine || d.machineCause], ['재료', c.material || d.materialCause], ['방법', c.method || d.methodCause], ['작업자', c.man || d.manCause]]
+                .map(([k, v]) => [k, lines(v)]).filter(([, v]) => v.length),
+            actions: lines(d.countermeasure || d.actionMethod)
+        };
+    }
+    function _openTask(type, part) {
+        if (!DB.STORES.PROD_IMPROVEMENT_ACTIVITIES) return null;
+        return (Storage.getAll(DB.STORES.PROD_IMPROVEMENT_ACTIVITIES) || []).find(a => a && a.activityType === 'quality'
+            && a.status !== 'closed' && a.status !== 'rejected' && a.qualityRef && a.qualityRef.defectType === type
+            && (!a.qualityRef.part || !part || a.qualityRef.part === part)) || null;
+    }
+    function _autoAnalysis() {
+        const anchor = _anchorDate();
+        const cat = document.getElementById('qperfCategory')?.value || '';
+        const periodRows = _applyFilter(_baseRows(), true);
+        // 급증·최근 변화는 선택 기간이 짧아도 비교할 수 있게 기준일 앞 데이터를 따로 읽는다
+        const from = _addDays(anchor, -(AUTO.surgeDays + AUTO.surgeBaseDays));
+        const daily = cat && cat !== 'process' ? [] : _applyFilter(_dailyRows(from, anchor, {}), true);
+        const priorities = _findPriorities(periodRows);
+        const layer = k => _layerRows(LAYERS.find(x => x.k === k), true);
+        const types = _defectTypeTotals(periodRows).slice(0, 10).map(([t]) => t);
+        const items = _catItems(periodRows);
+        const catOf = t => (items.filter(x => x.type === t).sort((x, y) => y.qty - x.qty)[0] || {}).cat || '';
+        return {
+            anchor, total: _sum(periodRows), priorities, catOf,
+            surges: _findSurges(daily, anchor),
+            trends: _findTrends(daily, anchor),
+            patterns: _findPatterns(priorities, layer('time'), layer('machine')),
+            noGuide: types.filter(t => { const g = _defectGuide(t, catOf(t)); return !g.causes.length || !g.actions.length; })
+        };
+    }
+    /** 자동 분석 항목에서 바로 개선 등록 (진행 중인 과제가 있으면 그 과제를 연다) */
+    function registerAuto(type, part) {
+        const task = _openTask(type, part);
+        if (task && typeof ImprovementActivityModule !== 'undefined') { ImprovementActivityModule.openDetail(task.id); return; }
+        const keep = _flt.type;
+        _flt.type = type;
+        try { openImprovement(part); } finally { _flt.type = keep; }
+    }
+    function _renderAuto() {
+        const el = document.getElementById('qperfAuto'); if (!el) return;
+        const wrap = body => `<div class="card" style="padding:12px 16px;margin-bottom:16px;border-top:3px solid var(--accent-blue);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+                <div><h4 style="margin:0;font-size:1rem;">자동 분석</h4><div style="font-size:.74rem;color:var(--text-muted);">검사 기록을 정해진 규칙으로 살핀 결과입니다. 원인은 후보이므로 현장 확인이 필요합니다.</div></div>
+            </div>${body}</div>`;
+        if (!isEffectDataReady()) { el.innerHTML = wrap('<div style="margin-top:10px;color:var(--text-muted);font-size:.84rem;">검사 기록을 아직 불러오는 중입니다. 잠시 후 「조회」를 눌러 주세요.</div>'); return; }
+        const r = _autoAnalysis();
+        const pct = v => (v * 100).toFixed(v < 0.1 ? 2 : 1) + '%';
+        const canRegister = typeof AuthModule === 'undefined' || !AuthModule.canWritePage || AuthModule.canWritePage('improvement-activity');
+        const button = (type, part) => {
+            const task = _openTask(type, part);
+            if (!task && !canRegister) return '';
+            return `<button class="btn btn-sm btn-outline" style="white-space:nowrap;min-height:0;padding:2px 9px;font-size:.73rem;border-radius:7px;" onclick="QualityPerformanceModule.registerAuto('${_esc(_js(type))}', '${_esc(_js(part || ''))}')">${task ? '진행 중 과제' : '개선 등록'}</button>`;
+        };
+        const section = (title, color, body) => `<div style="margin-top:12px;border-left:3px solid ${color};padding-left:12px;">
+            <div style="font-size:.86rem;font-weight:800;color:${color};margin-bottom:4px;">${title}</div>${body}</div>`;
+        const row = (text, action) => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:3px 0;font-size:.83rem;"><span>${text}</span>${action || ''}</div>`;
+        const none = msg => `<div style="font-size:.8rem;color:var(--text-muted);">${msg}</div>`;
+        const more = list => list.length > AUTO.listMax ? none(`외 ${list.length - AUTO.listMax}건`) : '';
+
+        const surge = r.surges.length ? r.surges.slice(0, AUTO.listMax).map(x => row(
+            `<strong>${Number(x.date.slice(5, 7))}/${Number(x.date.slice(8, 10))} ${_esc(x.part)}</strong> ${_esc(x.type)} <strong style="color:var(--accent-red);">${pct(x.rate)}</strong> (${_fmt(x.qty)} / ${_fmt(x.input)}) — 평소 ${pct(x.base)}${x.base > 0 ? `의 ${(x.rate / x.base).toFixed(1)}배` : ', 새로 발생'} <span style="color:var(--text-muted);">${_esc(x.line)}</span>`,
+            button(x.type, x.part))).join('') + more(r.surges) : none(`최근 ${AUTO.surgeDays}일 안에 평소의 ${AUTO.surgeRatio}배를 넘게 튄 검사가 없습니다.`);
+
+        const priority = r.priorities.length ? r.priorities.map((pr, i) => {
+            const cat = r.catOf(pr.type), g = _defectGuide(pr.type, cat);
+            const guide = [
+                g.causes.length ? `<div><strong>원인 후보</strong> ${g.causes.map(([k, v]) => `${k}: ${v.map(_esc).join(', ')}`).join(' / ')}</div>` : '',
+                g.actions.length ? `<div><strong>조치 제안</strong> ${g.actions.map(_esc).join(' · ')}</div>` : '',
+                cat === 'injection' ? '<div><strong>참고</strong> 사출 불량이므로 사출 담당에게 금형·성형조건 확인을 요청하세요.</div>' : '',
+                !g.causes.length && !g.actions.length ? '<div style="color:var(--text-muted);">관리/설정의 불량 유형에 원인·조치를 입력하면 여기에 제안이 나옵니다.</div>' : ''
+            ].join('');
+            return `<div style="padding:5px 0;${i ? 'border-top:1px dashed var(--border-color);' : ''}">
+                ${row(`<strong>${i + 1}. ${_esc(pr.type)}</strong> <span style="color:${_defectCat(cat).color};font-size:.74rem;">${_defectCat(cat).label}</span> ${_fmt(pr.qty)}개 · 전체 불량의 <strong style="color:var(--accent-red);">${(pr.share * 100).toFixed(1)}%</strong> — 아래 ${pr.parts.length}개 품명이 ${(pr.cover * 100).toFixed(0)}%`)}
+                <div style="display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 4px;">${pr.parts.map(x => `<span style="display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--border-color);border-radius:8px;font-size:.78rem;white-space:nowrap;">${_esc(x.part)} <strong>${pct(x.rate)}</strong>${button(pr.type, x.part)}</span>`).join('')}</div>
+                <div style="font-size:.78rem;color:var(--text-secondary);line-height:1.6;">${guide}</div>
+            </div>`;
+        }).join('') : none('선택한 조건에 불량이 없습니다.');
+
+        const t = r.trends;
+        const trend = !t.enough ? none('비교할 두 기간의 검사 기록이 부족합니다.') : (t.worse.length || t.better.length) ? [
+            ...t.worse.slice(0, AUTO.listMax).map(x => row(`<strong style="color:var(--accent-red);">▲ 악화</strong> <strong>${_esc(x.type)}</strong> ${pct(x.before)} → ${pct(x.now)}${x.part ? ` — 가장 많이 늘어난 품명: ${_esc(x.part)}` : ''}`, button(x.type, x.part))),
+            ...t.better.slice(0, AUTO.listMax).map(x => row(`<strong style="color:var(--accent-green);">▼ 개선</strong> <strong>${_esc(x.type)}</strong> ${pct(x.before)} → ${pct(x.now)} — 바꾼 조건이 있으면 표준에 남기세요.`))
+        ].join('') : none('뚜렷하게 늘거나 준 불량이 없습니다.');
+
+        const pattern = r.patterns.length ? r.patterns.slice(0, AUTO.listMax).map(x => x.kind === 'time'
+            ? row(`<strong>${_esc(x.part)}</strong> ${_esc(x.type)} — ${x.pm > x.am ? '오후' : '오전'}에 높음 (오전 ${pct(x.am)} / 오후 ${pct(x.pm)}). ${x.pm > x.am ? '점심시간 부스·지그 청소와 필터 상태를 확인하세요.' : '작업 시작 전 설비 예열·청소 상태를 확인하세요.'}`, button(x.type, x.part))
+            : row(`<strong>레이져 ${_esc(x.machine)}</strong> ${_esc(x.type)} ${pct(x.rate)} — 다른 호기 평균 ${pct(x.rest)}. 해당 호기의 설정과 지그·취급 상태를 비교하세요. <span style="color:var(--text-muted);">(생산 품목 차이일 수 있음)</span>`)
+        ).join('') + more(r.patterns) : none('시간대나 호기에 따른 뚜렷한 차이가 없습니다.');
+
+        const untracked = r.priorities.filter(pr => !_openTask(pr.type, ''));
+        const gaps = [
+            r.noGuide.length ? row(`원인·조치가 비어 있는 주요 불량: <strong>${r.noGuide.map(_esc).join(', ')}</strong> — 관리/설정의 불량 유형에서 입력하세요.`) : '',
+            untracked.length ? row(`개선 과제가 없는 최우선 불량: <strong>${untracked.map(x => _esc(x.type)).join(', ')}</strong>`) : ''
+        ].join('');
+
+        el.innerHTML = wrap(`
+            ${section(`긴급 — 최근 ${AUTO.surgeDays}일 급증 (기준일 ${r.anchor})`, '#dc2626', surge)}
+            ${section('최우선 개선 대상 — 선택한 기간', '#ea580c', priority)}
+            ${section(`최근 변화 — 기준일까지 ${AUTO.trendDays / 7}주와 그 앞 ${AUTO.trendDays / 7}주`, '#7c3aed', trend)}
+            ${section('패턴 — 시간대·호기', '#2563eb', pattern)}
+            ${gaps ? section('관리 보완', '#64748b', gaps) : ''}`);
     }
 
     // ── 개선 효과 — 대책 적용일 전 4주와 후 4주 비교 ─────────────────────────
@@ -42828,7 +43092,7 @@ var QualityPerformanceModule = (function() {
     function search() {
         _anaHost = null;
         _baseMemo = {};
-        try { _renderDimFilters(); _renderTypeFocus(); _renderSummary(); _renderTrend(); _renderTools(); _renderCharts(); _renderDefectAnalysis(); _renderAggregate(); _renderWorst(); _renderRecords(); }
+        try { _renderDimFilters(); _renderTypeFocus(); _renderAuto(); _renderSummary(); _renderTrend(); _renderTools(); _renderCharts(); _renderDefectAnalysis(); _renderAggregate(); _renderWorst(); _renderRecords(); }
         finally { _baseMemo = null; }
     }
 
@@ -43725,7 +43989,7 @@ var QualityPerformanceModule = (function() {
     function exportData() { const rows = _filtered().map(r => [r.year,r.month,_catLabel(r.category),r.process||'',r.line||'',r.partName||'',r.defectType||'',r.partner||'',r.inputQty||0,r.defectQty||0,r.reworkQty||0,r.rootCause||'',r.correctiveAction||'',r.effectiveness||'',r.actionStatus||'']); Storage.exportToCSV(['년도','월','구분','공정','라인','품목','불량유형','고객/외주처','대상수량','불량수','재작업수','근본원인','개선대책','유효성평가','상태'], rows, '품질실적'); }
     function _esc(s) { return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     function _js(s) { return String(s ?? '').replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
-    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst, renderDefectAnalysisInto, setFilter, resetFilter, setFocusSort, openImprovement, getEffect, isEffectDataReady, setTool, setHeatCol, setLayer, drill, setPeriod, setRange, setParetoCat };
+    return { render, search, toggleRecords, setAnalysis, toggleAnalysisRow, switchAgg, openTargetModal, saveTargets, openRecordModal, saveNew, edit, saveEdit, remove, openActionModal, saveAction, exportData, getLineWorst, renderDefectAnalysisInto, setFilter, resetFilter, setFocusSort, openImprovement, getEffect, isEffectDataReady, setTool, setHeatCol, setLayer, drill, setPeriod, setRange, setParetoCat, setTab, registerAuto };
 })();
 
 /**

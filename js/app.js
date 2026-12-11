@@ -361,7 +361,6 @@ const App = (function() {
         });
         Router.registerModule('painting-inspection', PaintingInspectionModule);
         Router.registerModule('painting-rework-wip', ReworkWipModule);
-        Router.registerModule('painting-quality-performance', PaintingQualityPerformanceModule);
         Router.registerModule('laser-process', LaserHubModule);
         Router.registerModule('laser-wip', LaserWipModule);
         // 개별 페이지 라우트도 유지 (내부 링크 호환)

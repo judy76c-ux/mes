@@ -157,7 +157,6 @@ const Router = (function() {
         'painting-work-a': '도장-A 작업',
         'painting-work-b': '도장-B 작업',
         'painting-inspection': '도장작업',
-        'painting-quality-performance': '도장품 실적',
         'laser-process': '레이저 작업',
         'laser-wip': '재공품 현황',
         'laser-standby': '레이져대기품현황',
@@ -281,7 +280,6 @@ const Router = (function() {
         'shipping-standard': { target: 'shipping-overview', label: '출하검사 현황으로 돌아가기' },
         'shipping-std-photo': { target: 'shipping-overview', label: '출하검사 현황으로 돌아가기' },
         'product-outgoing': { target: 'product-warehouse', label: '제품창고로 돌아가기' },
-        'painting-quality-performance': { target: 'quality-performance', label: '품질 실적으로 돌아가기' },
         'jig-management': { target: 'painting-jig', label: '도장지그로 돌아가기' },
         'jig-life-standard': { target: 'painting-jig', label: '도장지그로 돌아가기' },
         'jig-master': { target: 'painting-jig', label: '도장지그로 돌아가기' },
@@ -526,7 +524,7 @@ const Router = (function() {
         if (pageName === 'painting-work' || pageName === 'painting-work-a' || pageName === 'painting-work-b'
             || pageName === 'painting-input' || pageName === 'painting-input-a' || pageName === 'painting-input-b'
             || pageName === 'painting-inspection' || pageName === 'painting-rework-wip'
-            || pageName === 'painting-quality-performance' || pageName === 'painting-process') {
+            || pageName === 'painting-process') {
             if (document.querySelector('.nav-item[data-page="painting-process"]')) return 'painting-process';
         }
         if (pageName === 'painting-work') return 'painting-work-a';
