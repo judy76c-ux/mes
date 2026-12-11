@@ -5,7 +5,8 @@
  *   - 스토어 prod_conditions 중 _docKind === 'paint_mix'
  *   - 기록 필드: date, line, carModel, partName, color, productionQty, workId, usages[]
  *   - usages[]: paintName, role, residualUseG, warehouseUseG, usageG
- * 개당 사용량: 생산수량이 있는 배합 기록만으로 (사용량 합 ÷ 생산수량 합) 가중 평균
+ * 개당 사용량: 전체 이력에서 생산수량이 있는 배합 기록만으로 (사용량 합 ÷ 생산수량 합) 가중 평균.
+ *   단, 같은 품목·도장 구분의 중앙값보다 지나치게 많이/적게 쓴 배합(이상치)은 평균에서 뺀다 (_markOutliers)
  * 경화제·희석제는 기본 제외(배합 이력 화면과 동일 기준), 옵션으로 포함 가능
  * 하도/상도/클리어 판별: ① usage.paintSpec(Primer=하도, Color=상도, Clear=클리어)
  *   ② 도료명 표기 '(하도)'/'(상도)'/CLEAR·클리어 ③ 도료 마스터 paintSpec(공용 제외) ④ 미분류
@@ -21,6 +22,8 @@ var PaintUsageAnalysisModule = (function () {
     const COATS = ['하도', '상도', '클리어', '미분류'];
     const COAT_COLORS = { '하도': '#d97706', '상도': '#2563eb', '클리어': '#0891b2', '미분류': '#94a3b8' };
     const MIN_SAMPLES = 3;   // 기준 설정용 최소 표본(배합 건수)
+    const OUT_LOW = 0.5, OUT_HIGH = 2;   // 개당 사용량이 중앙값의 이 배수를 벗어나면 이상치
+    const OUT_TEXT = '중앙값의 절반 미만이거나 2배 초과';
 
     let _last = null;   // 마지막 집계 결과 (CSV 내보내기용)
 
@@ -80,10 +83,6 @@ var PaintUsageAnalysisModule = (function () {
         container.innerHTML = `
         <div class="fade-in-up pua-page">
             <div class="filter-bar" style="flex-wrap:wrap;gap:10px;margin-bottom:14px;align-items:flex-end;">
-                <div class="form-group"><label class="form-label" style="white-space:nowrap;">시작일</label>
-                    <input type="date" class="form-input" id="puaStart" value="${UIUtils.monthAgo()}"></div>
-                <div class="form-group"><label class="form-label" style="white-space:nowrap;">종료일</label>
-                    <input type="date" class="form-input" id="puaEnd" value="${UIUtils.today()}"></div>
                 <div class="form-group"><label class="form-label" style="white-space:nowrap;">라인</label>
                     <select class="form-select" id="puaLine" onchange="PaintUsageAnalysisModule.refresh()">
                         <option value="">전체</option><option value="A">A 라인</option><option value="B">B 라인</option>
@@ -106,17 +105,14 @@ var PaintUsageAnalysisModule = (function () {
                 </div>
             </div>
             <div style="font-size:0.78rem;color:var(--text-muted);margin:-6px 0 12px;">
-                근거: 배합작업 도료사용 등록 기록 · 사용량 = 잔량 사용 + 창고 출고 사용(g) · 개당 평균 = 생산수량이 있는 배합 기록의 사용량 합 ÷ 생산수량 합
+                근거: 배합작업 도료사용 등록 전체 이력 · 사용량 = 잔량 사용 + 창고 출고 사용(g) · 개당 평균 = 생산수량이 있는 배합 기록의 사용량 합 ÷ 생산수량 합
+                · 같은 품목·도장 구분에서 개당 사용량이 ${OUT_TEXT}인 배합은 평균에서 제외 (배합 ${MIN_SAMPLES}건 이상일 때)
             </div>
             <div id="puaCoatStd" style="margin-bottom:14px;"></div>
             <div class="stat-cards" id="puaStats" style="margin-bottom:14px;"></div>
 
             <div id="puaTables"></div>
         </div>`;
-        ['puaStart', 'puaEnd'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.addEventListener('change', refresh);
-        });
         refresh();
     }
 
@@ -124,7 +120,7 @@ var PaintUsageAnalysisModule = (function () {
     function _filters() {
         const v = id => (document.getElementById(id) || {}).value || '';
         return {
-            start: v('puaStart'), end: v('puaEnd'), line: v('puaLine'), car: v('puaCar'), paint: v('puaPaint'),
+            line: v('puaLine'), car: v('puaCar'), paint: v('puaPaint'),
             includeSub: !!(document.getElementById('puaSub') || {}).checked
         };
     }
@@ -136,8 +132,6 @@ var PaintUsageAnalysisModule = (function () {
         _mixes().forEach(m => {
             const date = _dateOf(m);
             if (!date) return;
-            if (f.start && date < f.start) return;
-            if (f.end && date > f.end) return;
             const line = _lineCode(m.line);
             if (f.line && line !== f.line) return;
             const car = String(m.carModel || '').trim();
@@ -157,7 +151,41 @@ var PaintUsageAnalysisModule = (function () {
                 qty, totalG, usages
             });
         });
+        _markOutliers(rows);
         return rows;
+    }
+
+    // 이상치 판정 단위: 구분을 아는 도료는 도장 구분, 모르는 도료는 도료 단위
+    const _rateKey = u => (u.coat !== '미분류' ? 'coat:' + u.coat : 'mat:' + u.materialId);
+
+    /** 같은 라인·차종·품명·컬러·구분의 배합들 중 개당 사용량이 중앙값에서 크게 벗어난 것에 u.out 표시.
+     *  표본이 MIN_SAMPLES 건 미만이면 어느 쪽이 정상인지 알 수 없으므로 제외하지 않는다.
+     *  r.out = 그 배합에 이상치 구분이 하나라도 있음 (배합 전체 합계의 개당 평균에서 제외) */
+    function _markOutliers(rows) {
+        const groups = new Map();
+        rows.forEach(r => {
+            if (!(r.qty > 0)) return;
+            const inRow = new Map();
+            r.usages.forEach(u => {
+                const k = _rateKey(u);
+                if (!inRow.has(k)) inRow.set(k, []);
+                inRow.get(k).push(u);
+            });
+            inRow.forEach((list, k) => {
+                const key = [r.line, r.car, r.part, r.color, k].join('|');
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push({ r, list, perEa: list.reduce((s, u) => s + u.g, 0) / r.qty });
+            });
+        });
+        groups.forEach(samples => {
+            if (samples.length < MIN_SAMPLES) return;
+            const med = _median(samples.map(x => x.perEa));
+            samples.forEach(x => {
+                if (x.perEa >= med * OUT_LOW && x.perEa <= med * OUT_HIGH) return;
+                x.list.forEach(u => { u.out = true; });
+                x.r.out = true;
+            });
+        });
     }
 
     function _group(rows, keyFn, labelFn) {
@@ -169,7 +197,7 @@ var PaintUsageAnalysisModule = (function () {
             if (!g) { g = { key: k, label: labelFn ? labelFn(r, k) : k, count: 0, totalG: 0, qty: 0, gWithQty: 0 }; map.set(k, g); }
             g.count++;
             g.totalG += r.totalG;
-            if (r.qty > 0) { g.qty += r.qty; g.gWithQty += r.totalG; }
+            if (r.qty > 0 && !r.out) { g.qty += r.qty; g.gWithQty += r.totalG; }
         });
         return [...map.values()].map(g => Object.assign(g, {
             avgPerMix: g.count ? g.totalG / g.count : 0,
@@ -185,14 +213,14 @@ var PaintUsageAnalysisModule = (function () {
             r.usages.forEach(u => {
                 const k = u.paintName + '|' + u.role + '|' + u.coat;
                 const x = inRow.get(k);
-                if (x) x.g += u.g; else inRow.set(k, { paintName: u.paintName, role: u.role, coat: u.coat, g: u.g });
+                if (x) x.g += u.g; else inRow.set(k, { paintName: u.paintName, role: u.role, coat: u.coat, g: u.g, out: u.out });
             });
             inRow.forEach((u, k) => {
                 let g = map.get(k);
                 if (!g) { g = { key: k, label: u.paintName, role: u.role, coat: u.coat, count: 0, totalG: 0, qty: 0, gWithQty: 0 }; map.set(k, g); }
                 g.count++;
                 g.totalG += u.g;
-                if (r.qty > 0) { g.qty += r.qty; g.gWithQty += u.g; }
+                if (r.qty > 0 && !u.out) { g.qty += r.qty; g.gWithQty += u.g; }
             });
         });
         return [...map.values()].map(g => Object.assign(g, {
@@ -204,6 +232,16 @@ var PaintUsageAnalysisModule = (function () {
     /** 품목(라인+차종+품명+컬러) × 도장 구분(하도/상도/클리어) 사용 기준 집계
      *  개당 평균 = Σ사용량 ÷ Σ생산수량 (생산수량 있는 건만), 최소·중앙·최대 = 배합 건별 개당 사용량 */
     function _coatStd(rows) {
+        // 한 배합의 구분별 합계를 누적한다. 이상치는 횟수·사용량에는 남기고 개당 평균에서만 뺀다.
+        const addSample = (st, r, c, g) => {
+            st.count++;
+            st.totalG += g;
+            if (!(r.qty > 0)) return;
+            st.perEaList.push(g / r.qty);
+            if (r.usages.some(u => u.coat === c && u.out)) { st.excluded++; return; }
+            st.qty += r.qty; st.gWithQty += g;
+        };
+        const newStat = extra => Object.assign({ count: 0, excluded: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] }, extra);
         const map = new Map();
         rows.forEach(r => {
             const key = [r.line, r.car, r.part, r.color].join('|');
@@ -214,10 +252,8 @@ var PaintUsageAnalysisModule = (function () {
             Object.keys(byCoat).forEach(c => {
                 const g = byCoat[c];
                 if (!(g > 0)) return;
-                const st = it.coats[c] || (it.coats[c] = { count: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] });
-                st.count++;
-                st.totalG += g;
-                if (r.qty > 0) { st.qty += r.qty; st.gWithQty += g; st.perEaList.push(g / r.qty); }
+                const st = it.coats[c] || (it.coats[c] = newStat());
+                addSample(st, r, c, g);
             });
         });
         // 라인 × 구분 소계 — 생산수량은 해당 구분이 쓰인 배합 건마다 1회만 더한다 (하도·상도 중복 합산 없음)
@@ -229,11 +265,9 @@ var PaintUsageAnalysisModule = (function () {
                 const g = byCoat[c];
                 if (!(g > 0)) return;
                 const k = r.line + '|' + c;
-                const st = lineCoat.get(k) || { line: r.line, coat: c, count: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] };
+                const st = lineCoat.get(k) || newStat({ line: r.line, coat: c });
                 lineCoat.set(k, st);
-                st.count++;
-                st.totalG += g;
-                if (r.qty > 0) { st.qty += r.qty; st.gWithQty += g; st.perEaList.push(g / r.qty); }
+                addSample(st, r, c, g);
             });
         });
         const _fin = st => {
@@ -242,7 +276,7 @@ var PaintUsageAnalysisModule = (function () {
             st.min = st.perEaList.length ? Math.min(...st.perEaList) : null;
             st.max = st.perEaList.length ? Math.max(...st.perEaList) : null;
             st.median = _median(st.perEaList);
-            st.lowSample = st.count < MIN_SAMPLES;
+            st.lowSample = st.count - st.excluded < MIN_SAMPLES;
         };
         lineCoat.forEach(_fin);
         const items = [...map.values()];
@@ -262,11 +296,9 @@ var PaintUsageAnalysisModule = (function () {
                 const g = byCoat[c];
                 if (!(g > 0)) return;
                 const k = r.car + '|' + c;
-                const st = carCoat.get(k) || { car: r.car, coat: c, count: 0, totalG: 0, qty: 0, gWithQty: 0, perEaList: [] };
+                const st = carCoat.get(k) || newStat({ car: r.car, coat: c });
                 carCoat.set(k, st);
-                st.count++;
-                st.totalG += g;
-                if (r.qty > 0) { st.qty += r.qty; st.gWithQty += g; st.perEaList.push(g / r.qty); }
+                addSample(st, r, c, g);
             });
         });
         carCoat.forEach(_fin);
@@ -275,8 +307,8 @@ var PaintUsageAnalysisModule = (function () {
     }
 
     /** 도료사용등록·실적 표 참고용 개당 평균(g/ea) — 이 분석 화면의 "품목별 하도·상도 사용 기준"과 같은 값.
-     *  같은 라인·차종·품명·컬러의 최근 1개월(화면 기본 조회 기간) 기록을 도장 구분별로 사용량 합 ÷ 생산수량 합.
-     *  최근 1개월에 그 구분의 기록이 없으면 전체 기간 평균을 쓴다. 구분을 알 수 없는 도료는 도료 단위로 계산한다. */
+     *  같은 라인·차종·품명·컬러의 전체 이력을 도장 구분별로 (이상치 제외) 사용량 합 ÷ 생산수량 합.
+     *  구분을 알 수 없는 도료는 도료 단위로 계산한다. */
     // 목록처럼 여러 건을 계산할 때는 collectRateRows() 결과를 rows 로 넘겨 재집계를 피한다.
     function collectRateRows() { return _collect({ includeSub: false }); }
 
@@ -286,25 +318,23 @@ var PaintUsageAnalysisModule = (function () {
         const car = String(t.carModel || '').trim();
         const part = String(t.partName || '').trim();
         const color = String(t.color || '').trim();
-        const from = UIUtils.monthAgo(), to = UIUtils.today();
-        const recent = new Map(), all = new Map();
-        const add = (map, key, g, qty) => {
-            const st = map.get(key) || { g: 0, qty: 0, count: 0 };
-            st.g += g; st.qty += qty; st.count++;
-            map.set(key, st);
-        };
+        const stats = new Map();
         if (car && part) {
             (rows || collectRateRows()).forEach(r => {
                 if (!(r.qty > 0)) return;
                 if (r.line !== line || r.car !== car || r.part !== part || r.color !== color) return;
-                const sums = {};
+                const sums = new Map();
                 r.usages.forEach(u => {
-                    const key = u.coat !== '미분류' ? 'coat:' + u.coat : 'mat:' + u.materialId;
-                    sums[key] = (sums[key] || 0) + u.g;
+                    const k = _rateKey(u);
+                    const x = sums.get(k) || { g: 0, out: false };
+                    x.g += u.g; x.out = x.out || !!u.out;
+                    sums.set(k, x);
                 });
-                Object.keys(sums).forEach(k => {
-                    add(all, k, sums[k], r.qty);
-                    if (r.date >= from && r.date <= to) add(recent, k, sums[k], r.qty);
+                sums.forEach((x, k) => {
+                    const st = stats.get(k) || { g: 0, qty: 0, count: 0, excluded: 0 };
+                    stats.set(k, st);
+                    if (x.out) { st.excluded++; return; }
+                    st.g += x.g; st.qty += r.qty; st.count++;
                 });
             });
         }
@@ -312,10 +342,13 @@ var PaintUsageAnalysisModule = (function () {
         return {
             find(u) {
                 const coat = _coatOf(u, matMap);
-                const key = coat !== '미분류' ? 'coat:' + coat : 'mat:' + u.materialId;
-                const st = recent.get(key) || all.get(key);
-                if (!st) return null;
-                return { perEa: st.g / st.qty, count: st.count, lowSample: st.count < MIN_SAMPLES, coat: coat !== '미분류' ? coat : '', period: recent.has(key) ? '최근 1개월' : '전체 기간' };
+                const st = stats.get(_rateKey({ coat, materialId: u.materialId }));
+                if (!st || !st.count) return null;
+                return {
+                    perEa: st.g / st.qty, count: st.count, excluded: st.excluded, lowSample: st.count < MIN_SAMPLES,
+                    coat: coat !== '미분류' ? coat : '',
+                    period: st.excluded ? `전체 이력, 이상치 ${st.excluded}건 제외` : '전체 이력'
+                };
             }
         };
     }
@@ -338,7 +371,7 @@ var PaintUsageAnalysisModule = (function () {
         const el = document.getElementById('puaStats');
         if (!el) return;
         const totalG = rows.reduce((s, r) => s + r.totalG, 0);
-        const withQty = rows.filter(r => r.qty > 0);
+        const withQty = rows.filter(r => r.qty > 0 && !r.out);
         const qty = withQty.reduce((s, r) => s + r.qty, 0);
         const gq = withQty.reduce((s, r) => s + r.totalG, 0);
         const days = new Set(rows.map(r => r.date)).size;
@@ -439,11 +472,12 @@ var PaintUsageAnalysisModule = (function () {
      * 행: 라인 → 차종 → 품명 → 컬러 → 구분(하도/상도/클리어). 라인 끝에 구분별 소계 + 라인 합계 */
     function _coatCells(st, c, strong) {
         const low = st.lowSample ? ` <span style="font-size:0.7rem;font-weight:600;color:#b45309;background:#fef3c7;border-radius:4px;padding:1px 5px;">표본 부족</span>` : '';
+        const cut = st.excluded ? ` <span style="font-size:0.7rem;color:var(--text-muted);" title="${OUT_TEXT}인 배합은 개당 평균에서 제외">(${st.excluded}건 제외)</span>` : '';
         return `<td style="${TDR}">${UIUtils.formatNumber(st.count)}</td>
             <td style="${TDR}${strong ? 'font-weight:700;' : ''}">${_fmt(st.totalG)}</td>
             <td style="${TDR}">${_fmt(st.avgPerMix)}</td>
             <td style="${TDR}">${st.qty ? UIUtils.formatNumber(st.qty) : '-'}</td>
-            <td style="${TDR}font-weight:700;color:${st.lowSample ? 'var(--text-muted)' : COAT_COLORS[c] || 'inherit'};">${st.perEa != null ? _fmt2(st.perEa) : '-'}${low}</td>
+            <td style="${TDR}font-weight:700;color:${st.lowSample ? 'var(--text-muted)' : COAT_COLORS[c] || 'inherit'};">${st.perEa != null ? _fmt2(st.perEa) : '-'}${cut}${low}</td>
             <td style="${TDR}">${_fmt2(st.min)}</td>
             <td style="${TDR}">${_fmt2(st.median)}</td>
             <td style="${TDR}">${_fmt2(st.max)}</td>`;
@@ -504,11 +538,11 @@ var PaintUsageAnalysisModule = (function () {
         const unclassified = rows.reduce((n, r) => n + r.usages.filter(u => u.coat === '미분류').length, 0);
         const lineTotals = new Map((byLine || []).map(g => [g.key, g]));
         const itemsOf = ln => d.items.filter(it => it.label.line === ln);
-        const note = `개당 평균 = 구분별 사용량 합 ÷ 생산수량 합 · 최소/중앙값/최대 = 배합 건별 개당 사용량(g/개) · 배합 ${MIN_SAMPLES}건 미만은 '표본 부족'` +
+        const note = `개당 평균 = 구분별 사용량 합 ÷ 생산수량 합 (${OUT_TEXT}인 이상치 제외, 괄호는 제외 건수) · 최소/중앙값/최대 = 이상치를 포함한 배합 건별 개당 사용량(g/개) · 제외 후 ${MIN_SAMPLES}건 미만은 '표본 부족'` +
             ` · 합계의 생산수량은 배합 건마다 한 번만 더함(하도·상도 중복 합산 없음)` +
             ` · 구분 판별: 배합 기록의 도료 사양(Primer=하도, Color=상도, Clear=클리어) → 도료명 → 도료 마스터` +
             (unclassified ? ` · <strong style="color:#b45309;">미분류 사용 내역 ${unclassified}건</strong>` : '');
-        // 생산수량 입력 오류 의심(배합 1건 100만 개 초과) — 개당 사용량을 왜곡하므로 화면에 알린다 (계산에서 임의 제외하지 않음)
+        // 생산수량 입력 오류 의심(배합 1건 100만 개 초과) — 개당 사용량을 왜곡하므로 화면에 알린다
         const suspect = rows.filter(r => r.qty > 1000000);
         const warn = suspect.length ? `<div style="margin:8px 14px 0;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:0.8rem;">
                 <strong>생산수량 확인 필요 ${suspect.length}건</strong> — 개당 사용량이 0에 가깝게 왜곡됩니다. 해당 도장 작업일지의 생산수량을 확인하세요:
@@ -545,11 +579,11 @@ var PaintUsageAnalysisModule = (function () {
         const out = [];
         const sec = (title, head, list) => { out.push([`[${title}]`]); out.push(head); list.forEach(r => out.push(r)); out.push([]); };
 
-        out.push([`조건: ${d.f.start || '-'} ~ ${d.f.end || '-'} / 라인 ${d.f.line || '전체'} / 차종 ${d.f.car || '전체'} / 도료 ${d.f.paint || '전체'} / 경화제·희석제 ${d.f.includeSub ? '포함' : '제외'}`]);
+        out.push([`조건: 전체 이력 (개당 평균은 ${OUT_TEXT}인 배합 제외) / 라인 ${d.f.line || '전체'} / 차종 ${d.f.car || '전체'} / 도료 ${d.f.paint || '전체'} / 경화제·희석제 ${d.f.includeSub ? '포함' : '제외'}`]);
         out.push([]);
         const cs = d.coatStd;
-        const CH = ['라인', '차종', '품명', '컬러', '구분', '배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소(g/개)', '중앙값(g/개)', '최대(g/개)', '표본'];
-        const cv = st => [st.count, n1(st.totalG), n1(st.avgPerMix), st.qty || '', n2(st.perEa), n2(st.min), n2(st.median), n2(st.max), st.lowSample ? '표본 부족' : ''];
+        const CH = ['라인', '차종', '품명', '컬러', '구분', '배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소(g/개)', '중앙값(g/개)', '최대(g/개)', '표본', '이상치 제외(건)'];
+        const cv = st => [st.count, n1(st.totalG), n1(st.avgPerMix), st.qty || '', n2(st.perEa), n2(st.min), n2(st.median), n2(st.max), st.lowSample ? '표본 부족' : '', st.excluded || ''];
         const lt = new Map(d.byLine.map(g => [g.key, g]));
         const stdRows = [];
         cs.items.forEach((it, idx) => {
@@ -562,7 +596,7 @@ var PaintUsageAnalysisModule = (function () {
             }
         });
         sec('품목별 하도·상도 사용 기준', CH, stdRows);
-        const GH = ['구분', '배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소(g/개)', '중앙값(g/개)', '최대(g/개)', '표본'];
+        const GH = ['구분', '배합 횟수', '합계(g)', '1회 평균(g)', '생산수량(ea)', '개당 평균(g/개)', '최소(g/개)', '중앙값(g/개)', '최대(g/개)', '표본', '이상치 제외(건)'];
         const groupRows = (list, coatMap) => {
             const outRows = [];
             list.forEach(g => {
