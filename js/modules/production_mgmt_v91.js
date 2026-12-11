@@ -42735,6 +42735,8 @@ var QualityPerformanceModule = (function() {
         surgeDays: 14, surgeBaseDays: 90, surgeRatio: 3, surgeGap: 0.02, surgeCount: 50, surgeQty: 100, surgeBaseQty: 500, // 급증
         topTypes: 3, topParts: 4, partCover: 0.6,                                   // 최우선 대상
         trendDays: 28, trendRatio: 1.3, trendGap: 0.001, trendCount: 100,           // 최근 변화
+        worstMax: 10, worstQty: 500,                                                // 불량률 높은 품명
+        trendLowQty: 0.2,                                                           // 생산이 이 비율 밑으로 줄면 개선 판단 보류
         patternQty: 1000, patternRatio: 1.5, timeGap: 0.01, machineGap: 0.001,      // 패턴
         listMax: 5
     };
@@ -42779,6 +42781,13 @@ var QualityPerformanceModule = (function() {
         });
         return found.sort((x, y) => (y.rate - y.base) * y.input - (x.rate - x.base) * x.input);
     }
+    /** 불량률 높은 품명 — 검사 수량이 너무 적은 품명은 뺀다 */
+    function _findWorstParts(rows) {
+        return Array.from(_groupBy(rows, r => _anaKey('part', r)), ([part, list]) => {
+            const sum = _sum(list);
+            return { part, input: sum.input, defect: sum.defect, rate: sum.input > 0 ? sum.defect / sum.input : 0, types: _defectTypeTotals(list).slice(0, 3) };
+        }).filter(x => x.input >= AUTO.worstQty && x.defect > 0).sort((x, y) => y.rate - x.rate).slice(0, AUTO.worstMax);
+    }
     /** 최우선 대상 — 많은 불량 유형과 그 불량이 몰린 품명 */
     function _findPriorities(rows) {
         const ranked = _defectTypeTotals(rows);
@@ -42808,21 +42817,31 @@ var QualityPerformanceModule = (function() {
         const result = { recentFrom, anchor, worse: [], better: [], enough: rIn > 0 && pIn > 0 };
         if (!result.enough) return result;
         const types = new Set(_defectTypeTotals(recent).concat(_defectTypeTotals(prev)).map(([t]) => t));
+        const prevBy = _groupBy(prev, r => _anaKey('part', r)), recentBy = _groupBy(recent, r => _anaKey('part', r));
+        const parts = Array.from(new Set([...prevBy.keys(), ...recentBy.keys()]));
         types.forEach(type => {
+            // 품명별 이전·최근 검사수량(pi, ri)과 이 불량 수(pq, rq)
+            const stats = parts.map(part => {
+                const old = prevBy.get(part) || [], cur = recentBy.get(part) || [];
+                return { part, pi: _sum(old).input, pq: _typeCount(old, type), ri: _sum(cur).input, rq: _typeCount(cur, type) };
+            });
             const rn = _typeCount(recent, type), pn = _typeCount(prev, type);
             const now = rn / rIn, before = pn / pIn;
             if (rn >= AUTO.trendCount && now >= before * AUTO.trendRatio && now - before >= AUTO.trendGap) {
                 // 늘어난 양이 가장 큰 품명
-                const prevBy = _groupBy(prev, r => _anaKey('part', r));
-                const top = Array.from(_groupBy(recent, r => _anaKey('part', r)), ([part, list]) => {
-                    const old = prevBy.get(part) || [];
-                    const oldInput = _sum(old).input;
-                    const expected = oldInput > 0 ? _typeCount(old, type) / oldInput * _sum(list).input : 0;
-                    return { part, up: _typeCount(list, type) - expected };
-                }).sort((x, y) => y.up - x.up)[0];
-                result.worse.push({ type, before, now, qty: rn, part: top && top.up > 0 ? top.part : '' });
+                const up = x => x.rq - (x.pi > 0 ? x.pq / x.pi * x.ri : 0);
+                const top = stats.slice().sort((x, y) => up(y) - up(x))[0];
+                result.worse.push({ type, before, now, qty: rn, top: top && up(top) > 0 ? top : null });
             } else if (pn >= AUTO.trendCount && now <= before * (2 - AUTO.trendRatio) && before - now >= AUTO.trendGap) {
-                result.better.push({ type, before, now });
+                // 전체 불량률을 가장 많이 끌어내린 품명. 그 품명의 불량률이 실제로 줄었는지 따로 본다.
+                const down = x => x.pq / pIn - x.rq / rIn;
+                const top = stats.slice().sort((x, y) => down(y) - down(x))[0];
+                const reason = !top || !top.pi ? 'real'
+                    : !top.ri ? 'none'
+                    : top.ri < top.pi * AUTO.trendLowQty ? 'low'
+                    : top.rq / top.ri > top.pq / top.pi * (2 - AUTO.trendRatio) ? 'same'
+                    : 'real';
+                result.better.push({ type, before, now, top: top || null, reason });
             }
         });
         result.worse.sort((x, y) => (y.now - y.before) - (x.now - x.before));
@@ -42892,6 +42911,7 @@ var QualityPerformanceModule = (function() {
         const catOf = t => (items.filter(x => x.type === t).sort((x, y) => y.qty - x.qty)[0] || {}).cat || '';
         return {
             anchor, total: _sum(periodRows), priorities, catOf,
+            worstParts: _findWorstParts(periodRows),
             surges: _findSurges(daily, anchor),
             trends: _findTrends(daily, anchor),
             patterns: _findPatterns(priorities, layer('time'), layer('machine')),
@@ -42959,6 +42979,16 @@ var QualityPerformanceModule = (function() {
         const surge = table(['일자', '불량 유형', '품명', '불량률', '평소', '평소 대비', '검사'],
             surgeRows && surgeRows + more(r.surges), `최근 ${AUTO.surgeDays}일 안에 평소의 ${AUTO.surgeRatio}배를 넘게 튄 검사가 없습니다.`);
 
+        const worstRows = r.worstParts.map((x, i) => {
+            const main = x.types[0] ? x.types[0][0] : '';
+            const detail = x.types.map(([type, qty]) => `<span style="display:inline-block;margin-right:12px;white-space:nowrap;">${_esc(type)} <strong>${pct(qty / x.input)}</strong></span>`).join('');
+            return `<tr><td class="mid">${i + 1}</td><td><strong>${main ? _esc(main) : '-'}</strong></td><td><strong>${name(x.part)}</strong></td>
+                <td class="num">${red(pct(x.rate))}</td><td class="num">${_fmt(x.defect)}</td><td class="num">${_fmt(x.input)}</td>
+                <td>${detail || '<span class="sub">불량 유형 기록 없음</span>'}</td>${act(main ? button(main, x.part) : '')}</tr>`;
+        }).join('');
+        const worst = table(['순위', '가장 많은 불량', '차종 · 품명', '불량률', '불량 수', '검사 수', '주요 불량 (불량률)'],
+            worstRows, `검사 수량이 ${_fmt(AUTO.worstQty)}개 이상인 품명에 불량이 없습니다.`);
+
         const priorityRows = r.priorities.map((pr, i) => {
             const cat = r.catOf(pr.type), g = _defectGuide(pr.type, cat);
             const causes = g.causes.map(([k, v]) => `<div><strong>${k}</strong> ${v.map(_esc).join(', ')}</div>`).join('');
@@ -42979,19 +43009,31 @@ var QualityPerformanceModule = (function() {
                 ${act(x ? button(pr.type, x.part) : '')}
             </tr>`).join('');
         }).join('');
-        const priority = table(['순위', '불량 유형', '주요 품명', '품명 불량률', '불량 수', '점유', '원인 후보와 조치'], priorityRows, '선택한 조건에 불량이 없습니다.');
+        const priority = table(['순위', '불량 유형', '차종 · 품명', '품명 불량률', '불량 수', '점유', '원인 후보와 조치'], priorityRows, '선택한 조건에 불량이 없습니다.');
 
         const t = r.trends;
         const weeks = AUTO.trendDays / 7;
+        const partChange = x => {
+            if (!x) return '<span class="sub">특정 품명에 몰리지 않음</span>';
+            const rate = (q, n) => n > 0 ? pct(q / n) : '생산 없음';
+            return `${name(x.part)}<div class="sub">불량률 ${rate(x.pq, x.pi)} → ${rate(x.rq, x.ri)}</div><div class="sub">검사 ${_fmt(x.pi)} → ${_fmt(x.ri)}</div>`;
+        };
+        const BETTER_TODO = {
+            real: '바꾼 조건이 있으면 표준에 반영',
+            none: '이 품명의 생산이 없어 낮아짐. 다시 생산할 때 확인',
+            low: '이 품명의 생산이 크게 줄어 개선 여부는 더 지켜봐야 함',
+            same: '이 품명의 불량률은 줄지 않음. 생산량이 줄어 전체 수치만 낮아짐'
+        };
         const trendRow = (x, worse) => {
-            const color = `var(--accent-${worse ? 'red' : 'green'})`;
-            return `<tr><td class="mid"><strong style="color:${color};">${worse ? '악화' : '개선'}</strong></td>
-                <td><strong>${_esc(x.type)}</strong></td><td>${worse && x.part ? name(x.part) : '<span class="sub">-</span>'}</td>
+            const real = !worse && x.reason === 'real';
+            const color = worse ? 'var(--accent-red)' : real ? 'var(--accent-green)' : 'var(--text-muted)';
+            return `<tr><td class="mid"><strong style="color:${color};white-space:nowrap;">${worse ? '악화' : real ? '개선' : '생산 감소'}</strong></td>
+                <td><strong>${_esc(x.type)}</strong></td><td>${partChange(x.top)}</td>
                 <td class="num">${pct(x.before)}</td><td class="num">${pct(x.now)}</td><td class="num" style="color:${color};font-weight:700;">${point(x.now - x.before)}</td>
-                <td>${worse ? '늘어난 품명의 작업 조건 확인' : '바꾼 조건이 있으면 표준에 반영'}</td>${act(worse ? button(x.type, x.part) : '')}</tr>`;
+                <td>${worse ? '늘어난 품명의 작업 조건 확인' : BETTER_TODO[x.reason]}</td>${act(worse ? button(x.type, x.top ? x.top.part : '') : '')}</tr>`;
         };
         const trendRows = t.enough ? t.worse.slice(0, AUTO.listMax).map(x => trendRow(x, true)).join('') + t.better.slice(0, AUTO.listMax).map(x => trendRow(x, false)).join('') : '';
-        const trend = table(['구분', '불량 유형', '가장 많이 늘어난 품명', `이전 ${weeks}주`, `최근 ${weeks}주`, '증감', '확인할 일'],
+        const trend = table(['구분', '불량 유형', '가장 많이 늘거나 준 품명', `이전 ${weeks}주`, `최근 ${weeks}주`, '증감', '확인할 일'],
             trendRows, t.enough ? '뚜렷하게 늘거나 준 불량이 없습니다.' : '비교할 두 기간의 검사 기록이 부족합니다.');
 
         const patternRows = r.patterns.slice(0, AUTO.listMax).map(x => {
@@ -43015,6 +43057,7 @@ var QualityPerformanceModule = (function() {
         ].filter(Boolean).map(([k, list, todo]) => `<tr><td colspan="3">${k}</td><td colspan="3"><strong>${list.map(_esc).join(', ')}</strong></td><td colspan="${cols - 6}">${todo}</td></tr>`).join('');
 
         el.innerHTML = wrap(`
+            ${section(`불량률 높은 차종 · 품명 — 선택한 기간 (검사 ${_fmt(AUTO.worstQty)}개 이상, 상위 ${AUTO.worstMax}개)`, '#0f766e', worst)}
             ${section(`긴급 — 최근 ${AUTO.surgeDays}일 급증 (기준일 ${r.anchor})`, '#dc2626', surge)}
             ${section('최우선 개선 대상 — 선택한 기간', '#ea580c', priority)}
             ${section(`최근 변화 — 기준일까지 ${weeks}주와 그 앞 ${weeks}주`, '#7c3aed', trend)}
