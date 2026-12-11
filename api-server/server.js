@@ -363,6 +363,129 @@ function _restoreOmittedPhotos(storeName, doc, existing) {
   return out;
 }
 
+// ── 로봇 프로그램(JBI) 원본 파일: NAS 저장 ─────────────────────────────
+// robot_program_files 의 원문(content/rawB64)은 DB 대신 NAS 파일로 두고, 문서에는 fileRef(상대 경로)만 남긴다.
+// 위치: ROBOT_FILE_DIR(환경 변수) 또는 NAS_BACKUP_DIR/robot-programs. NAS가 마운트돼 있지 않으면
+// 원문을 그대로 DB에 저장하고(업로드는 실패하지 않음), 다음 서버 시작 때 NAS로 옮긴다.
+const ROBOT_STORE = 'robot_program_files';
+const ROBOT_FILE_DIR_ENV = process.env.ROBOT_FILE_DIR || '';
+
+function getRobotFileDir() {
+  if (ROBOT_FILE_DIR_ENV) return ROBOT_FILE_DIR_ENV;
+  return NAS_BACKUP_DIR ? path.join(NAS_BACKUP_DIR, 'robot-programs') : '';
+}
+
+async function isRobotFileDirReady() {
+  if (ROBOT_FILE_DIR_ENV) return true;
+  return isNasBackupMounted();
+}
+
+function _safeFilePart(v) {
+  const cleaned = String(v == null ? '' : v).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').trim();
+  return cleaned.slice(-100) || '_';
+}
+
+function _robotRelPath(doc) {
+  return [
+    _safeFilePart(doc.line) + '라인',
+    'Robot' + _safeFilePart(doc.robot),
+    _safeFilePart(doc.jobName),
+    (Number(doc.rev) || 0) + '판_' + _safeFilePart(doc.id) + '_' + _safeFilePart(doc.fileName || 'program.JBI')
+  ].join('/');
+}
+
+// fileRef 는 문서에 담겨 오므로, 저장 폴더 밖을 가리키지 못하게 확인한다
+function _robotFullPath(rel) {
+  const base = path.resolve(getRobotFileDir());
+  const full = path.resolve(base, String(rel || ''));
+  if (!full.startsWith(base + path.sep)) throw new Error('invalid file path');
+  return full;
+}
+
+// 원문을 NAS에 쓰고 원문 없는 문서를 돌려준다. 쓰기·되읽기 확인이 안 되면 받은 문서 그대로.
+async function externalizeRobotFile(doc) {
+  if (!doc || typeof doc.content !== 'string' || !doc.content) return doc;
+  try {
+    if (!(await isRobotFileDirReady())) {
+      console.warn('[robot-file] NAS not mounted, keeping content in DB:', doc.id);
+      return doc;
+    }
+    const bytes = doc.rawB64 ? Buffer.from(doc.rawB64, 'base64') : Buffer.from(doc.content, 'utf8');
+    const rel = _robotRelPath(doc);
+    const full = _robotFullPath(rel);
+    await fs.mkdir(path.dirname(full), { recursive: true });
+    await fs.writeFile(full, bytes);
+    const check = await fs.readFile(full);
+    if (!check.equals(bytes)) throw new Error('read-back mismatch');
+    const out = { ...doc, fileRef: rel, fileHasRaw: !!doc.rawB64 };
+    delete out.content;
+    delete out.rawB64;
+    return out;
+  } catch (err) {
+    console.warn('[robot-file] NAS write failed, keeping content in DB:', doc.id, err.message);
+    return doc;
+  }
+}
+
+// NAS 파일에서 원문을 채워 돌려준다. 읽지 못하면 예외.
+async function hydrateRobotFile(doc) {
+  if (!doc || !doc.fileRef || doc.content) return doc;
+  const bytes = await fs.readFile(_robotFullPath(doc.fileRef));
+  if (!doc.fileHasRaw) return { ...doc, content: bytes.toString('utf8') };
+  let text;
+  try { text = new TextDecoder(doc.encoding || 'utf-8').decode(bytes); } catch (_) { text = bytes.toString('utf8'); }
+  return { ...doc, content: text, rawB64: bytes.toString('base64') };
+}
+
+async function hydrateRobotFileSafe(doc) {
+  try { return await hydrateRobotFile(doc); }
+  catch (err) { console.warn('[robot-file] read failed:', doc && doc.id, err.message); return doc; }
+}
+
+// DB에 원문이 남아 있는 판을 NAS로 옮긴다 (서버 시작 때)
+async function migrateRobotFilesToNas() {
+  try {
+    if (!(await isRobotFileDirReady())) { console.warn('[robot-file] NAS not mounted, migration skipped'); return; }
+    const [rows] = await pool.query('SELECT data FROM mes_documents WHERE store_name = ? ORDER BY created_at', [ROBOT_STORE]);
+    let moved = 0;
+    for (const row of rows) {
+      const doc = _parseDoc(row.data);
+      if (!doc || !doc.content) continue;
+      const out = await externalizeRobotFile(doc);
+      if (out.content) continue;
+      await pool.query(
+        'UPDATE mes_documents SET data = ?, updated_at = updated_at WHERE store_name = ? AND id = ?',
+        [JSON.stringify(out), ROBOT_STORE, doc.id]
+      );
+      moved++;
+    }
+    if (moved) console.log('[robot-file] moved to NAS: ' + moved);
+  } catch (err) {
+    console.warn('[robot-file] migration failed:', err.message);
+  }
+}
+
+// 관리/설정 > 시스템 화면용: 저장 위치와 상태
+app.get('/api/robot-files/status', async (req, res) => {
+  try {
+    const dir = getRobotFileDir();
+    const mounted = await isRobotFileDirReady();
+    const [rows] = await pool.query('SELECT data FROM mes_documents WHERE store_name = ?', [ROBOT_STORE]);
+    const docs = rows.map(r => _parseDoc(r.data));
+    res.json({
+      path: dir,
+      mounted,
+      total: docs.length,
+      onNas: docs.filter(d => d.fileRef && !d.content).length,
+      inDb: docs.filter(d => d.content).length,
+      totalBytes: docs.reduce((n, d) => n + (Number(d.size) || 0), 0),
+      disk: mounted ? await readDiskUsage(NAS_BACKUP_DIR && !ROBOT_FILE_DIR_ENV ? NAS_BACKUP_DIR : dir) : null
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/docs/:storeName', async (req, res) => {
   const { storeName } = req.params;
   const lite = req.query.lite === '1' && !!PHOTO_FIELDS[storeName];
@@ -371,10 +494,11 @@ app.get('/api/docs/:storeName', async (req, res) => {
       'SELECT data FROM mes_documents WHERE store_name = ? ORDER BY created_at',
       [storeName]
     );
-    const result = rows.map(r => {
+    let result = rows.map(r => {
       const d = _parseDoc(r.data);
       return lite ? _stripPhotos(storeName, d) : d;
     });
+    if (!lite && storeName === ROBOT_STORE) result = await Promise.all(result.map(hydrateRobotFileSafe));
     res.json(result);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -392,7 +516,12 @@ app.get('/api/docs/:storeName/:id', async (req, res) => {
       [storeName, id]
     );
     if (!rows[0]) return res.status(404).json({ error: 'not found' });
-    res.json(_parseDoc(rows[0].data));
+    let doc = _parseDoc(rows[0].data);
+    if (storeName === ROBOT_STORE) {
+      try { doc = await hydrateRobotFile(doc); }
+      catch (e) { return res.status(503).json({ error: 'NAS에서 로봇 파일 원본을 읽지 못했습니다: ' + e.message }); }
+    }
+    res.json(doc);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -408,6 +537,15 @@ app.put('/api/docs/:storeName/:id', async (req, res) => {
         [storeName, id]
       );
       data = _restoreOmittedPhotos(storeName, data, prev[0] ? _parseDoc(prev[0].data) : null);
+    }
+    if (storeName === ROBOT_STORE && data) {
+      if (!data.content && !data.fileRef) {
+        const [prev] = await pool.query('SELECT data FROM mes_documents WHERE store_name = ? AND id = ?', [storeName, id]);
+        const old = prev[0] ? _parseDoc(prev[0].data) : null;
+        if (old && old.fileRef) data = { ...data, fileRef: old.fileRef, fileHasRaw: !!old.fileHasRaw };
+        else if (old && old.content) data = { ...data, content: old.content, rawB64: old.rawB64 };
+      }
+      data = await externalizeRobotFile({ ...data, id: data.id || id });
     }
     const json = JSON.stringify(data);
     await pool.query(
@@ -426,10 +564,19 @@ app.put('/api/docs/:storeName/:id', async (req, res) => {
 app.delete('/api/docs/:storeName/:id', async (req, res) => {
   const { storeName, id } = req.params;
   try {
+    let fileRef = '';
+    if (storeName === ROBOT_STORE) {
+      const [prev] = await pool.query('SELECT data FROM mes_documents WHERE store_name = ? AND id = ?', [storeName, id]);
+      fileRef = prev[0] ? (_parseDoc(prev[0].data).fileRef || '') : '';
+    }
     await pool.query(
       'DELETE FROM mes_documents WHERE store_name = ? AND id = ?',
       [storeName, id]
     );
+    if (fileRef) {
+      try { await fs.unlink(_robotFullPath(fileRef)); }
+      catch (e) { console.warn('[robot-file] delete failed:', fileRef, e.message); }
+    }
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -663,7 +810,8 @@ async function createBackup(reason = 'manual') {
   const [configRows] = await pool.query('SELECT `key`, `value`, updated_at FROM mes_config ORDER BY `key`');
   const stores = {};
   for (const row of docRows) {
-    const data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+    let data = typeof row.data === 'string' ? JSON.parse(row.data) : row.data;
+    if (row.store_name === ROBOT_STORE) data = await hydrateRobotFileSafe(data);
     if (!stores[row.store_name]) stores[row.store_name] = [];
     stores[row.store_name].push(data);
   }
@@ -1220,6 +1368,7 @@ require('./weather-routes')(app);
 // ?쒕쾭 ?쒖옉
 initDB().then(() => {
   startBackupScheduler();
+  migrateRobotFilesToNas();
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`?? MES API ?쒕쾭 ?ㅽ뻾 以? http://0.0.0.0:${PORT}`);
   });

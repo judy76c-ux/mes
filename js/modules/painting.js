@@ -14123,6 +14123,7 @@ const PaintingInspectionModule = (function() {
         const healCompletedIds = [];
         const inspectionWorks = paintingWorks.filter(w => {
             if (w.inspectionStatus === 'completed') return false;
+            if (w.inspectionWaitingRemoved) return false; // 관리자가 대기 삭제한 실적
             const product = findProduct(w);
             if (!product) return false;
             const paintLineName = (w.line || '').trim();
@@ -14145,6 +14146,13 @@ const PaintingInspectionModule = (function() {
         if (inspectionWorks.length === 0) {
             el.innerHTML = `<p style="color:var(--text-muted);font-size:0.88rem;">외관 검사 공정 제품의 도장 작업 완료 데이터가 없습니다.</p>`;
             return;
+        }
+
+        const isAdmin = typeof AuthModule !== 'undefined' && typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser();
+        function removeBtnHtml(key) {
+            return isAdmin
+                ? `<button class="btn btn-sm btn-danger" type="button" data-remove-painting-waiting="${key}" style="margin-left:4px;">삭제</button>`
+                : '';
         }
 
         const waitingRowsHtml = inspectionWorks.map((w, index) => {
@@ -14201,7 +14209,7 @@ const PaintingInspectionModule = (function() {
                     <td style="text-align:center;white-space:nowrap;">
                         <button class="btn btn-sm ${btnClass}" type="button" data-open-painting-inspection="${waitKey}"${btnStyle}>
                             <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;margin-right:2px;">edit</span>${btnText}
-                        </button>
+                        </button>${removeBtnHtml(waitKey)}
                     </td>
                 </tr>`;
             }
@@ -14274,7 +14282,6 @@ const PaintingInspectionModule = (function() {
                         UIUtils.formatNumber(remain) + ' <span style="font-size:0.68rem;font-weight:600;color:' + PARTIAL_ACCENT + ';">' + nextRound + '차 대기</span>',
                         `원 ${UIUtils.formatNumber(originalQty)} − 누적 ${UIUtils.formatNumber(inspectedQty)}`
                     )}
-                    ${childEmptyCell()}
                     ${childNumCell(null)}
                     ${childNumCell(null)}
                     ${childNumCell(null)}
@@ -14283,7 +14290,7 @@ const PaintingInspectionModule = (function() {
                         `<button class="btn btn-sm btn-outline" type="button" data-open-painting-inspection="${waitKey}"
                             style="color:${PARTIAL_ACCENT};border-color:${PARTIAL_ACCENT};">
                             <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;margin-right:2px;">edit</span>계속 검사
-                        </button>`
+                        </button>${removeBtnHtml(waitKey)}`
                     )}
                 </tr>` : '';
 
@@ -14322,6 +14329,13 @@ const PaintingInspectionModule = (function() {
 
         if (el.dataset.waitingClickBound !== '1') {
             el.addEventListener('click', function(event) {
+                const removeBtn = event.target.closest('[data-remove-painting-waiting]');
+                if (removeBtn && el.contains(removeBtn)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    _removeFromInspectionWaiting(removeBtn.getAttribute('data-remove-painting-waiting') || '');
+                    return;
+                }
                 const btn = event.target.closest('[data-open-painting-inspection]');
                 if (!btn || !el.contains(btn)) return;
                 event.preventDefault();
@@ -14331,6 +14345,43 @@ const PaintingInspectionModule = (function() {
             });
             el.dataset.waitingClickBound = '1';
         }
+    }
+
+    /**
+     * 외관 검사 대기품에서 삭제 (관리자 전용).
+     * 도장 실적과 등록된 부분검사 이력은 그대로 두고, 남은 수량만 대기 목록에서 뺀다.
+     */
+    async function _removeFromInspectionWaiting(waitKey) {
+        if (!(typeof AuthModule !== 'undefined' && typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser())) {
+            UIUtils.toast('관리자만 삭제할 수 있습니다.', 'warning');
+            return;
+        }
+        const listed = state.inspectionWaitingWorks && state.inspectionWaitingWorks[waitKey];
+        const work = listed && Storage.getById(PAINTING_WORK_STORE, listed.id);
+        if (!work) {
+            UIUtils.toast('도장 작업을 찾을 수 없습니다.', 'error');
+            return;
+        }
+        const qtys = _getPartialInspectionQtys(work);
+        const ok = confirm(
+            '외관 검사 대기품에서 삭제하시겠습니까?\n\n' +
+            [work.date, work.carModel, work.partName, work.color].filter(Boolean).join(' / ') + '\n' +
+            '남은 검사 대기 수량: ' + UIUtils.formatNumber(qtys.remainingQty) + '\n\n' +
+            '도장 실적과 이미 등록한 검사 이력은 남습니다.'
+        );
+        if (!ok) return;
+
+        await Storage.update(PAINTING_WORK_STORE, work.id, {
+            inspectionWaitingRemoved: {
+                at: new Date().toISOString(),
+                by: _currentUserDisplayName(),
+                qty: qtys.remainingQty
+            },
+            updatedAt: new Date().toISOString()
+        });
+        await _clearInspectionDraft(waitKey, true);
+        UIUtils.toast('검사 대기품에서 삭제했습니다.', 'success');
+        renderInspectionWaitingList();
     }
 
     // 생산 계획 지시서 목록 표시

@@ -224,6 +224,8 @@ var ImprovementActivityModule = (function() {
     }
 
     // ── 품질개선 활동: 품질 실적 라인별 WORST 연계 ─────────────────────────
+    /** 품질 실적에서 넘어온 PPM 값을 %로 보여준다 */
+    function _pctPpm(ppm) { return ((Number(ppm) || 0) / 10000).toFixed(2) + '%'; }
     function _period(ref) { return ref ? ref.periodText || `${ref.year}년 ${ref.month ? ref.month + '월' : '연간'}` : ''; }
     function _qualityRefKey(ref) {
         return [ref.year || '', ref.month || '', ref.line || '', ref.defectType || '', ref.part || ''].concat(ref.periodText ? [ref.periodText] : []).join('|');
@@ -259,7 +261,7 @@ var ImprovementActivityModule = (function() {
             <div style="border:1px solid var(--border-color);border-top:3px solid ${g.color};border-radius:8px;padding:10px 12px;">
                 <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:0.82rem;">
                     <strong style="color:${g.color};">${_esc(g.line)} 불량 유형 WORST</strong>
-                    <span style="color:var(--text-muted);white-space:nowrap;">${y}년 ${m}월 · 불량 ${UIUtils.formatNumber(g.defect)} · ${UIUtils.formatNumber(g.ppm)} PPM</span>
+                    <span style="color:var(--text-muted);white-space:nowrap;">${y}년 ${m}월 · 불량 ${UIUtils.formatNumber(g.defect)} · 불량률 ${_pctPpm(g.ppm)}</span>
                 </div>
                 <table style="width:100%;border-collapse:collapse;font-size:0.8rem;"><tbody>
                 ${g.items.length ? g.items.map(it => {
@@ -270,7 +272,7 @@ var ImprovementActivityModule = (function() {
                         <td style="padding:4px 6px;width:28px;text-align:center;font-weight:800;color:${it.rank === 1 ? 'var(--accent-red)' : 'var(--text-secondary)'};">${it.rank}</td>
                         <td style="padding:4px 6px;font-weight:700;white-space:nowrap;">${_esc(it.defectType)}</td>
                         <td style="padding:4px 6px;text-align:right;white-space:nowrap;color:var(--accent-red);font-weight:700;">${UIUtils.formatNumber(it.qty)}</td>
-                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${UIUtils.formatNumber(it.ppm)} PPM</td>
+                        <td style="padding:4px 6px;text-align:right;white-space:nowrap;">${_pctPpm(it.ppm)}</td>
                         <td style="padding:4px 6px;text-align:right;white-space:nowrap;color:var(--text-muted);">${it.share.toFixed(1)}%</td>
                         <td style="padding:4px 6px;text-align:right;white-space:nowrap;width:1%;">${act
                             ? `<button class="btn btn-xs btn-outline" style="white-space:nowrap;min-width:72px;padding:3px 10px;font-size:0.75rem;border-radius:999px;" onclick="ImprovementActivityModule.openDetail('${_js(act.id)}')">${_esc(_statusLabel(act.status))}</button>`
@@ -295,7 +297,7 @@ var ImprovementActivityModule = (function() {
             category: 'problem',
             process: ref ? ref.line : '',
             title: ref ? `${ref.line} ${ref.defectType} 불량 개선` : '',
-            problem: ref ? `${period} ${ref.line} 불량 유형 WORST ${ref.rank}위 — ${ref.defectType} ${UIUtils.formatNumber(ref.qty)}건 (${UIUtils.formatNumber(ref.ppm)} PPM, 라인 불량 중 ${Number(ref.share || 0).toFixed(1)}%)` : ''
+            problem: ref ? `${period} ${ref.line} 불량 유형 WORST ${ref.rank}위 — ${ref.defectType} ${UIUtils.formatNumber(ref.qty)}건 (불량률 ${_pctPpm(ref.ppm)}, 라인 불량 중 ${Number(ref.share || 0).toFixed(1)}%)` : ''
         });
     }
 
@@ -612,7 +614,7 @@ ${text}
         return `<div style="display:grid;gap:12px;">
             ${isQuality ? `<div style="padding:10px 14px;background:rgba(220,38,38,0.06);border:1px solid #fecaca;border-radius:8px;font-size:0.85rem;">
                 <strong style="color:#b91c1c;">품질개선 활동</strong> — ${ref
-                    ? `품질 실적 ${_period(ref)} <strong>${_esc(ref.line)}${ref.part ? ' · ' + _esc(ref.part) : ''}</strong>${ref.rank ? ` 불량 유형 WORST ${ref.rank}위` : ''} <strong>${_esc(ref.defectType)}</strong> (${UIUtils.formatNumber(ref.qty)}건 · ${UIUtils.formatNumber(ref.ppm)} PPM)`
+                    ? `품질 실적 ${_period(ref)} <strong>${_esc(ref.line)}${ref.part ? ' · ' + _esc(ref.part) : ''}</strong>${ref.rank ? ` 불량 유형 WORST ${ref.rank}위` : ''} <strong>${_esc(ref.defectType)}</strong> (${UIUtils.formatNumber(ref.qty)}건 · 불량률 ${_pctPpm(ref.ppm)})`
                     : '품질 실적 WORST 항목과 연결하지 않은 품질개선 과제입니다.'}
                 <div style="margin-top:4px;font-size:0.78rem;color:var(--text-muted);">품질개선 활동은 관리자 검토 없이 P 계획 단계부터 진행합니다.</div>
             </div>` : ''}

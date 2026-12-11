@@ -1087,15 +1087,15 @@ const DashboardModule = (function() {
                 const rate = s2.input > 0 ? (s2.defect / s2.input * 100).toFixed(2) : '0.00';
                 return '<div class="dash-kpi-card" style="--kpi-color:' + c[3] + '">'
                     + '<span class="material-symbols-outlined">' + c[0] + '</span>'
-                    + '<div><strong>' + UIUtils.formatNumber(s2.ppm) + '</strong>'
-                    + '<small>' + baseLabel + ' ' + c[2] + ' PPM · 불량률 ' + rate + '%</small></div></div>';
+                    + '<div><strong>' + rate + '%</strong>'
+                    + '<small>' + baseLabel + ' ' + c[2] + '률</small></div></div>';
             }).join('');
         }
 
-        // 1) 월별 공정불량 PPM 추이
+        // 1) 월별 공정불량률 추이
         const months = Array.from({ length: 12 }, (_, i) => i + 1);
         const ppmSeries = months.map(function(m) {
-            return _qualitySum(rows.filter(r => Number(r.month) === m), 'process').ppm;
+            return Number((_qualitySum(rows.filter(r => Number(r.month) === m), 'process').ppm / 10000).toFixed(2));
         });
         const lastMonth = new Date().getMonth() + 1;
         _tvDraw('dashTvQualityPpm', {
@@ -1103,7 +1103,7 @@ const DashboardModule = (function() {
             data: {
                 labels: months.map(m => m + '월'),
                 datasets: [{
-                    label: '공정불량 PPM',
+                    label: '공정불량률(%)',
                     data: ppmSeries.map((v, i) => (i + 1) <= lastMonth ? v : null),
                     borderColor: '#ef4444', backgroundColor: 'rgba(239,68,68,.12)',
                     borderWidth: 4, tension: .3, fill: true, pointRadius: 5, spanGaps: false
@@ -1113,7 +1113,7 @@ const DashboardModule = (function() {
                 responsive: true, maintainAspectRatio: false, animation: { duration: 600 },
                 plugins: { legend: { labels: { boxWidth: 18, font: { size: TV_FONT + 2 } } } },
                 scales: {
-                    y: { beginAtZero: true, ticks: { font: { size: TV_FONT } } },
+                    y: { beginAtZero: true, ticks: { font: { size: TV_FONT }, callback: v => v + '%' } },
                     x: { ticks: { font: { size: TV_FONT } } }
                 }
             }
@@ -1343,7 +1343,7 @@ const DashboardModule = (function() {
                     <div id="dashTvQualityKpi" class="dash-executive-summary"></div>
                     <div class="dash-tv-chart-wrap">
                         <div class="dash-monitor-section dash-tv-chart">
-                            <div class="dash-section-heading compact"><div><span class="dash-section-kicker">QUALITY 1 / PPM</span><h2>월별 공정불량 PPM</h2></div><span class="dash-section-note" id="dashTvQualityYear"></span></div>
+                            <div class="dash-section-heading compact"><div><span class="dash-section-kicker">QUALITY 1 / DEFECT RATE</span><h2>월별 공정불량률</h2></div><span class="dash-section-note" id="dashTvQualityYear"></span></div>
                             <div class="dash-tv-canvas"><canvas id="dashTvQualityPpm"></canvas></div>
                         </div>
                         <div class="dash-monitor-section dash-tv-chart">

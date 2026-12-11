@@ -194,6 +194,11 @@ const ApiClient = (function() {
     return request('POST', `/api/backups/${encodeURIComponent(fileName)}/restore`, {}, 60000);
   }
 
+  // 로봇 프로그램(JBI) 원본 파일 저장 위치·상태 (관리/설정 > 시스템)
+  async function getRobotFileStatus() {
+    return request('GET', '/api/robot-files/status');
+  }
+
   async function getNasConfig() {
     return request('GET', '/api/nas-config');
   }
@@ -370,6 +375,7 @@ const ApiClient = (function() {
     init, getAll, getById, getDashboardSummary, getWeather, save, saveAll, remove, getConfig, setConfig,
     getBackupConfig, saveBackupConfig, listBackups, createBackup,
     cleanupBackups, deleteBackup, backupDownloadUrl, restoreBackup,
+    getRobotFileStatus,
     getNasConfig, saveNasConfig,
     listNasBackups, nasBackupDownloadUrl, copyNasToLocal, restoreNasBackup,
     getSystemInfo,

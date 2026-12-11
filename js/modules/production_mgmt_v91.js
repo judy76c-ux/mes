@@ -41881,7 +41881,7 @@ var LimitSamplesModule = (function() {
 
 /**
  * 6) 품질 실적 (QualityPerformanceModule)
- *    전년도 실적 대비 목표, 월별 PPM, 워스트 원인분석/개선대책/유효성 평가
+ *    전년도 실적 대비 목표, 월별 불량률, 워스트 원인분석/개선대책/유효성 평가
  */
 var QualityPerformanceModule = (function() {
     const STORE = DB.STORES.PROD_QUALITY_PERFORMANCE;
@@ -42178,6 +42178,8 @@ var QualityPerformanceModule = (function() {
     function _ppm(defect, input) { return input > 0 ? Math.round((defect / input) * 1000000) : 0; }
     function _rate(defect, input) { return input > 0 ? ((Number(defect) || 0) / input * 100).toFixed(2) + '%' : '-'; }
     function _fmt(n) { return UIUtils.formatNumber(Math.round(Number(n) || 0)); }
+    /** PPM 값(목표·비교용 내부 단위)을 화면에 보여줄 %로 */
+    function _pctPpm(ppm) { return ((Number(ppm) || 0) / 10000).toFixed(2) + '%'; }
     // ── 조회 조건 ───────────────────────────────────────────────────────────
     // 년·월·실적구분에 라인·차종·품명·불량유형을 겹쳐서 건다. 화면의 모든 표·그래프가 _filtered() 하나를 쓴다.
     function _emptyFilter() { return { line:'', car:'', part:'', type:'' }; }
@@ -43191,7 +43193,7 @@ var QualityPerformanceModule = (function() {
     }
 
     // ── 불량 분석 (분석 기준 선택) ───────────────────────────────────────────
-    // 차종·품목·불량유형·라인·월 중 하나를 골라 불량이 많은 순(또는 불량률·PPM 순)으로 본다.
+    // 차종·품목·불량유형·라인·월 중 하나를 골라 불량이 많은 순(또는 불량률 순)으로 본다.
     // 행을 누르면 하위 항목(대부분 품목)이 펼쳐진다. 불량 유형 칩은 그 행의 불량 유형 순서다.
     const ANA_DIMS = [
         { k:'part', label:'품목별 (불량 많은 아이템 순)', head:'품목', sub:null },
@@ -43200,7 +43202,7 @@ var QualityPerformanceModule = (function() {
         { k:'line', label:'라인별 → 품목', head:'라인 / 품목', sub:'part' },
         { k:'month', label:'월별 → 불량유형', head:'월 / 불량유형', sub:'type' }
     ];
-    const ANA_SORTS = [ { k:'defect', label:'불량수' }, { k:'rate', label:'불량률' }, { k:'ppm', label:'PPM' } ];
+    const ANA_SORTS = [ { k:'defect', label:'불량수' }, { k:'rate', label:'불량률' } ];
     let _ana = { dim:'part', sort:'defect', top:20 };
     const _anaOpen = new Set();
     function setAnalysis(key, value) {
@@ -43280,7 +43282,6 @@ var QualityPerformanceModule = (function() {
             return `<td style="text-align:right;white-space:nowrap;${fs}">${_fmt(g.input)}</td>
                 <td style="text-align:right;white-space:nowrap;font-weight:700;color:var(--accent-red);${fs}">${_fmt(g.defect)}</td>
                 <td style="text-align:right;white-space:nowrap;font-weight:${small ? 400 : 700};${fs}">${_rate(g.defect, g.input)}</td>
-                <td style="text-align:right;white-space:nowrap;${fs}">${_fmt(g.ppm)}</td>
                 <td style="text-align:right;white-space:nowrap;color:var(--text-muted);${fs}">${totalDefect > 0 && !small ? (g.defect / totalDefect * 100).toFixed(1) + '%' : ''}</td>`;
         };
         const body = list.length ? list.map((g, idx) => {
@@ -43316,7 +43317,7 @@ var QualityPerformanceModule = (function() {
                 ${cells(s, true)}
                 <td>${dim.sub === 'type' || dim.k === 'type' ? '' : _defectChips(s.ranked, s.defect, 6)}</td>
             </tr>`).join('')}`;
-        }).join('') : `<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">불량 실적이 없습니다.</td></tr>`;
+        }).join('') : `<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--text-muted);">불량 실적이 없습니다.</td></tr>`;
         const sel = (id, key, opts, cur) => `<select class="form-select" style="height:32px;font-size:.8rem;width:auto;" onchange="QualityPerformanceModule.setAnalysis('${key}', this.value)">${opts.map(o => `<option value="${o.k}" ${String(o.k) === String(cur) ? 'selected' : ''}>${o.label}</option>`).join('')}</select>`;
         el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;">
             <div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -43331,7 +43332,7 @@ var QualityPerformanceModule = (function() {
             </div>
             <div style="display:flex;flex-wrap:wrap;align-items:flex-start;">
             <div class="data-table-wrapper" style="flex:1 1 600px;min-width:0;border-right:1px solid var(--border-color);"><table class="data-table qperf-ana-table" style="font-size:.8rem;">
-                <thead><tr><th style="width:44px;text-align:center;">순위</th><th style="white-space:nowrap;">${dim.head}</th><th style="text-align:right;white-space:nowrap;">대상수량</th><th style="text-align:right;white-space:nowrap;">불량수</th><th style="text-align:right;white-space:nowrap;">불량률</th><th style="text-align:right;white-space:nowrap;">PPM</th><th style="text-align:right;white-space:nowrap;">점유율</th><th>${dim.k === 'type' ? '' : '불량 유형 순위'}</th></tr></thead>
+                <thead><tr><th style="width:44px;text-align:center;">순위</th><th style="white-space:nowrap;">${dim.head}</th><th style="text-align:right;white-space:nowrap;">대상수량</th><th style="text-align:right;white-space:nowrap;">불량수</th><th style="text-align:right;white-space:nowrap;">불량률</th><th style="text-align:right;white-space:nowrap;">점유율</th><th>${dim.k === 'type' ? '' : '불량 유형 순위'}</th></tr></thead>
                 <tbody>${body}</tbody>
             </table></div>
             <div style="flex:0 1 360px;min-width:280px;padding:12px 14px;">
@@ -43353,7 +43354,7 @@ var QualityPerformanceModule = (function() {
         const canvas = document.getElementById(canvasId);
         if (!canvas || typeof Chart === 'undefined' || !items.length) return;
         const sort = _ana.sort;
-        const val = g => sort === 'rate' ? Number((g.rateNum * 100).toFixed(2)) : sort === 'ppm' ? g.ppm : g.defect;
+        const val = g => sort === 'rate' ? Number((g.rateNum * 100).toFixed(2)) : g.defect;
         const label = s => { s = String(s || ''); return s.length > 16 ? s.slice(0, 15) + '…' : s; };
         const datasets = [{
             type: 'bar', label: ANA_SORTS.find(x => x.k === sort).label + (sort === 'rate' ? '(%)' : ''),
@@ -43510,14 +43511,14 @@ var QualityPerformanceModule = (function() {
                             <span style="font-size:1.05rem;font-weight:900;color:#7c3aed;">${rateB}%</span>
                             <span class="badge ${targetB ? (missB ? 'badge-danger' : 'badge-success') : 'badge-outline'}" style="font-size:0.68rem;padding:2px 5px;">${targetB ? (missB ? '목표미달' : '목표달성') : '목표없음'}</span>
                         </div>
-                        <div style="font-size:0.71rem;color:var(--text-muted);">${_fmt(ppmB)} PPM ${targetB ? '<span style="color:var(--text-secondary);">/ 목표 ' + _fmt(targetB) + '</span>' : ''}</div>
+                        <div style="font-size:0.71rem;color:var(--text-muted);">${targetB ? '<span style="color:var(--text-secondary);">목표 ' + _pctPpm(targetB) + ' 이하</span>' : ''}</div>
                     </div>
                 </div>
 
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:7px 10px;background:var(--bg-secondary);border-radius:8px;margin-bottom:10px;font-size:0.76rem;">
                     <div><span style="color:var(--text-muted);">대상:</span> <strong>${_fmt(inputB)}</strong></div>
                     <div><span style="color:var(--text-muted);">불량:</span> <strong style="color:var(--accent-red);">${_fmt(defectB)}</strong></div>
-                    <div><span style="color:var(--text-muted);">목표PPM:</span> <strong style="color:#7c3aed;">${targetB ? _fmt(targetB) : '미설정'}</strong></div>
+                    <div><span style="color:var(--text-muted);">목표:</span> <strong style="color:#7c3aed;">${targetB ? _pctPpm(targetB) : '미설정'}</strong></div>
                 </div>
 
                 <div style="position:relative;height:190px;margin-bottom:10px;">
@@ -43558,14 +43559,14 @@ var QualityPerformanceModule = (function() {
                             <span style="font-size:1.05rem;font-weight:900;color:#2563eb;">${rateA}%</span>
                             <span class="badge ${targetA ? (missA ? 'badge-danger' : 'badge-success') : 'badge-outline'}" style="font-size:0.68rem;padding:2px 5px;">${targetA ? (missA ? '목표미달' : '목표달성') : '목표없음'}</span>
                         </div>
-                        <div style="font-size:0.71rem;color:var(--text-muted);">${_fmt(ppmA)} PPM ${targetA ? '<span style="color:var(--text-secondary);">/ 목표 ' + _fmt(targetA) + '</span>' : ''}</div>
+                        <div style="font-size:0.71rem;color:var(--text-muted);">${targetA ? '<span style="color:var(--text-secondary);">목표 ' + _pctPpm(targetA) + ' 이하</span>' : ''}</div>
                     </div>
                 </div>
 
                 <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:7px 10px;background:var(--bg-secondary);border-radius:8px;margin-bottom:10px;font-size:0.76rem;">
                     <div><span style="color:var(--text-muted);">대상:</span> <strong>${_fmt(inputA)}</strong></div>
                     <div><span style="color:var(--text-muted);">불량:</span> <strong style="color:var(--accent-red);">${_fmt(defectA)}</strong></div>
-                    <div><span style="color:var(--text-muted);">목표PPM:</span> <strong style="color:#2563eb;">${targetA ? _fmt(targetA) : '미설정'}</strong></div>
+                    <div><span style="color:var(--text-muted);">목표:</span> <strong style="color:#2563eb;">${targetA ? _pctPpm(targetA) : '미설정'}</strong></div>
                 </div>
 
                 <div style="position:relative;height:190px;margin-bottom:10px;">
@@ -43762,7 +43763,7 @@ var QualityPerformanceModule = (function() {
                             callbacks: {
                                 afterBody: items => {
                                     const r = sliceCar[items[0].dataIndex];
-                                    return r ? `투입수: ${_fmt(r.input)} | ${_fmt(r.ppm)} PPM\n주요불량: ${r.topDefectName}` : '';
+                                    return r ? `투입수: ${_fmt(r.input)} | 불량률 ${r.rate}\n주요불량: ${r.topDefectName}` : '';
                                 }
                             }
                         }
@@ -43801,14 +43802,14 @@ var QualityPerformanceModule = (function() {
                 const s = _sum(data, c.k);
                 let target = targets[c.k] || 0;
                 let miss = target > 0 && s.ppm > target;
-                let hintText = `목표: ${target ? _fmt(target) + ' PPM 이하' : '미설정'} · ${c.hint}`;
+                let hintText = `목표: ${target ? _pctPpm(target) + ' 이하' : '미설정'} · ${c.hint}`;
                 if (c.k === 'process') {
                     const targetB = _getTargetPpm(targets, 'process', '도장-B');
                     const targetA = _getTargetPpm(targets, 'process', '도장-A');
                     if (targetB || targetA) {
                         const targetParts = [];
-                        if (targetA) targetParts.push(`도장-A ${_fmt(targetA)}PPM`);
-                        if (targetB) targetParts.push(`도장-B ${_fmt(targetB)}PPM`);
+                        if (targetA) targetParts.push(`도장-A ${_pctPpm(targetA)}`);
+                        if (targetB) targetParts.push(`도장-B ${_pctPpm(targetB)}`);
                         hintText = `라인목표: ${targetParts.join(' · ')} · ${c.hint}`;
                         const rowsB = data.filter(_isLineB), sB = _sum(rowsB);
                         const rowsA = data.filter(_isLineA), sA = _sum(rowsA);
@@ -43819,7 +43820,7 @@ var QualityPerformanceModule = (function() {
                     }
                 }
                 return `<div class="card" style="padding:14px 16px;">
-                    <div style="display:flex;justify-content:space-between;gap:8px;"><div><div style="font-size:.8rem;color:var(--text-muted);">${c.label}</div><div style="font-size:1.55rem;font-weight:900;">${_fmt(s.ppm)} PPM <span style="font-size:.95rem;font-weight:800;color:var(--text-secondary);">(${_rate(s.defect, s.input)})</span></div><div style="font-size:.74rem;color:var(--text-muted);">${c.qtyLabel} ${_fmt(s.input)} / 불량 ${_fmt(s.defect)}</div></div><span class="badge ${target ? (miss ? 'badge-danger' : 'badge-success') : 'badge-outline'}">${target ? (miss ? '목표미달' : '목표달성') : '목표없음'}</span></div>
+                    <div style="display:flex;justify-content:space-between;gap:8px;"><div><div style="font-size:.8rem;color:var(--text-muted);">${c.label}</div><div style="font-size:1.55rem;font-weight:900;">${_rate(s.defect, s.input)}</div><div style="font-size:.74rem;color:var(--text-muted);">${c.qtyLabel} ${_fmt(s.input)} / 불량 ${_fmt(s.defect)}</div></div><span class="badge ${target ? (miss ? 'badge-danger' : 'badge-success') : 'badge-outline'}">${target ? (miss ? '목표미달' : '목표달성') : '목표없음'}</span></div>
                     <div style="margin-top:10px;font-size:.78rem;color:var(--text-secondary);">${hintText}</div>
                 </div>`;
             }).join('')}
@@ -43841,7 +43842,7 @@ var QualityPerformanceModule = (function() {
         return Object.entries(types).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
     }
 
-    // 라인별 불량 유형 WORST 순위 (상위 5) — 발생수, 라인 생산수량 대비 PPM, 라인 불량 중 점유율
+    // 라인별 불량 유형 WORST 순위 (상위 5) — 발생수, 라인 생산수량 대비 불량률, 라인 불량 중 점유율
     const LINE_WORST_TOP = 5;
     /** 라인별 불량 유형 WORST 목록 — 개선활동(품질개선 활동)에서도 쓴다. month 빈값이면 연간. */
     /** 화면 필터와 무관하게 년·월(빈값이면 연간) 실적 행 */
@@ -43872,19 +43873,19 @@ var QualityPerformanceModule = (function() {
                 <td style="padding:3px 6px;text-align:center;white-space:nowrap;"><span style="display:inline-block;min-width:20px;padding:1px 5px;border-radius:9px;font-size:.7rem;font-weight:800;${first ? 'background:var(--accent-red);color:#fff;' : 'background:var(--bg-secondary);color:var(--text-secondary);'}">${idx + 1}</span></td>
                 <td style="padding:3px 6px;font-weight:${first ? 800 : 600};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;" title="${_esc(name)}">${_esc(name)}</td>
                 <td style="padding:3px 6px;text-align:right;font-weight:700;color:var(--accent-red);white-space:nowrap;">${_fmt(qty)}</td>
-                <td style="padding:3px 6px;text-align:right;white-space:nowrap;">${_fmt(_ppm(qty, s.input))}</td>
+                <td style="padding:3px 6px;text-align:right;white-space:nowrap;">${_rate(qty, s.input)}</td>
                 <td style="padding:3px 6px;width:30%;"><div style="display:flex;align-items:center;gap:4px;"><div style="flex:1;height:6px;background:var(--bg-secondary);border-radius:3px;overflow:hidden;"><div style="width:${share.toFixed(1)}%;height:100%;background:${color};"></div></div><span style="font-size:.7rem;color:var(--text-secondary);white-space:nowrap;">${share.toFixed(1)}%</span></div></td>
             </tr>`;
         }).join('') : `<tr><td colspan="5" style="text-align:center;padding:14px;color:var(--text-muted);">불량 내역이 없습니다.</td></tr>`;
         return `<div class="card" style="padding:12px 14px;border-top:3px solid ${color};">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
                 <div style="font-size:.8rem;color:var(--text-muted);white-space:nowrap;"><strong style="color:${color};">${line}</strong> 불량 유형 WORST ${LINE_WORST_TOP}</div>
-                <div style="font-size:.72rem;color:var(--text-muted);white-space:nowrap;">불량 ${_fmt(s.defect)} · ${_fmt(s.ppm)} PPM${ranked.length > LINE_WORST_TOP ? ` · 유형 ${ranked.length}종` : ''}</div>
+                <div style="font-size:.72rem;color:var(--text-muted);white-space:nowrap;">불량 ${_fmt(s.defect)} · ${_rate(s.defect, s.input)}${ranked.length > LINE_WORST_TOP ? ` · 유형 ${ranked.length}종` : ''}</div>
             </div>
             <table style="width:100%;border-collapse:collapse;font-size:.76rem;">
                 <thead><tr style="color:var(--text-muted);font-size:.7rem;">
                     <th style="padding:2px 6px;font-weight:600;">순위</th><th style="padding:2px 6px;text-align:left;font-weight:600;">불량유형</th>
-                    <th style="padding:2px 6px;text-align:right;font-weight:600;">발생수</th><th style="padding:2px 6px;text-align:right;font-weight:600;">PPM</th>
+                    <th style="padding:2px 6px;text-align:right;font-weight:600;">발생수</th><th style="padding:2px 6px;text-align:right;font-weight:600;">불량률</th>
                     <th style="padding:2px 6px;text-align:left;font-weight:600;">점유율</th>
                 </tr></thead>
                 <tbody>${body}</tbody>
@@ -43920,7 +43921,7 @@ var QualityPerformanceModule = (function() {
         const el = document.getElementById('qperfAggregate'); if (!el) return;
         const targets = _viewTargets();
         const rows = _groups();
-        el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;"><div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;"><h4 style="margin:0;font-size:1rem;">${(AGGS.find(a=>a.k===_agg)||AGGS[0]).label} 집계</h4><span style="font-size:.76rem;color:var(--text-muted);">공정불량은 불량수 + 재작업 수량 기준</span></div><div class="data-table-wrapper"><table class="data-table"><thead><tr><th>집계항목</th><th>구분</th><th>대상수량</th><th>불량수</th><th>PPM</th><th>불량률</th><th>목표</th><th>상태</th><th>대책 기록</th></tr></thead><tbody>
+        el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;"><div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;"><h4 style="margin:0;font-size:1rem;">${(AGGS.find(a=>a.k===_agg)||AGGS[0]).label} 집계</h4><span style="font-size:.76rem;color:var(--text-muted);">공정불량은 불량수 + 재작업 수량 기준</span></div><div class="data-table-wrapper"><table class="data-table"><thead><tr><th>집계항목</th><th>구분</th><th>대상수량</th><th>불량수</th><th>불량률</th><th>목표</th><th>상태</th><th>대책 기록</th></tr></thead><tbody>
         ${rows.length ? rows.map(g => {
             const one = g.cats.size === 1 ? Array.from(g.cats)[0] : '';
             let target = 0;
@@ -43930,8 +43931,8 @@ var QualityPerformanceModule = (function() {
                 target = _getTargetPpm(targets, one, '');
             }
             const miss = target > 0 && g.ppm > target;
-            return `<tr><td style="font-weight:800;">${_esc(g.key)}</td><td>${Array.from(g.cats).map(_catLabel).join(', ')}</td><td style="text-align:right;">${_fmt(g.input)}</td><td style="text-align:right;">${_fmt(g.defect)}</td><td style="text-align:right;font-weight:900;color:${miss?'var(--accent-red)':'var(--text-primary)'};">${_fmt(g.ppm)}</td><td style="text-align:right;">${_rate(g.defect, g.input)}</td><td style="text-align:right;">${target ? _fmt(target) : '-'}</td><td><span class="badge ${target ? (miss ? 'badge-danger':'badge-success') : 'badge-outline'}">${target ? (miss ? '목표미달':'목표달성') : '목표없음'}</span></td><td>${g.actions}/${g.rows}</td></tr>`;
-        }).join('') : `<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--text-muted);">집계할 실적이 없습니다.</td></tr>`}
+            return `<tr><td style="font-weight:800;">${_esc(g.key)}</td><td>${Array.from(g.cats).map(_catLabel).join(', ')}</td><td style="text-align:right;">${_fmt(g.input)}</td><td style="text-align:right;">${_fmt(g.defect)}</td><td style="text-align:right;font-weight:900;color:${miss?'var(--accent-red)':'var(--text-primary)'};">${_rate(g.defect, g.input)}</td><td style="text-align:right;">${target ? _pctPpm(target) : '-'}</td><td><span class="badge ${target ? (miss ? 'badge-danger':'badge-success') : 'badge-outline'}">${target ? (miss ? '목표미달':'목표달성') : '목표없음'}</span></td><td>${g.actions}/${g.rows}</td></tr>`;
+        }).join('') : `<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--text-muted);">집계할 실적이 없습니다.</td></tr>`}
         </tbody></table></div></div>`;
     }
     function _renderWorst() {
@@ -43943,8 +43944,8 @@ var QualityPerformanceModule = (function() {
             const target = _getTargetPpm(targets, r.category, line);
             return {...r, calcDefect:defect, ppm:_ppm(defect, Number(r.inputQty)||0), target};
         }).filter(r => r.target > 0 && r.ppm > r.target).sort((a,b)=>b.ppm-a.ppm).slice(0,10);
-        el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;"><div style="padding:12px 16px;border-bottom:1px solid var(--border-color);"><h4 style="margin:0;font-size:1rem;">목표 미달 워스트 및 개선대책</h4><p style="margin:4px 0 0;font-size:.76rem;color:var(--text-muted);">목표 미달 항목은 근본 원인분석, 개선대책, 유효성 평가 기록이 필요합니다.</p></div><div class="data-table-wrapper"><table class="data-table"><thead><tr><th>월</th><th>구분</th><th>공정/라인</th><th>품목</th><th>불량유형</th><th>PPM</th><th>불량률</th><th>원인분석</th><th>개선대책</th><th>유효성</th><th>작업</th></tr></thead><tbody>
-        ${worst.length ? worst.map(r => `<tr><td>${r.month}월</td><td>${_catLabel(r.category)}</td><td>${_esc(r.process||'-')} / ${_esc(r.line||'-')}</td><td>${_esc(r.partName||'-')}</td><td style="font-weight:700;">${_esc(r.defectType||'-')}</td><td style="text-align:right;font-weight:900;color:var(--accent-red);">${_fmt(r.ppm)}</td><td style="text-align:right;">${_rate(r.calcDefect, Number(r.inputQty)||0)}</td><td>${r.rootCause ? _esc(r.rootCause) : '<span style="color:var(--accent-red);">미작성</span>'}</td><td>${r.correctiveAction ? _esc(r.correctiveAction) : '<span style="color:var(--accent-red);">미작성</span>'}</td><td>${r.effectiveness ? _esc(r.effectiveness) : '<span style="color:var(--text-muted);">대기</span>'}</td><td><button class="btn btn-xs btn-outline" onclick="QualityPerformanceModule.openActionModal('${_js(r.id)}')">대책</button></td></tr>`).join('') : `<tr><td colspan="11" style="text-align:center;padding:24px;color:var(--text-muted);">${_flt.type ? '불량유형을 선택한 동안에는 목표 비교를 하지 않습니다.' : '목표 미달 워스트 항목이 없습니다.'}</td></tr>`}
+        el.innerHTML = `<div class="card" style="overflow:hidden;margin-bottom:16px;"><div style="padding:12px 16px;border-bottom:1px solid var(--border-color);"><h4 style="margin:0;font-size:1rem;">목표 미달 워스트 및 개선대책</h4><p style="margin:4px 0 0;font-size:.76rem;color:var(--text-muted);">목표 미달 항목은 근본 원인분석, 개선대책, 유효성 평가 기록이 필요합니다.</p></div><div class="data-table-wrapper"><table class="data-table"><thead><tr><th>월</th><th>구분</th><th>공정/라인</th><th>품목</th><th>불량유형</th><th>불량률</th><th>원인분석</th><th>개선대책</th><th>유효성</th><th>작업</th></tr></thead><tbody>
+        ${worst.length ? worst.map(r => `<tr><td>${r.month}월</td><td>${_catLabel(r.category)}</td><td>${_esc(r.process||'-')} / ${_esc(r.line||'-')}</td><td>${_esc(r.partName||'-')}</td><td style="font-weight:700;">${_esc(r.defectType||'-')}</td><td style="text-align:right;font-weight:900;color:var(--accent-red);">${_rate(r.calcDefect, Number(r.inputQty)||0)}</td><td>${r.rootCause ? _esc(r.rootCause) : '<span style="color:var(--accent-red);">미작성</span>'}</td><td>${r.correctiveAction ? _esc(r.correctiveAction) : '<span style="color:var(--accent-red);">미작성</span>'}</td><td>${r.effectiveness ? _esc(r.effectiveness) : '<span style="color:var(--text-muted);">대기</span>'}</td><td><button class="btn btn-xs btn-outline" onclick="QualityPerformanceModule.openActionModal('${_js(r.id)}')">대책</button></td></tr>`).join('') : `<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-muted);">${_flt.type ? '불량유형을 선택한 동안에는 목표 비교를 하지 않습니다.' : '목표 미달 워스트 항목이 없습니다.'}</td></tr>`}
         </tbody></table></div></div>`;
     }
     function _renderRecords() {
@@ -43954,8 +43955,8 @@ var QualityPerformanceModule = (function() {
             return;
         }
         const rows = _filtered().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-        el.innerHTML = `<div class="card" style="overflow:hidden;"><div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;"><h4 style="margin:0;font-size:1rem;">실적 원장</h4><button class="btn btn-outline btn-sm" onclick="QualityPerformanceModule.toggleRecords()"><span class="material-symbols-outlined">expand_less</span> 접기</button></div><div class="data-table-wrapper"><table class="data-table" style="font-size:.8rem;"><thead><tr><th>실적월</th><th>구분</th><th>공정</th><th>라인</th><th>품목</th><th>불량유형</th><th>대상수량</th><th>불량수</th><th>재작업</th><th>PPM</th><th>불량률</th><th>작업</th></tr></thead><tbody>
-        ${rows.length ? rows.map(r => { const defect = (Number(r.defectQty)||0) + (r.category === 'process' ? (Number(r.reworkQty)||0) : 0); return `<tr><td>${r.year}-${String(r.month).padStart(2,'0')}</td><td>${_catLabel(r.category)}${r._auto ? ' <span class="badge badge-outline" title="도장/레이져 검사 기록에서 자동 집계">자동</span>' : ''}</td><td>${_esc(r.process||'-')}</td><td>${_esc(r.line||'-')}</td><td>${_esc(r.partName||'-')}</td><td>${_esc(r.defectType||'-')}</td><td style="text-align:right;">${_fmt(r.inputQty)}</td><td style="text-align:right;">${_fmt(r.defectQty)}</td><td style="text-align:right;">${r.category === 'process' ? _fmt(r.reworkQty) : '-'}</td><td style="text-align:right;font-weight:800;">${_fmt(_ppm(defect, Number(r.inputQty)||0))}</td><td style="text-align:right;">${_rate(defect, Number(r.inputQty)||0)}</td><td style="white-space:nowrap;">${r._auto ? '<span style="font-size:.72rem;color:var(--text-muted);">검사 기록에서 수정</span>' : `<button class="btn btn-xs btn-outline" onclick="QualityPerformanceModule.edit('${_js(r.id)}')">수정</button><button class="btn btn-xs btn-danger" onclick="QualityPerformanceModule.remove('${_js(r.id)}')">삭제</button>`}</td></tr>`; }).join('') : `<tr><td colspan="12" style="text-align:center;padding:28px;color:var(--text-muted);">품질 실적 기록이 없습니다.</td></tr>`}
+        el.innerHTML = `<div class="card" style="overflow:hidden;"><div style="padding:12px 16px;border-bottom:1px solid var(--border-color);display:flex;justify-content:space-between;align-items:center;gap:8px;"><h4 style="margin:0;font-size:1rem;">실적 원장</h4><button class="btn btn-outline btn-sm" onclick="QualityPerformanceModule.toggleRecords()"><span class="material-symbols-outlined">expand_less</span> 접기</button></div><div class="data-table-wrapper"><table class="data-table" style="font-size:.8rem;"><thead><tr><th>실적월</th><th>구분</th><th>공정</th><th>라인</th><th>품목</th><th>불량유형</th><th>대상수량</th><th>불량수</th><th>재작업</th><th>불량률</th><th>작업</th></tr></thead><tbody>
+        ${rows.length ? rows.map(r => { const defect = (Number(r.defectQty)||0) + (r.category === 'process' ? (Number(r.reworkQty)||0) : 0); return `<tr><td>${r.year}-${String(r.month).padStart(2,'0')}</td><td>${_catLabel(r.category)}${r._auto ? ' <span class="badge badge-outline" title="도장/레이져 검사 기록에서 자동 집계">자동</span>' : ''}</td><td>${_esc(r.process||'-')}</td><td>${_esc(r.line||'-')}</td><td>${_esc(r.partName||'-')}</td><td>${_esc(r.defectType||'-')}</td><td style="text-align:right;">${_fmt(r.inputQty)}</td><td style="text-align:right;">${_fmt(r.defectQty)}</td><td style="text-align:right;">${r.category === 'process' ? _fmt(r.reworkQty) : '-'}</td><td style="text-align:right;">${_rate(defect, Number(r.inputQty)||0)}</td><td style="white-space:nowrap;">${r._auto ? '<span style="font-size:.72rem;color:var(--text-muted);">검사 기록에서 수정</span>' : `<button class="btn btn-xs btn-outline" onclick="QualityPerformanceModule.edit('${_js(r.id)}')">수정</button><button class="btn btn-xs btn-danger" onclick="QualityPerformanceModule.remove('${_js(r.id)}')">삭제</button>`}</td></tr>`; }).join('') : `<tr><td colspan="11" style="text-align:center;padding:28px;color:var(--text-muted);">품질 실적 기록이 없습니다.</td></tr>`}
         </tbody></table></div></div>`;
     }
     function openTargetModal(yearParam) {
@@ -43974,7 +43975,7 @@ var QualityPerformanceModule = (function() {
 
         UIUtils.showModal('품질 목표 설정 (라인별)', `
             <div style="padding:12px;background:var(--bg-secondary);border-radius:8px;margin-bottom:14px;font-size:.82rem;color:var(--text-secondary);line-height:1.5;">
-                전년도 실적을 기준으로 당해년도 <strong>라인별 공정품질 및 구분별 PPM 목표</strong>를 설정합니다.
+                전년도 실적을 기준으로 당해년도 <strong>라인별 공정품질 및 구분별 불량률 목표(%)</strong>를 설정합니다.
             </div>
             <div class="form-row" style="margin-bottom:14px;">
                 <div class="form-group">
@@ -43998,11 +43999,11 @@ var QualityPerformanceModule = (function() {
                 <div class="form-row" style="margin-bottom:0;">
                     <div class="form-group" style="margin-bottom:0;">
                         <label class="form-label" style="font-size:0.75rem;">전년도(${year-1}년) 실적</label>
-                        <input class="form-input" value="${_fmt(prevB.ppm)} PPM (${_rate(prevB.defect, prevB.input)})" readonly style="background:var(--bg-secondary);font-size:0.82rem;">
+                        <input class="form-input" value="${_rate(prevB.defect, prevB.input)}" readonly style="background:var(--bg-secondary);font-size:0.82rem;">
                     </div>
                     <div class="form-group" style="margin-bottom:0;">
-                        <label class="form-label" style="font-size:0.75rem;">당해년도(${year}년) 목표 PPM 이하 <span style="color:var(--accent-red)">*</span></label>
-                        <input type="number" min="0" class="form-input qptTarget" data-cat="process" data-line="도장-B" value="${targetB || ''}" placeholder="예: 8000" style="font-weight:700;color:#7c3aed;">
+                        <label class="form-label" style="font-size:0.75rem;">당해년도(${year}년) 목표 불량률(%) 이하 <span style="color:var(--accent-red)">*</span></label>
+                        <input type="number" min="0" max="100" step="any" class="form-input qptTarget" data-cat="process" data-line="도장-B" value="${targetB ? targetB / 10000 : ''}" placeholder="예: 0.8" style="font-weight:700;color:#7c3aed;">
                     </div>
                 </div>
             </div>
@@ -44015,11 +44016,11 @@ var QualityPerformanceModule = (function() {
                 <div class="form-row" style="margin-bottom:0;">
                     <div class="form-group" style="margin-bottom:0;">
                         <label class="form-label" style="font-size:0.75rem;">전년도(${year-1}년) 실적</label>
-                        <input class="form-input" value="${_fmt(prevA.ppm)} PPM (${_rate(prevA.defect, prevA.input)})" readonly style="background:var(--bg-secondary);font-size:0.82rem;">
+                        <input class="form-input" value="${_rate(prevA.defect, prevA.input)}" readonly style="background:var(--bg-secondary);font-size:0.82rem;">
                     </div>
                     <div class="form-group" style="margin-bottom:0;">
-                        <label class="form-label" style="font-size:0.75rem;">당해년도(${year}년) 목표 PPM 이하 <span style="color:var(--accent-red)">*</span></label>
-                        <input type="number" min="0" class="form-input qptTarget" data-cat="process" data-line="도장-A" value="${targetA || ''}" placeholder="예: 5000" style="font-weight:700;color:#2563eb;">
+                        <label class="form-label" style="font-size:0.75rem;">당해년도(${year}년) 목표 불량률(%) 이하 <span style="color:var(--accent-red)">*</span></label>
+                        <input type="number" min="0" max="100" step="any" class="form-input qptTarget" data-cat="process" data-line="도장-A" value="${targetA ? targetA / 10000 : ''}" placeholder="예: 0.5" style="font-weight:700;color:#2563eb;">
                     </div>
                 </div>
             </div>
@@ -44034,7 +44035,7 @@ var QualityPerformanceModule = (function() {
         for (const input of document.querySelectorAll('.qptTarget')) {
             const category = input.getAttribute('data-cat');
             const line = input.getAttribute('data-line') || '';
-            const targetPpm = Number(input.value) || 0;
+            const targetPpm = Math.round((Number(input.value) || 0) * 10000); // 화면은 %, 저장은 PPM
             const old = existing.find(r => r.category === category && (r.line || '') === line);
             const data = { _docKind:'target', date:`${year}-01-01`, year, category, line, targetPpm };
             if (old) await Storage.update(STORE, old.id, data);

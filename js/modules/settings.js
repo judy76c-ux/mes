@@ -10843,7 +10843,31 @@ const SettingsModule = (function() {
         document.addEventListener('mouseup', upHandler);
     }
 
+    // 로봇 프로그램(JBI) 원본 파일 저장 위치와 상태
+    async function _loadRobotFileStatus() {
+        const box = document.getElementById('robotFileStorageBody');
+        if (!box) return;
+        const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        try {
+            const s = await ApiClient.getRobotFileStatus();
+            const item = (label, value) => `<div class="info-item"><label>${label}</label><span>${value}</span></div>`;
+            box.innerHTML = `
+                <div class="info-grid">
+                    ${item('저장 경로 (서버)', `<code style="font-size:.85rem;word-break:break-all;">${esc(s.path || '-')}</code>`)}
+                    ${item('NAS 연결', s.mounted ? '<b style="color:#15803d;">연결됨</b>' : '<b style="color:#dc2626;">연결 안 됨 — 새 파일은 DB에 임시 저장</b>')}
+                    ${item('NAS에 저장된 판', `${s.onNas} / ${s.total}개`)}
+                    ${item('DB에 남은 판', s.inDb ? `<b style="color:#b45309;">${s.inDb}개 (NAS 연결 후 서버 재시작 때 이동)</b>` : '없음')}
+                    ${item('파일 용량 합계', `${((s.totalBytes || 0) / 1024).toFixed(1)} KB`)}
+                    ${s.disk ? item('NAS 남은 공간', `${esc(s.disk.avail)} / ${esc(s.disk.total)}`) : ''}
+                </div>
+                <div style="margin-top:8px;font-size:.8rem;color:var(--text-muted);">폴더 구조: 라인 / Robot 번호 / 잡 이름 / 판 번호_ID_원래 파일명. 서버 백업(JSON)에도 파일 내용이 포함됩니다.</div>`;
+        } catch (e) {
+            box.innerHTML = `<span style="color:#dc2626;font-size:.85rem;">저장 위치를 불러오지 못했습니다: ${esc(e.message || e)}</span>`;
+        }
+    }
+
     function renderSystemTab(el) {
+        setTimeout(_loadRobotFileStatus, 0);
         el.innerHTML = `
             <!-- ── 서버 운영 상태 ───────────────────────────────── -->
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -10920,6 +10944,15 @@ const SettingsModule = (function() {
                         </button>
                     </div>
                     <div id="sysApiBaseStatus" style="margin-top:8px;font-size:0.8rem;color:var(--text-muted);"></div>
+                </div>
+            </div>
+
+            <div class="card" id="robotFileStorageCard" style="margin-bottom:20px;border-left:3px solid #7c3aed;">
+                <div class="card-header">
+                    <h4><span class="material-symbols-outlined">smart_toy</span> 로봇 프로그램 파일 저장 위치 (NAS)</h4>
+                </div>
+                <div class="card-body" id="robotFileStorageBody">
+                    <span style="color:var(--text-muted);font-size:.85rem;">불러오는 중...</span>
                 </div>
             </div>
 
