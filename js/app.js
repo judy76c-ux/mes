@@ -311,6 +311,8 @@ const App = (function() {
         Router.registerModule('board', BoardModule);
         Router.registerModule('production-plan', ProductionPlanModule);
         Router.registerModule('equipment-oee', EquipmentOeeModule);
+        Router.registerModule('daily-report', DailyReportModule);
+        Router.registerModule('daily-manpower', DailyManpowerModule);
         Router.registerModule('injection-incoming', InjectionIncomingModule);
         Router.registerModule('injection-warehouse', InjectionWarehouseModule);
         Router.registerModule('paint-incoming-inspection', PaintIncomingInspectionModule);

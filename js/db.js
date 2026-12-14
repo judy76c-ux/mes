@@ -105,6 +105,8 @@ const DB = (function() {
         EQUIP_ACTIVATED_CARBON_LOG: 'equip_activated_carbon_log', // 활성탄 교체 실적
         // 설비종합효율(OEE) 일별 — LOSS 시간(분)만 저장하고 수량·고장이력은 실적 스토어에서 파생한다
         EQUIP_OEE_DAILY: 'equip_oee_daily',
+        // 일일 생산 보고서용 인원·공수 입력 (날짜당 1건)
+        DAILY_MANPOWER: 'daily_manpower',
 
         // SPC 관리 (v23)
         PROD_SPC_DATA:      'prod_spc_data',  // 도막두께/공정품질 SPC 측정 데이터
@@ -618,6 +620,7 @@ const DB = (function() {
         [STORES.EQUIP_SUPPLY_FILTER_LOG]: { remove: 'operator', clear: 'manager' },
         [STORES.EQUIP_DRYER_CLEAN_LOG]: { remove: 'operator', clear: 'manager' },
         [STORES.EQUIP_OEE_DAILY]:    { remove: 'operator', clear: 'manager' },
+        [STORES.DAILY_MANPOWER]:     { remove: 'manager', clear: 'manager' },
         // ── SPC 관리 (v23) ────────────────────────────────────────
         [STORES.PROD_SPC_DATA]:      { remove: 'operator', clear: 'manager' },
         // ── 3정5S 관리 (v25) ──────────────────────────────────────

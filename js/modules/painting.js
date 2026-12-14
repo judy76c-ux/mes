@@ -8909,6 +8909,16 @@ const PaintingWorkModule = (function() {
             registeredByName: _authUser ? _workActorLabel(_authUser) : ''
         };
 
+        var snapPlan = data.planId ? Storage.getById(PLAN_STORE, data.planId) : null;
+        if (snapPlan) {
+            data.planSnapshot = {
+                planQty: Number(snapPlan.planQty) || 0,
+                startTime: snapPlan.startTime || '',
+                endTime: snapPlan.endTime || '',
+                mealTimeWork: !!snapPlan.mealTimeWork
+            };
+        }
+
         if (!data.date) {
             UIUtils.toast('날짜 정보가 없습니다.', 'warning');
             return;
@@ -12859,7 +12869,16 @@ const PaintingWorkModule = (function() {
     }
     _registerPaintNotifyCollectors();
 
+    // 일일 생산 보고서용 — 작업 목록의 표준/실제 칸과 같은 수량·표준시간
+    function getWorkMetrics(d) {
+        const prod = (Storage.getAll(DB.STORES.PRODUCTS) || [])
+            .find(p => p.carModel === d.carModel && p.partName === d.partName);
+        const q = _workQtys(d);
+        return { inputQty: q.inputQty, productionQty: q.productionQty, stdMin: _workStdTime(d, prod).stdMin };
+    }
+
     return {
+        getWorkMetrics,
         renderForLine,
         search,
         setLine,
@@ -18100,7 +18119,21 @@ const PaintingInspectionModule = (function() {
         return true;
     }
 
+    // 일일 생산 보고서용 — 검사 화면과 같은 이력(중복 제거)으로 작업별 검사·불량을 돌려준다
+    function getWorkInspectionSummary(work) {
+        return _listWorkInspections(work).map(function (r) {
+            return {
+                inspQty: _inspInspectionQty(r),
+                defectQty: _inspDefectTotal(r),
+                defects: (r.defects || []).map(function (d) {
+                    return { name: d.defectName || d.name || d.defectId, type: d.defectType || d.type || '', qty: Number(d.defectCount != null ? d.defectCount : d.count) || 0 };
+                })
+            };
+        });
+    }
+
     return {
+        getWorkInspectionSummary,
         render,
         selectPlan,
         openInspectionModal,

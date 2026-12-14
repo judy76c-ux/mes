@@ -129,6 +129,8 @@ const Router = (function() {
         'document-library': '문서 자료함',
         'production-plan': '생산 계획 지시서',
         'equipment-oee': '설비종합효율(OEE)',
+        'daily-report': '일일 생산 보고서',
+        'daily-manpower': '인원·공수 입력',
         'injection-incoming': '사출 입고',
         'paint-incoming-inspection': '도료 입고',
         'incoming-overview': '수입검사',

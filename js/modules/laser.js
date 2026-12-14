@@ -3229,6 +3229,8 @@ var LaserWorkModule = (function() {
         if (!validateWorkRequired(data, { strict: true })) return;
         if (!_checkLotQtyMatch(data)) return;
         data.status = 'completed';
+        // 종료시간은 표준값이 자동 입력되므로, 완료 버튼을 누른 시각을 따로 남긴다(일일 보고서 작업효율).
+        data.completedAt = (Storage.getById(STORE, id) || {}).completedAt || new Date().toISOString();
         await Storage.update(STORE, id, data);
         UIUtils.closeModal();
         UIUtils.toast('작업이 완료 처리되었습니다.', 'success');
@@ -3258,7 +3260,13 @@ var LaserWorkModule = (function() {
         Storage.exportToCSV(headers, rows, '레이져_작업일지');
     }
 
+    // 일일 생산 보고서용 — 작업일지와 같은 제품 매칭의 CVT·각인 CT·지그 시간
+    function getCycleSpec(carModel, partName, color) {
+        return _getLaserCycleSpec(carModel, partName, color);
+    }
+
     return {
+        getCycleSpec,
         render,
         openAddModal,
         search,
