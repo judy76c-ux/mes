@@ -510,12 +510,14 @@ var RobotPgFilesModule = (function () {
                 it.savedDoc = latest;
                 const linked = latest.program ? `연결 프로그램: ${latest.program}` : '연결된 프로그램 없음';
                 it.relink = !!selProg && latest.program !== selProg;
+                it.conflict = _otherProgram(latest, robot, selProg);
                 const vsBase = latest.isBaseline ? '기준 판' : `기준 대비: ${latest.baseSummary || '변경 없음'}`;
                 it.note = `이미 저장되어 있음 — 최신 ${latest.rev}판 (${_fmtDate(latest.uploadedAt).slice(0, 10)} · ${latest.uploadedBy || ''}), 총 ${list.length}판 · ${vsBase} · ${linked}`
                     + (it.relink ? ` → 업로드를 누르면 '${selProg}'에 연결합니다` : '');
                 continue;
             }
             it.saved = `저장된 파일 있음 (${list.length}판까지)`;
+            it.conflict = _otherProgram(latest, robot, (document.getElementById('rpfProg')?.value || '').trim());
             try {
                 it.status = 'changed';
                 it.rev = (latest.rev || list.length) + 1;
@@ -541,6 +543,15 @@ var RobotPgFilesModule = (function () {
         _renderPreview();
     }
 
+    // 같은 로봇의 같은 잡 이름이 이미 다른 프로그램의 이력인지 확인한다.
+    // 연결 프로그램이 저장돼 있으면 그것을, 없으면 잡 이름과 같은 기준서 프로그램을 그 잡의 프로그램으로 본다.
+    function _otherProgram(latest, robot, selProg) {
+        if (!latest || !selProg) return '';
+        const key = v => String(v || '').toUpperCase().replace(/[^A-Z0-9가-힣]/g, '');
+        const owner = latest.program || (_progOpts[robot] || []).find(p => key(p) === key(latest.jobName)) || '';
+        return owner && owner !== selProg ? owner : '';
+    }
+
     const STATUS_LABEL = {
         new: ['신규', '#15803d'], changed: ['변경', '#1d4ed8'], same: ['저장됨', '#64748b'],
         dup: ['중복', '#b45309'], invalid: ['형식 오류', '#dc2626'], error: ['비교 실패', '#dc2626'], norobot: ['로봇 미선택', '#b45309']
@@ -563,7 +574,7 @@ var RobotPgFilesModule = (function () {
                         <td ${TD}>${_esc(it.jobName || '')}</td>
                         <td ${TD_NUM}>${it.pointCount != null ? `${it.pointCount} · ${it.instCount}` : ''}</td>
                         <td ${TD_WRAP}>${it.jobDate ? `컨트롤러 저장 ${_esc(it.jobDate)} · ` : ''}${_esc(it.encoding || '')}${it.size != null ? ` · ${(it.size / 1024).toFixed(1)}KB` : ''}</td>
-                        <td ${TD_WRAP}>${_esc([it.saved, it.note].filter(Boolean).join(' · '))}</td>
+                        <td ${TD_WRAP}>${it.conflict ? `<div style="color:#dc2626;font-weight:800;">⚠ 같은 잡 이름이 '${_esc(it.conflict)}' 프로그램 이력에 있습니다. 올리면 한 이력에 섞입니다.</div>` : ''}${_esc([it.saved, it.note].filter(Boolean).join(' · '))}</td>
                         <td ${TD}>${it.status === 'same' && it.savedDoc ? `<button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px;white-space:nowrap;" onclick="RobotPgFilesModule.openDiff('${it.savedDoc.id}')">변경점 보기</button>` : ''}</td>
                     </tr>`;
                 }).join('')}</tbody>
@@ -583,6 +594,19 @@ var RobotPgFilesModule = (function () {
         if (!_pending.length) { UIUtils.toast('JBI 파일을 고르세요.', 'warning'); return; }
         if (_pending.some(it => it.status === 'norobot')) { await analyzeFiles(); }
         const targets = _pending.filter(it => it.status === 'new' || it.status === 'changed');
+        // 다른 프로그램의 이력에 섞이거나 연결이 옮겨지는 파일이 있으면 확인
+        const clashes = _pending
+            .filter(it => it.status === 'changed' || (!targets.length && it.status === 'same' && it.relink))
+            .map(it => {
+                const list = _versions(_line, robot, it.jobName);
+                return { it, other: _otherProgram(list[list.length - 1], robot, program) };
+            })
+            .filter(c => c.other);
+        if (clashes.length) {
+            const lines = clashes.map(c => `· ${c.it.fileName} (잡 이름 ${c.it.jobName}) : 현재 '${c.other}' 프로그램`).join('\n');
+            const ok = window.confirm(`같은 로봇에 같은 잡 이름이 다른 프로그램으로 저장되어 있습니다.\n\n${lines}\n\n계속하면 이 잡의 이력 전체가 '${program}' 프로그램 이력과 섞이거나 옮겨집니다.\n다른 프로그램이라면 취소하고, 컨트롤러에서 잡 이름을 바꿔 저장한 파일을 올리세요.\n\n계속하시겠습니까?`);
+            if (!ok) return;
+        }
         if (!targets.length) {
             // 이미 저장된 파일인데 프로그램 연결만 다른 경우: 그 잡의 모든 판을 선택한 프로그램에 연결한다
             const prog = (document.getElementById('rpfProg')?.value || '').trim();
@@ -620,7 +644,7 @@ var RobotPgFilesModule = (function () {
                     fileName: it.fileName, size: it.size, encoding: it.encoding, hash: it.hash,
                     jobDate: it.jobDate, pointCount: it.pointCount, instCount: it.instCount,
                     content: it.text,
-                    category, carModel, partName, reason, program,
+                    category, carModel, partName, reason, program: program || (latest && latest.program) || '',
                     uploadedAt: now, uploadedBy: by,
                     isBaseline: isFirst,
                     baselineAt: isFirst ? now : '', baselineBy: isFirst ? by + ' (최초 판 자동 지정)' : '',
@@ -629,6 +653,9 @@ var RobotPgFilesModule = (function () {
                 };
                 if (it.rawB64) doc.rawB64 = it.rawB64;
                 await Storage.add(STORE, doc);
+                if (program) {
+                    for (const x of list) if ((x.program || '') !== program) await Storage.update(STORE, x.id, { program });
+                }
                 saved++;
                 lastKey = _keyOf(_line, robot, it.jobName);
             }
