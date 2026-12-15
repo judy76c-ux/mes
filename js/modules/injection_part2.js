@@ -2784,6 +2784,7 @@ var InjectionWarehouseModule = (function() {
     }
 
     function render(container) {
+        const firstTab = AuthModule.guardTab('injection-warehouse', 'stock');
         _asOnlyView = false;
         const actionCards = `
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-left:auto;">
@@ -2801,7 +2802,7 @@ var InjectionWarehouseModule = (function() {
                         { tab:'stock',    icon:'inventory_2',  title:'사출품현황', sub:'차종별 재고·입고대기', active:true  },
                         { tab:'incoming', icon:'move_to_inbox',title:'입고이력',   sub:'사출 자재 입고 기록', active:false },
                         { tab:'outgoing', icon:'outbox',       title:'출고 이력', sub:'사출 자재 출고 기록', active:false }
-                    ].map(m => `
+                    ].filter(m => AuthModule.canAccessTab('injection-warehouse', m.tab)).map(m => `
                         <button type="button" class="inj-tab-btn${m.active?' inj-tab-active':''}" data-tab="${m.tab}"
                             onclick="InjectionWarehouseModule._switchTab('${m.tab}')"
                             style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
@@ -2937,9 +2938,11 @@ var InjectionWarehouseModule = (function() {
         `;
         _activeTab = 'stock';
         loadData();
+        if (firstTab !== 'stock') _switchTab(firstTab);
     }
 
     function _switchTab(tab) {
+        tab = AuthModule.guardTab('injection-warehouse', tab);
         _activeTab = tab;
         ['stock', 'incoming', 'outgoing'].forEach(function (t) {
             const panelEl = document.getElementById('injTab' + t.charAt(0).toUpperCase() + t.slice(1));

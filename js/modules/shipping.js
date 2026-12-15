@@ -4964,6 +4964,7 @@ const ProductWarehouseModule = (function() {
 
     function render(container) {
         _pwSectionFilter = 'noAs';
+        const firstTab = AuthModule.guardTab('product-warehouse', 'stock');
         const actionCards = `
             <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-left:auto;">
                 ${ProdAppleMenu.card({ label: '보관창고 레이아웃', subtitle: '완제품·소재 배치도', icon: 'map', accent: '#06b6d4', onClick: 'ProductWarehouseModule.openLayout()' })}
@@ -4980,7 +4981,7 @@ const ProductWarehouseModule = (function() {
                         { tab:'stock',    icon:'inventory_2',  title:'재고 현황', sub:'현재 보유 제품 재고', active:true  },
                         { tab:'incoming', icon:'move_to_inbox',title:'입고 이력', sub:'제품 입고 기록',     active:false },
                         { tab:'outgoing', icon:'outbox',       title:'출고 이력', sub:'제품 출고 기록',     active:false }
-                    ].map(m => `
+                    ].filter(m => AuthModule.canAccessTab('product-warehouse', m.tab)).map(m => `
                         <button type="button" class="pw-tab-btn${m.active?' pw-tab-active':''}" data-tab="${m.tab}"
                             onclick="ProductWarehouseModule._switchTab('${m.tab}')"
                             style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
@@ -5017,6 +5018,7 @@ const ProductWarehouseModule = (function() {
             ShippingBypassModule.sweepSoon();
         }
         loadData();
+        if (firstTab !== 'stock') _switchTab(firstTab);
     }
 
     function openLayout() {
@@ -5025,6 +5027,7 @@ const ProductWarehouseModule = (function() {
     }
 
     function _switchTab(tab) {
+        tab = AuthModule.guardTab('product-warehouse', tab);
         ['stock', 'incoming', 'outgoing'].forEach(t => {
             const panelEl = document.getElementById(`pwTab${t.charAt(0).toUpperCase() + t.slice(1)}`);
             if (panelEl) panelEl.style.display = t === tab ? '' : 'none';

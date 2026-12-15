@@ -49,7 +49,7 @@ var FiveSModule = (function () {
     ];
 
     function _menu(active, actionsHtml) {
-        var items = MENUS.map(function(m) {
+        var items = MENUS.filter(function(m) { return AuthModule.canAccessTab('five-s', m.id); }).map(function(m) {
             return { label: m.label, icon: m.icon, subtitle: m.subtitle, accent: m.accent, active: m.id === active, onClick: "FiveSModule.switchTab('" + m.id + "')" };
         });
         return '<div class="mes-apple-menu-hero" style="margin-bottom:' + (actionsHtml ? '8px' : '16px') + ';">' +
@@ -113,6 +113,7 @@ var FiveSModule = (function () {
     function _renderCurrent() {
         const shell = document.getElementById('s5Shell');
         if (!shell) return;
+        _tab = AuthModule.guardTab('five-s', _tab);
 
         var actionsHtml = '';
         if (_tab === 'inspection') {

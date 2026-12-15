@@ -13687,9 +13687,14 @@ const SettingsModule = (function() {
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;">
                 ${groups.map(g => {
                     const pids = g.pages;
-                    const accessAll = pids.every(pid => AuthModule.isPageAccessGranted(roleKey, pid));
-                    const writeAll  = pids.every(pid => AuthModule.isPageWriteGranted(roleKey, pid));
-                    const adjustAll = pids.every(pid => AuthModule.isPageAdjustGranted(roleKey, pid));
+                    const tabCount = pids.reduce((n, pid) => n + (AuthModule.TAB_PAGES[pid] || []).length, 0);
+                    // 탭 일부가 막혀 있으면 "전체"가 아니다
+                    const tabsAll = (pid, t) => (AuthModule.TAB_PAGES[pid] || [])
+                        .filter(x => t === 'access' || x[t])
+                        .every(x => AuthModule.isTabGranted(roleKey, pid, x.key, t));
+                    const accessAll = pids.every(pid => AuthModule.isPageAccessGranted(roleKey, pid) && tabsAll(pid, 'access'));
+                    const writeAll  = pids.every(pid => AuthModule.isPageWriteGranted(roleKey, pid) && tabsAll(pid, 'write'));
+                    const adjustAll = pids.every(pid => AuthModule.isPageAdjustGranted(roleKey, pid) && tabsAll(pid, 'adjust'));
                     const accessAny = pids.some(pid => AuthModule.isPageAccessGranted(roleKey, pid));
                     const writeAny  = pids.some(pid => AuthModule.isPageWriteGranted(roleKey, pid));
                     const adjustAny = pids.some(pid => AuthModule.isPageAdjustGranted(roleKey, pid));
@@ -13719,8 +13724,8 @@ const SettingsModule = (function() {
                                 <span style="color:#7c3aed;font-weight:600;">수량 보정</span>
                             </label>
                         </div>
-                        <div style="margin-top:5px;font-size:0.68rem;color:var(--text-muted);">${pids.length}개 페이지${accessAny && !accessAll ? ' (일부 접근)' : ''}${writeAny && !writeAll ? ' (일부 입력)' : ''}${adjustAny && !adjustAll ? ' (일부 수량 보정)' : ''}</div>
-                        ${pids.length > 1 ? `<button type="button" onclick="SettingsModule.togglePermGroupExpand('${g.key}')"
+                        <div style="margin-top:5px;font-size:0.68rem;color:var(--text-muted);">${pids.length}개 페이지${tabCount ? ` · 탭 ${tabCount}개` : ''}${accessAny && !accessAll ? ' (일부 접근)' : ''}${writeAny && !writeAll ? ' (일부 입력)' : ''}${adjustAny && !adjustAll ? ' (일부 수량 보정)' : ''}</div>
+                        ${pids.length > 1 || tabCount ? `<button type="button" onclick="SettingsModule.togglePermGroupExpand('${g.key}')"
                             style="margin-top:6px;background:none;border:none;padding:0;cursor:pointer;font-size:0.7rem;font-weight:600;color:${role.color};">
                             ${_expandedPermGroups.has(g.key) ? '▲ 페이지별 설정 접기' : '▼ 페이지별 설정 펼치기'}
                         </button>` : ''}
@@ -13729,11 +13734,12 @@ const SettingsModule = (function() {
                             ${pids.map(pid => {
                                 const p = (AuthModule.ALL_PAGES || []).find(x => x.id === pid);
                                 const pLabel = p ? p.label : pid;
-                                const pAccess = AuthModule.isPageAccessGranted(roleKey, pid);
-                                const pWrite  = AuthModule.isPageWriteGranted(roleKey, pid);
-                                const pAdjust = AuthModule.isPageAdjustGranted(roleKey, pid);
-                                const pcb = (t, on, ac) => `<label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:0.74rem;white-space:nowrap;">
-                                    <input type="checkbox" data-role="${roleKey}" data-page="${pid}" data-type="${t}" ${on ? 'checked' : ''}
+                                const tabs = AuthModule.TAB_PAGES[pid] || [];
+                                const pAccess = AuthModule.isPageAccessGranted(roleKey, pid) && tabsAll(pid, 'access');
+                                const pWrite  = AuthModule.isPageWriteGranted(roleKey, pid) && tabsAll(pid, 'write');
+                                const pAdjust = AuthModule.isPageAdjustGranted(roleKey, pid) && tabsAll(pid, 'adjust');
+                                const pcb = (t, on, ac, tabKey) => `<label style="display:flex;align-items:center;gap:4px;cursor:pointer;font-size:0.74rem;white-space:nowrap;">
+                                    <input type="checkbox" data-role="${roleKey}" data-page="${pid}" data-type="${t}" ${tabKey ? `data-tab="${tabKey}"` : ''} ${on ? 'checked' : ''}
                                         onchange="SettingsModule.onPagePermChange(this)"
                                         style="width:13px;height:13px;cursor:pointer;accent-color:${ac};">
                                     <span style="color:${ac};font-weight:600;">${t === 'access' ? '접근' : t === 'write' ? '입력' : '수량 보정'}</span>
@@ -13745,6 +13751,16 @@ const SettingsModule = (function() {
                                         ${pcb('write', pWrite, '#dc2626')}
                                         ${pcb('adjust', pAdjust, '#7c3aed')}
                                     </div>
+                                    ${tabs.length ? `<div style="margin-top:6px;border-top:1px dashed var(--border-color);padding-top:6px;display:flex;flex-direction:column;gap:6px;">
+                                        ${tabs.map(x => `<div style="padding-left:8px;border-left:2px solid var(--border-color);">
+                                            <div style="font-size:0.74rem;color:var(--text-secondary);margin-bottom:3px;">${_esc(x.label)}</div>
+                                            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+                                                ${['access', 'write', 'adjust'].filter(t => t === 'access' || x[t]).map(t =>
+                                                    pcb(t, AuthModule.isTabGranted(roleKey, pid, x.key, t),
+                                                        t === 'access' ? role.color : t === 'write' ? '#dc2626' : '#7c3aed', x.key)).join('')}
+                                            </div>
+                                        </div>`).join('')}
+                                    </div>` : ''}
                                 </div>`;
                             }).join('')}
                         </div>` : ''}
@@ -14127,10 +14143,13 @@ const SettingsModule = (function() {
         } else if (!rp || typeof rp !== 'object') {
             rp = { access: [], write: [], adjust: [] };
         } else {
-            rp = { access: [...(rp.access||[])], write: [...(rp.write||[])], adjust: [...(rp.adjust||rp.write||[])] };
+            rp = { access: [...(rp.access||[])], write: [...(rp.write||[])], adjust: [...(rp.adjust||rp.write||[])], tabDeny: rp.tabDeny };
         }
 
         const pids = group.pages;
+        AuthModule.clearTabDeny(rp, pids, type === 'access' ? (checked ? ['access'] : null)
+            : type === 'write' ? (checked ? ['access', 'write'] : ['write', 'adjust'])
+            : (checked ? ['access', 'adjust'] : ['adjust']));
         if (type === 'access') {
             if (checked) {
                 pids.forEach(pid => { if (!rp.access.includes(pid)) rp.access.push(pid); });
@@ -14206,10 +14225,19 @@ const SettingsModule = (function() {
         } else if (!rp || typeof rp !== 'object') {
             rp = { access: [], write: [], adjust: [] };
         } else {
-            rp = { access: [...(rp.access||[])], write: [...(rp.write||[])], adjust: [...(rp.adjust||rp.write||[])] };
+            rp = { access: [...(rp.access||[])], write: [...(rp.write||[])], adjust: [...(rp.adjust||rp.write||[])], tabDeny: rp.tabDeny };
         }
         const add = (list, id) => { if (!list.includes(id)) list.push(id); };
         const del = (list, id) => { const i = list.indexOf(id); if (i >= 0) list.splice(i, 1); };
+        const tabKey = el.dataset.tab;
+        if (tabKey) {
+            perms[roleKey] = AuthModule.setTabPerm(rp, pageId, tabKey, type, checked);
+            await _saveAndRefreshRolePerms(roleKey, perms, '탭 권한이 저장되었습니다.');
+            return;
+        }
+        AuthModule.clearTabDeny(rp, [pageId], type === 'access' ? (checked ? ['access'] : null)
+            : type === 'write' ? (checked ? ['access', 'write'] : ['write', 'adjust'])
+            : (checked ? ['access', 'adjust'] : ['adjust']));
 
         if (type === 'access') {
             if (checked) { add(rp.access, pageId); }
@@ -14244,6 +14272,12 @@ const SettingsModule = (function() {
                 perms[roleKey] = { access: [...all], write: [...all], adjust: [...all] };
             } else {
                 perms[roleKey] = { access: [], write: [], adjust: [] };
+            }
+            // 전체 허용/해제한 종류의 탭 제한은 지우고, 건드리지 않은 종류는 그대로 둔다
+            const clearedTypes = mode === 'access' ? ['access'] : mode === 'write' ? ['access', 'write'] : ['access', 'write', 'adjust'];
+            if (cur.tabDeny) {
+                perms[roleKey].tabDeny = cur.tabDeny;
+                AuthModule.clearTabDeny(perms[roleKey], all, clearedTypes);
             }
             const message = mode === 'access'
                 ? '전체 접근 권한이 허용되었습니다.'

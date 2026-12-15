@@ -71,6 +71,7 @@ var ImprovementActivityModule = (function() {
     }
 
     function render(container) {
+        state.type = AuthModule.guardTab('improvement-activity', state.type);
         const rows = _filtered();
         const monthRows = _monthRows();
         const sum = _summary(_ofType(state.type));
@@ -142,7 +143,7 @@ var ImprovementActivityModule = (function() {
     function _renderApplePage(rows, monthRows, sum) {
         return `
             <div class="fade-in-up">
-                <div class="mes-apple-menu-hero" style="margin-bottom:8px;">${ProdAppleMenu.strip(Object.keys(TYPES).map(k => ({
+                <div class="mes-apple-menu-hero" style="margin-bottom:8px;">${ProdAppleMenu.strip(Object.keys(TYPES).filter(k => AuthModule.canAccessTab('improvement-activity', k)).map(k => ({
                     label: TYPES[k].label, icon: TYPES[k].icon, subtitle: TYPES[k].subtitle, accent: TYPES[k].accent,
                     active: state.type === k, onClick: `ImprovementActivityModule.setType('${k}')`
                 })))}</div>

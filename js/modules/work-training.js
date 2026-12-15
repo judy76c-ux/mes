@@ -79,7 +79,7 @@ var WorkTrainingModule = (function () {
             { id: 'records', label: '교육 기록', icon: 'history_edu' }
         ];
         return '<div class="mes-apple-menu-hero" style="padding:14px 18px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">' +
-            tabs.map(t => {
+            tabs.filter(t => AuthModule.canAccessTab('work-training', t.id)).map(t => {
                 const a = t.id === _tab;
                 return `<button type="button" onclick="WorkTrainingModule.setTab('${t.id}')"
                     style="display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:12px;cursor:pointer;
@@ -284,6 +284,7 @@ var WorkTrainingModule = (function () {
     function _draw() {
         const el = document.getElementById('workTrainingRoot');
         if (!el) return;
+        _tab = AuthModule.guardTab('work-training', _tab);
         el.innerHTML = _nav() + (_tab === 'materials' ? _materialsHtml() : _tab === 'records' ? _recordsHtml() : _statusHtml());
     }
 

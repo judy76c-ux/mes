@@ -17484,7 +17484,7 @@ var ProdConditionsModule = (function() {
             { label: '공정 C/S 기록', icon: 'edit_note',            subtitle: 'C/S 작성',  accent: '#2563eb', active: _pcTab === 'cs-form',  onClick: "ProdConditionsModule.switchPcTab('cs-form')" },
             { label: '기록 조회',     icon: 'format_list_bulleted', subtitle: '이력 조회', accent: '#8b5cf6', active: _pcTab === 'records',  onClick: "ProdConditionsModule.switchPcTab('records')" },
             { label: 'C/S 프리셋',   icon: 'bookmark',              subtitle: '프리셋 관리', accent: '#f59e0b', active: _pcTab === 'presets', onClick: "ProdConditionsModule.switchPcTab('presets')" },
-        ];
+        ].filter((m, i) => AuthModule.canAccessTab('prod-conditions', ['cs-form', 'records', 'presets'][i]));
     }
 
     function _renderTabShell(container) {
@@ -17499,6 +17499,7 @@ var ProdConditionsModule = (function() {
     }
 
     function switchPcTab(tab) {
+        tab = AuthModule.guardTab('prod-conditions', tab);
         _pcTab = tab;
         const hero = document.getElementById('pcNavHero');
         if (hero) hero.innerHTML = ProdAppleMenu.strip(_pcNavItems());
@@ -18391,6 +18392,7 @@ var ProdConditionsModule = (function() {
         return {
         async render(container) {
             await _loadPresets();
+            _pcTab = AuthModule.guardTab('prod-conditions', _pcTab);
             _renderTabShell(container);
             const content = document.getElementById('pcTabContent');
             if (!content) return;
@@ -18539,15 +18541,13 @@ var PaintMixModule = (function() {
             <div id="pmixPane_analysis" style="display:none;"></div>
         </div>`;
         _destroyAnalysis();
-        _curTab = 'history';
-        _renderTileNav('history');
-        renderHistoryTab();
+        switchTab('history');
     }
 
     function _renderTileNav(activeKey) {
         const nav = document.getElementById('pmixTileNav');
         if (!nav) return;
-        nav.innerHTML = _PMIX_TABS.map(tab => {
+        nav.innerHTML = _PMIX_TABS.filter(t => AuthModule.canAccessTab('paint-mix', t.key)).map(tab => {
             const active = tab.key === activeKey;
             return `
             <button type="button" onclick="PaintMixModule.switchTab('${tab.key}')"
@@ -18577,6 +18577,7 @@ var PaintMixModule = (function() {
     }
 
     function switchTab(tab) {
+        tab = AuthModule.guardTab('paint-mix', tab);
         _curTab = tab;
         _renderTileNav(tab);
         /* 모든 pane 숨김 */

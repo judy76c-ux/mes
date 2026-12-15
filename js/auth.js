@@ -687,6 +687,158 @@ const AuthModule = (function () {
         return Array.isArray(rp.adjust) && rp.adjust.includes(pageId);
     }
 
+    /* ── 페이지 안 탭(하위 화면) 권한 ─────────────────────────────
+       탭 권한은 페이지 권한을 "좁히기만" 한다. 저장 구조는 rp.tabDeny = { access:[], write:[], adjust:[] }
+       (값: '페이지ID/탭키')로 막은 탭만 기록한다 — 기록이 없으면 페이지 권한을 그대로 따르므로
+       기존 역할 설정은 바뀌지 않고, 새 탭이 생겨도 자동으로 열린다.
+       write/adjust 표시는 해당 탭에 실제로 그 권한을 검사하는 동작이 있는 경우에만 true. */
+    const TAB_PAGES = {
+        'paint-mix': [
+            { key:'history',  label:'도료사용등록',     write:true },
+            { key:'mixhist',  label:'도료사용 이력',    write:true },
+            { key:'residual', label:'배합실 도료재고',  write:true },
+            { key:'analysis', label:'도료 사용 분석' },
+        ],
+        'paint-inventory': [
+            { key:'stock',    label:'도료 재고 현황',   write:true },
+            { key:'incoming', label:'입고이력' },
+            { key:'outgoing', label:'출고 이력' },
+            { key:'demand',   label:'도료 소요계획' },
+        ],
+        'injection-warehouse': [
+            { key:'stock',    label:'사출품현황',       write:true, adjust:true },
+            { key:'incoming', label:'입고이력' },
+            { key:'outgoing', label:'출고 이력' },
+        ],
+        'product-warehouse': [
+            { key:'stock',    label:'재고 현황',        write:true },
+            { key:'incoming', label:'입고 이력' },
+            { key:'outgoing', label:'출고 이력' },
+        ],
+        'prod-conditions': [
+            { key:'cs-form',  label:'공정 C/S 기록' },
+            { key:'records',  label:'기록 조회' },
+            { key:'presets',  label:'C/S 프리셋' },
+        ],
+        'five-s': [
+            { key:'main',               label:'메인' },
+            { key:'inspection',         label:'점검일지 작성' },
+            { key:'inspection-history', label:'점검일지 이력' },
+            { key:'issue',              label:'지적사항' },
+            { key:'plan',               label:'점검계획' },
+            { key:'assignment',         label:'업무 분담' },
+            { key:'standard',           label:'관리 기준서' },
+        ],
+        'work-training': [
+            { key:'status',    label:'교육 현황' },
+            { key:'materials', label:'교육 자료' },
+            { key:'records',   label:'교육 기록' },
+        ],
+        'improvement-activity': [
+            { key:'suggestion', label:'개선제안 활동' },
+            { key:'quality',    label:'품질개선 활동', write:true },
+        ],
+    };
+    const PERM_TYPES = ['access', 'write', 'adjust'];
+    const PAGE_GRANT_FN = { access: isPageAccessGranted, write: isPageWriteGranted, adjust: isPageAdjustGranted };
+
+    function _isTabDenied(roleKey, pageId, tabKey, type) {
+        if (roleKey === 'admin') return false;
+        const deny = _getPermissions()[roleKey]?.tabDeny;
+        if (!deny) return false;
+        const id = pageId + '/' + tabKey;
+        const has = t => Array.isArray(deny[t]) && deny[t].includes(id);
+        // 접근이 막힌 탭은 입력·보정도 막힌다
+        return has('access') || (type !== 'access' && has(type));
+    }
+
+    /* 역할(또는 역할 배열) × 페이지 × 탭 허용 여부 */
+    function isTabGranted(roleKey, pageId, tabKey, type) {
+        if (Array.isArray(roleKey)) return roleKey.some(key => isTabGranted(key, pageId, tabKey, type));
+        return PAGE_GRANT_FN[type](roleKey, pageId) && !_isTabDenied(roleKey, pageId, tabKey, type);
+    }
+
+    /* 화면에서 쓰는 "이 탭을 볼 수 있나". 비로그인(전체 조회)과, 페이지 권한 없이 다른 경로로
+       들어온 화면(예: 도료 소요 계획 → 도료 창고 탭)은 여기서 제한하지 않는다. */
+    function canAccessTab(pageId, tabKey) {
+        const user = getCurrentUser();
+        if (!user) return true;
+        const roleKeys = _roleKeys(user);
+        if (!isPageAccessGranted(roleKeys, pageId)) return true;
+        return isTabGranted(roleKeys, pageId, tabKey, 'access');
+    }
+
+    let _activeTab = null; // { pageId, tabKey } — 지금 열려 있는 탭
+
+    /* 탭을 열기 직전에 호출: 볼 수 없는 탭이면 볼 수 있는 첫 탭을 돌려주고, 현재 탭으로 기록한다.
+       이후 canWritePage/canAdjustPage(pageId)가 이 탭의 권한까지 함께 본다. */
+    function guardTab(pageId, wanted) {
+        let tabKey = wanted;
+        if (!canAccessTab(pageId, wanted)) {
+            const first = (TAB_PAGES[pageId] || []).find(t => canAccessTab(pageId, t.key));
+            if (first) tabKey = first.key;
+        }
+        _activeTab = { pageId, tabKey };
+        if (typeof Router !== 'undefined' && Router.refreshTopbarPermissions) {
+            setTimeout(() => Router.refreshTopbarPermissions(), 0);
+        }
+        return tabKey;
+    }
+
+    /* 지금 그 페이지를 보고 있을 때만 열려 있는 탭 키를 돌려준다 */
+    function _currentTabOf(pageId) {
+        if (!_activeTab || _activeTab.pageId !== pageId) return null;
+        const page = (typeof Router !== 'undefined' && Router.getCurrentPage) ? Router.getCurrentPage() : '';
+        return page === pageId ? _activeTab.tabKey : null;
+    }
+
+    /* 탭 체크박스 변경 (rp를 직접 수정) — 페이지 권한과 막은 탭 목록을 함께 맞춘다 */
+    function setTabPerm(rp, pageId, tabKey, type, checked) {
+        const tabs = TAB_PAGES[pageId] || [];
+        PERM_TYPES.forEach(t => { if (!Array.isArray(rp[t])) rp[t] = []; });
+        if (!rp.tabDeny) rp.tabDeny = {};
+        PERM_TYPES.forEach(t => { if (!Array.isArray(rp.tabDeny[t])) rp.tabDeny[t] = []; });
+        const id = pageId + '/' + tabKey;
+        const idsFor = t => tabs.filter(x => t === 'access' || x[t]).map(x => pageId + '/' + x.key);
+        const add = (list, v) => { if (!list.includes(v)) list.push(v); };
+        const drop = (list, v) => { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); };
+
+        if (checked) {
+            const types = type === 'access' ? ['access'] : ['access', type];
+            types.forEach(t => {
+                if (!rp[t].includes(pageId)) {
+                    // 페이지가 꺼져 있던 상태에서 탭 하나를 켜면 나머지 탭은 막아 둔다
+                    rp[t].push(pageId);
+                    idsFor(t).forEach(v => add(rp.tabDeny[t], v));
+                }
+                drop(rp.tabDeny[t], id);
+            });
+        } else {
+            const types = type === 'access' ? PERM_TYPES : type === 'write' ? ['write', 'adjust'] : ['adjust'];
+            types.forEach(t => {
+                if (!rp[t].includes(pageId)) return;
+                const ids = idsFor(t);
+                if (ids.includes(id)) add(rp.tabDeny[t], id);
+                // 남은 탭이 하나도 없으면 페이지 권한 자체를 끈다
+                if (ids.every(v => rp.tabDeny[t].includes(v))) {
+                    drop(rp[t], pageId);
+                    ids.forEach(v => drop(rp.tabDeny[t], v));
+                }
+            });
+        }
+        return rp;
+    }
+
+    /* 페이지·그룹 단위로 권한을 켜고 끌 때는 그 페이지들의 탭 제한을 지운다 */
+    function clearTabDeny(rp, pageIds, types) {
+        if (!rp || !rp.tabDeny) return rp;
+        (types || PERM_TYPES).forEach(t => {
+            if (!Array.isArray(rp.tabDeny[t])) return;
+            rp.tabDeny[t] = rp.tabDeny[t].filter(v => !pageIds.includes(v.split('/')[0]));
+        });
+        return rp;
+    }
+
     function _savePermissions(p) {
         _permissionsCache = _migratePerms(p);
         return _persistAuthState(AUTH_PERMS_CONFIG_KEY, _permissionsCache, PERMS_KEY);
@@ -1362,6 +1514,8 @@ const AuthModule = (function () {
         if (!user) return false;
         const policy = _userPassesPageWritePolicy(user, pageId);
         if (policy !== null) return policy;
+        const tabKey = _currentTabOf(pageId);
+        if (tabKey) return isTabGranted(_roleKeys(user), pageId, tabKey, 'write');
         return isPageWriteGranted(_roleKeys(user), pageId);
     }
 
@@ -1378,6 +1532,8 @@ const AuthModule = (function () {
     function canAdjustPage(pageId) {
         const user = getCurrentUser();
         if (!user) return false;
+        const tabKey = _currentTabOf(pageId);
+        if (tabKey) return isTabGranted(_roleKeys(user), pageId, tabKey, 'adjust');
         return isPageAdjustGranted(_roleKeys(user), pageId);
     }
 
@@ -2617,6 +2773,12 @@ const AuthModule = (function () {
         ROLES,
         ALL_PAGES,
         PAGE_GROUPS,
+        TAB_PAGES,
+        isTabGranted,
+        canAccessTab,
+        guardTab,
+        setTabPerm,
+        clearTabDeny,
         getRoles: _getDynamicRoles,
         saveRoles,
         getUsers:             _getUsers,

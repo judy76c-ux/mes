@@ -928,6 +928,9 @@ const PaintInventoryModule = (function() {
     }
 
     function _switchTab(tab) {
+        // 도료 소요 계획 페이지에서 여는 소요계획 탭은 그 페이지 권한을 따른다
+        const fromDemandPage = tab === 'demand' && typeof Router !== 'undefined' && Router.getCurrentPage && Router.getCurrentPage() === 'paint-demand-plan';
+        if (!fromDemandPage) tab = AuthModule.guardTab('paint-inventory', tab);
         _activeTab = tab;
         ['stock', 'incoming', 'outgoing', 'demand'].forEach(function (t) {
             const panelEl = document.getElementById('paintTab' + t.charAt(0).toUpperCase() + t.slice(1));
@@ -952,6 +955,7 @@ const PaintInventoryModule = (function() {
     }
 
     function render(container) {
+        const firstTab = AuthModule.guardTab('paint-inventory', 'stock');
         _showAsPaint = false;
         _loadConcessions();
         const actionCards = `
@@ -971,7 +975,7 @@ const PaintInventoryModule = (function() {
                         { tab:'incoming', icon:'move_to_inbox', title:'입고이력',       sub:'도료 입고 기록',         active:false },
                         { tab:'outgoing', icon:'outbox',        title:'출고 이력',      sub:'도료 출고 기록',         active:false },
                         { tab:'demand',   icon:'calculate',     title:'도료 소요계획',  sub:'영업계획·부족·발주',     active:false }
-                    ].map(m => `
+                    ].filter(m => AuthModule.canAccessTab('paint-inventory', m.tab)).map(m => `
                         <button type="button" class="paint-tab-btn${m.active?' paint-tab-active':''}" data-tab="${m.tab}"
                             onclick="PaintInventoryModule._switchTab('${m.tab}')"
                             style="display:flex;align-items:center;gap:12px;padding:12px 18px;border-radius:14px;
@@ -1058,6 +1062,7 @@ const PaintInventoryModule = (function() {
         _activeTab = 'stock';
         renderAuthorBar();
         loadData();
+        if (firstTab !== 'stock') _switchTab(firstTab);
         // 딥링크: paint-inventory?tab=demand 또는 별도 라우트에서 탭 지정
         if (container && container.dataset && container.dataset.paintTab === 'demand') {
             setTimeout(function () { _switchTab('demand'); }, 0);
