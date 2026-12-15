@@ -105,6 +105,13 @@ var FiveSModule = (function () {
         _renderCurrent();
     }
 
+    /* 저장·삭제 전에 호출 — 관리/설정 > 역할별 접근 권한의 "입력"(열린 탭 기준)이 없으면 막는다 */
+    function _denyWrite() {
+        if (typeof AuthModule !== 'undefined' && AuthModule.canWritePage('five-s')) return false;
+        UIUtils.toast('입력 권한이 없습니다.', 'warning');
+        return true;
+    }
+
     function switchTab(tab) {
         _tab = tab || 'main';
         _renderCurrent();
@@ -393,6 +400,7 @@ var FiveSModule = (function () {
     }
 
     async function saveInsp(id) {
+        if (_denyWrite()) return;
         const date      = document.getElementById('s5IDate')?.value;
         const area      = document.getElementById('s5IAreaSel')?.value;
         const inspector = document.getElementById('s5IInspector')?.value.trim();
@@ -512,6 +520,7 @@ var FiveSModule = (function () {
     }
 
     function removeInsp(id) {
+        if (_denyWrite()) return;
         UIUtils.confirm('이 점검 일지를 삭제하시겠습니까?', async () => {
             await Storage.remove(STORE, id);
             UIUtils.toast('삭제되었습니다.', 'success');
@@ -728,6 +737,7 @@ var FiveSModule = (function () {
     }
 
     async function saveIssue(id, inspectionId) {
+        if (_denyWrite()) return;
         const date    = document.getElementById('s5JDate')?.value;
         const content = document.getElementById('s5JContent')?.value.trim();
         if (!date || !content) {
@@ -765,6 +775,7 @@ var FiveSModule = (function () {
     }
 
     function completeIssue(id) {
+        if (_denyWrite()) return;
         openIssueModal(id);
         setTimeout(() => {
             const sel = document.getElementById('s5JStat2');
@@ -773,6 +784,7 @@ var FiveSModule = (function () {
     }
 
     function removeIssue(id) {
+        if (_denyWrite()) return;
         UIUtils.confirm('이 지적사항을 삭제하시겠습니까?', async () => {
             await Storage.remove(ISSUE_STORE, id);
             UIUtils.toast('삭제되었습니다.', 'success');
@@ -848,6 +860,7 @@ var FiveSModule = (function () {
 
     async function handleStandardPaste(event) {
         event.preventDefault();
+        if (_denyWrite()) return;
         if (!_canUploadStandard()) {
             UIUtils.toast('기준서 업로드 권한이 없습니다.', 'warning');
             return;
@@ -1075,6 +1088,7 @@ var FiveSModule = (function () {
     }
 
     async function savePlan() {
+        if (_denyWrite()) return;
         const assignments = AREAS.map((area, idx) => {
             const rows = document.querySelectorAll('#s5Content tbody tr');
             const row  = rows[idx];

@@ -184,6 +184,7 @@ var WorkTrainingModule = (function () {
     }
 
     async function saveMaterial(id) {
+        if (_denyWrite()) return;
         const g = i => (document.getElementById(i)?.value || '').trim();
         const title = g('wtTitle');
         const cycle = Number(g('wtCycle'));
@@ -201,6 +202,7 @@ var WorkTrainingModule = (function () {
     }
 
     function removeMaterial(id) {
+        if (_denyWrite()) return;
         UIUtils.confirm('이 교육 자료를 삭제하시겠습니까? (교육 기록은 유지됩니다)', async function () {
             _materials = _materials.filter(x => x.id !== id);
             await _save(KEY_MATERIALS, _materials);
@@ -259,6 +261,7 @@ var WorkTrainingModule = (function () {
     }
 
     async function saveRecord() {
+        if (_denyWrite()) return;
         const g = i => (document.getElementById(i)?.value || '').trim();
         const materialId = g('wtrMaterial');
         const date = g('wtrDate');
@@ -274,6 +277,7 @@ var WorkTrainingModule = (function () {
     }
 
     function removeRecord(id) {
+        if (_denyWrite()) return;
         UIUtils.confirm('이 교육 기록을 삭제하시겠습니까?', async function () {
             _records = _records.filter(x => x.id !== id);
             await _save(KEY_RECORDS, _records);
@@ -286,6 +290,13 @@ var WorkTrainingModule = (function () {
         if (!el) return;
         _tab = AuthModule.guardTab('work-training', _tab);
         el.innerHTML = _nav() + (_tab === 'materials' ? _materialsHtml() : _tab === 'records' ? _recordsHtml() : _statusHtml());
+    }
+
+    /* 저장·삭제 전에 호출 — 관리/설정 > 역할별 접근 권한의 "입력"(열린 탭 기준)이 없으면 막는다 */
+    function _denyWrite() {
+        if (typeof AuthModule !== 'undefined' && AuthModule.canWritePage('work-training')) return false;
+        UIUtils.toast('입력 권한이 없습니다.', 'warning');
+        return true;
     }
 
     function setTab(t) { _tab = t; _draw(); }

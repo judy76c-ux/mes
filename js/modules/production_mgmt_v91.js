@@ -15686,6 +15686,13 @@ var ProdConditionsModule = (function() {
     let _csPresets = [];
     let _csTemplateOverrides = {};
     let _csTemplateDefaults = {};
+    /* 저장·삭제 전에 호출 — 관리/설정 > 역할별 접근 권한의 "입력"(열린 탭 기준)이 없으면 막는다 */
+    function _denyWrite() {
+        if (typeof AuthModule !== 'undefined' && AuthModule.canWritePage('prod-conditions')) return false;
+        UIUtils.toast('입력 권한이 없습니다.', 'warning');
+        return true;
+    }
+
     let _pcTab = 'cs-form'; // 'cs-form' | 'records' | 'presets'
     let _inlinePartOutsideBound = false;
     const CS_TPL_LABELS = { 'A-KNOB': 'A라인', 'A-COVER': 'A라인', 'B-LINE': 'B라인' };
@@ -17258,6 +17265,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function saveNew() {
+        if (_denyWrite()) return;
         const data = collectData();
         if (!data.date || !data.line) {
             UIUtils.toast('필수 항목을 입력하세요.', 'warning');
@@ -17290,6 +17298,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function saveEdit(id) {
+        if (_denyWrite()) return;
         const data = collectData();
         const duplicate = (Storage.getAll(STORE) || []).find(row =>
             !row._docKind && row.id !== id && row.date === data.date && _lineKey(row.line) === data.line &&
@@ -17306,6 +17315,7 @@ var ProdConditionsModule = (function() {
     }
 
     function remove(id) {
+        if (_denyWrite()) return;
         UIUtils.confirm('삭제하시겠습니까?', async () => {
             await Storage.remove(STORE, id);
             search();
@@ -17414,6 +17424,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function uploadColorStd(input) {
+        if (_denyWrite()) return;
         const file = input.files[0];
         if (!file) return;
         const maxMB = 20;
@@ -17468,6 +17479,7 @@ var ProdConditionsModule = (function() {
     }
 
     function removeColorStd(id) {
+        if (_denyWrite()) return;
         const rec = Storage.getById(CS_STORE, id);
         const name = rec ? rec.filename : '파일';
         UIUtils.confirm(`"${name}" 을(를) 삭제하시겠습니까?`, async () => {
@@ -18284,6 +18296,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function addInlineCsMapping(csType) {
+        if (_denyWrite()) return;
         const car  = (document.getElementById(`cpInlineCar_${csType}`)?.value || '').trim();
         const parts = _getInlineSelectedParts(csType);
         if (!car) {
@@ -18319,6 +18332,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function removeCsMapping(presetId, productIdx) {
+        if (_denyWrite()) return;
         const preset = _csPresets.find(p => p.id === presetId);
         if (!preset) return;
         const products = [...(preset.products || [])];
@@ -18355,6 +18369,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function savePreset(id) {
+        if (_denyWrite()) return;
         const name   = (document.getElementById('cpName')?.value || '').trim();
         const csType = document.getElementById('cpCsType')?.value || 'A-KNOB';
         if (!name) { UIUtils.toast('프리셋명을 입력하세요.', 'warning'); return; }
@@ -18377,6 +18392,7 @@ var ProdConditionsModule = (function() {
     }
 
     async function removePreset(id) {
+        if (_denyWrite()) return;
         const preset = _csPresets.find(p => p.id === id);
         if (!preset) return;
         UIUtils.confirm(`"${_esc(preset.name)}" 프리셋을 삭제하시겠습니까?`, async () => {
