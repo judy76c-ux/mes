@@ -398,12 +398,12 @@ const Router = (function() {
 
         const accessBadge = `<span class="topbar-perm-status ${canAccess ? 'is-ok' : 'is-deny'}" title="현재 페이지 내 접근 권한">접근 ${canAccess ? '✓' : '✗'}</span>`;
         const writeBadge = `<span class="topbar-perm-status ${canWrite ? 'is-ok' : 'is-deny'}" title="현재 페이지 내 입력·등록 권한">입력 ${canWrite ? '✓' : '✗'}</span>`;
-        const adjustBadge = `<span class="topbar-perm-status ${canAdjust ? 'is-ok' : 'is-deny'}" title="현재 페이지 내 수정/보정 권한">수정/보정 ${canAdjust ? '✓' : '✗'}</span>`;
+        const adjustBadge = `<span class="topbar-perm-status ${canAdjust ? 'is-ok' : 'is-deny'}" title="현재 페이지 내 수정 권한">수정 ${canAdjust ? '✓' : '✗'}</span>`;
 
         const rolePermissionLinks = (typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser())
             ? '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'access\')" title="이 페이지 접근 가능 역할 보기">역할별 접근</button>'
                 + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'write\')" title="이 페이지 입력 가능 역할 보기">역할별 입력</button>'
-                + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'adjust\')" title="이 페이지 수정/보정 가능 역할 보기">역할별 수정/보정</button>'
+                + '<button type="button" class="topbar-permission-link" onclick="AuthModule.openPageRolePermissionWindow(\'adjust\')" title="이 페이지 수정 가능 역할 보기">역할별 수정</button>'
             : '';
         const html = accessBadge + writeBadge + adjustBadge + rolePermissionLinks;
 

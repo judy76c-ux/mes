@@ -58,7 +58,7 @@ node scripts/verify-as-labels.js   # A/S 표기 회귀 검사 (위반 시 종료
 
 ## 코드 규칙
 
-- 일반 등록·수정 권한은 `AuthModule.canWritePage(pageId)`로 판정한다. 관리자 확인은 삭제, 일괄 초기화, 권한 관리 같은 파괴적 작업에만 둔다.
+- 권한은 접근 / 입력(신규 등록, `AuthModule.canWritePage(pageId)`) / 수정(등록된 기록의 수정·삭제·수량 보정, `AuthModule.canAdjustPage(pageId)`) 3가지다. 수정·삭제·보정 버튼을 새로 만들면 그 함수를 `js/edit-guard.js` 목록에 추가한다. 관리자 확인은 삭제, 일괄 초기화, 권한 관리 같은 파괴적 작업에만 둔다.
 - 재고·잔량·LOT 계산을 바꿀 때는 특정 표시 품목만 고치지 말고 모든 제품·컬러·LOT·진입 경로에 적용한다. 요약, LOT 상세, 이력, 선택 대화상자, 저장 검증이 같은 계산 원천과 단위를 써야 한다.
 - **A/S 품목구분은 `'A/S품'` 하나로만 저장·표시하고, 판정은 `ItemType.isAs(값)`(`js/item-type.js`)으로만 한다.** `'A/S'`, `'A/S용'`, `'AS'` 문자열 비교나 `startsWith('A')` 판정을 새로 쓰지 않는다. 예전 표기는 읽을 때만 `isAs`/`norm`이 받아 준다. A/S품은 `as-warehouse`(A/S 창고) 화면에서 모아 보고, 완제품 창고·사출 창고에서는 뺀다(재고 계산은 같은 모듈을 필터로 재사용).
 - LOT를 특정할 수 없는 수동 조정은 "LOT 미지정"으로 드러낸다. 실제 LOT에 임의 배정하지 않는다.

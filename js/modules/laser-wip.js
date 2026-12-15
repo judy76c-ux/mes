@@ -1217,7 +1217,7 @@ var LaserWipModule = (function() {
 
     // 재공/잔량 상세 팝업의 '수량 수정'(절대 수량 지정) — 관리자·레이져운영자만
     function openAdjustAfterLaserModal(keyEnc) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         _closeDetailPopup();
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         const r = (_calcWip()).find(x => x.carModel === carModel && x.partName === partName && (x.color || '') === color);
@@ -1258,7 +1258,7 @@ var LaserWipModule = (function() {
     }
 
     async function saveAdjustAfterLaserModal(keyEnc) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         if (!_validateProductIdentity(carModel, partName, color)) { UIUtils.toast('품목 정보가 올바르지 않습니다.', 'warning'); return; }
 
@@ -1305,7 +1305,7 @@ var LaserWipModule = (function() {
     }
 
     function openAdjustResidualModal(keyEnc) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         _closeDetailPopup();
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         const r = _calcLaserResidualWip().find(x => x.carModel === carModel && x.partName === partName && (x.color || '') === color);
@@ -1348,7 +1348,7 @@ var LaserWipModule = (function() {
     }
 
     async function saveAdjustResidualModal(keyEnc) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         if (!_validateProductIdentity(carModel, partName, color)) { UIUtils.toast('품목 정보가 올바르지 않습니다.', 'warning'); return; }
 
@@ -4230,7 +4230,7 @@ function lwStFilterRows(q){
     }
 
     function openAdjustResidualSingleLotModal(keyEnc, paintLotEnc, injLotEnc, currentQty) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         const paintLot = _decodeArg(paintLotEnc);
         const injLot = _decodeArg(injLotEnc);
@@ -4271,7 +4271,7 @@ function lwStFilterRows(q){
     }
 
     async function saveAdjustResidualSingleLotModal(keyEnc, paintLotEnc, injLotEnc, currentQty) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         if (!_validateProductIdentity(carModel, partName, color)) {
             UIUtils.toast('품목 정보가 올바르지 않습니다. 목록에서 다시 시도해 주세요.', 'error');
@@ -4334,7 +4334,7 @@ function lwStFilterRows(q){
     }
 
     function openAdjustResidualLotModal(keyEnc) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         const { lots, manualAdj } = _calcResidualLotDetail(carModel, partName, color);
         const initialLots = lots.length > 0
@@ -4394,7 +4394,7 @@ function lwStFilterRows(q){
     }
 
     async function saveAdjustResidualLotModal(keyEnc) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         if (!_validateProductIdentity(carModel, partName, color)) {
             UIUtils.toast('품목 정보가 올바르지 않습니다. 목록에서 다시 시도해 주세요.', 'error');
@@ -4910,7 +4910,7 @@ function lwStFilterRows(q){
     }
 
     function openAdjustAfterLaserLotModal(keyEnc, paintLotEnc, lotNoEnc, currentQty) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         const paintLot = _decodeArg(paintLotEnc);
         const lotNo = _decodeArg(lotNoEnc);
@@ -4951,7 +4951,7 @@ function lwStFilterRows(q){
     }
 
     async function saveAdjustAfterLaserLotModal(keyEnc, paintLotEnc, lotNoEnc, currentQty) {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 수량을 수정할 수 있습니다.', 'warning'); return; }
         const { carModel, partName, color } = _parseProductKey(keyEnc);
         const paintLot = _decodeArg(paintLotEnc);
         const lotNo = _decodeArg(lotNoEnc);
@@ -8150,7 +8150,7 @@ function _num(value) {
     // 실적(작업·LOT)과 무관한 단일 "재고 실사 조정" 출고로 반영한다.
     // 각 건은 잔량 상세의 '재고 실사' 이력으로 남아 개별 수정·삭제로 되돌릴 수 있다.
     function openResidualBulkCleanup() {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 사용할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 사용할 수 있습니다.', 'warning'); return; }
         const wipRows = _calcLaserResidualWip().filter(function(r) { return (Number(r.residualQty) || 0) > 0; });
         const _seenKey = new Set(wipRows.map(function(r) { return _productKey(r.carModel, r.partName, r.color || ''); }));
         // 장부 잔량 0 인 품목도 실사 대상에 포함한다(실물이 있는데 장부가 0인 경우 +로 입력).
@@ -8313,7 +8313,7 @@ function _num(value) {
     }
 
     async function saveResidualBulkCleanup() {
-        if (!_canAdjustWip()) { UIUtils.toast('수정/보정 권한이 있는 사용자만 사용할 수 있습니다.', 'warning'); return; }
+        if (!_canAdjustWip()) { UIUtils.toast('수정 권한이 있는 사용자만 사용할 수 있습니다.', 'warning'); return; }
         const date = (document.getElementById('lwBulkResetDate') || {}).value || new Date().toISOString().slice(0, 10);
         const note = ((document.getElementById('lwBulkResetNote') || {}).value || '').trim() || '재고 실사 조정';
         const author = _currentUserName();

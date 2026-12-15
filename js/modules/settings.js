@@ -13680,7 +13680,7 @@ const SettingsModule = (function() {
                 <div style="margin-left:auto;display:flex;gap:6px;">
                     <button class="btn btn-sm" onclick="SettingsModule.toggleAllGroupPerm('${roleKey}','access')">전체 접근 허용</button>
                     <button class="btn btn-sm" onclick="SettingsModule.toggleAllGroupPerm('${roleKey}','write')">전체 입력 허용</button>
-                    <button class="btn btn-sm" onclick="SettingsModule.toggleAllGroupPerm('${roleKey}','adjust')">전체 수량 보정 허용</button>
+                    <button class="btn btn-sm" onclick="SettingsModule.toggleAllGroupPerm('${roleKey}','adjust')">전체 수정 허용</button>
                     <button class="btn btn-sm" style="background:#fee2e2;color:#dc2626;border:1px solid #fca5a5;" onclick="SettingsModule.toggleAllGroupPerm('${roleKey}','clear')">전체 해제</button>
                 </div>
             </div>
@@ -13716,15 +13716,15 @@ const SettingsModule = (function() {
                                     style="width:15px;height:15px;cursor:pointer;accent-color:#dc2626;">
                                 <span style="color:#dc2626;font-weight:600;">입력</span>
                             </label>
-                            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:0.8rem;" title="이미 등록된 재고 수량을 보정하는 권한 (신규 입고/출고 등록은 '입력'만으로 가능)">
+                            <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:0.8rem;" title="등록된 기록의 수정·삭제·수량 보정 권한 (신규 등록은 '입력')">
                                 <input type="checkbox" data-role="${roleKey}" data-group="${g.key}" data-type="adjust"
                                     ${adjustAll ? 'checked' : ''}
                                     onchange="SettingsModule.onGroupPermChange(this)"
                                     style="width:15px;height:15px;cursor:pointer;accent-color:#7c3aed;">
-                                <span style="color:#7c3aed;font-weight:600;">수량 보정</span>
+                                <span style="color:#7c3aed;font-weight:600;">수정</span>
                             </label>
                         </div>
-                        <div style="margin-top:5px;font-size:0.68rem;color:var(--text-muted);">${pids.length}개 페이지${tabCount ? ` · 탭 ${tabCount}개` : ''}${accessAny && !accessAll ? ' (일부 접근)' : ''}${writeAny && !writeAll ? ' (일부 입력)' : ''}${adjustAny && !adjustAll ? ' (일부 수량 보정)' : ''}</div>
+                        <div style="margin-top:5px;font-size:0.68rem;color:var(--text-muted);">${pids.length}개 페이지${tabCount ? ` · 탭 ${tabCount}개` : ''}${accessAny && !accessAll ? ' (일부 접근)' : ''}${writeAny && !writeAll ? ' (일부 입력)' : ''}${adjustAny && !adjustAll ? ' (일부 수정)' : ''}</div>
                         ${pids.length > 1 || tabCount ? `<button type="button" onclick="SettingsModule.togglePermGroupExpand('${g.key}')"
                             style="margin-top:6px;background:none;border:none;padding:0;cursor:pointer;font-size:0.7rem;font-weight:600;color:${role.color};">
                             ${_expandedPermGroups.has(g.key) ? '▲ 페이지별 설정 접기' : '▼ 페이지별 설정 펼치기'}
@@ -13742,7 +13742,7 @@ const SettingsModule = (function() {
                                     <input type="checkbox" data-role="${roleKey}" data-page="${pid}" data-type="${t}" ${tabKey ? `data-tab="${tabKey}"` : ''} ${on ? 'checked' : ''}
                                         onchange="SettingsModule.onPagePermChange(this)"
                                         style="width:13px;height:13px;cursor:pointer;accent-color:${ac};">
-                                    <span style="color:${ac};font-weight:600;">${t === 'access' ? '접근' : t === 'write' ? '입력' : '수량 보정'}</span>
+                                    <span style="color:${ac};font-weight:600;">${t === 'access' ? '접근' : t === 'write' ? '입력' : '수정'}</span>
                                 </label>`;
                                 return `<div style="border:1px solid var(--border-color);border-radius:6px;padding:6px 8px;background:var(--bg-secondary);">
                                     <div style="font-size:0.76rem;font-weight:600;color:var(--text-primary);margin-bottom:5px;">${_esc(pLabel)}</div>
@@ -14148,7 +14148,7 @@ const SettingsModule = (function() {
 
         const pids = group.pages;
         AuthModule.clearTabDeny(rp, pids, type === 'access' ? (checked ? ['access'] : null)
-            : type === 'write' ? (checked ? ['access', 'write'] : ['write', 'adjust'])
+            : type === 'write' ? (checked ? ['access', 'write'] : ['write'])
             : (checked ? ['access', 'adjust'] : ['adjust']));
         if (type === 'access') {
             if (checked) {
@@ -14172,9 +14172,6 @@ const SettingsModule = (function() {
                 if (accessCb) accessCb.checked = true;
             } else {
                 rp.write = rp.write.filter(pid => !pids.includes(pid));
-                rp.adjust = rp.adjust.filter(pid => !pids.includes(pid));
-                const adjustCb = document.querySelector(`input[data-role="${roleKey}"][data-group="${groupKey}"][data-type="adjust"]`);
-                if (adjustCb) adjustCb.checked = false;
             }
         } else if (type === 'adjust') {
             if (checked) {
@@ -14236,7 +14233,7 @@ const SettingsModule = (function() {
             return;
         }
         AuthModule.clearTabDeny(rp, [pageId], type === 'access' ? (checked ? ['access'] : null)
-            : type === 'write' ? (checked ? ['access', 'write'] : ['write', 'adjust'])
+            : type === 'write' ? (checked ? ['access', 'write'] : ['write'])
             : (checked ? ['access', 'adjust'] : ['adjust']));
 
         if (type === 'access') {
@@ -14244,7 +14241,7 @@ const SettingsModule = (function() {
             else { del(rp.access, pageId); del(rp.write, pageId); del(rp.adjust, pageId); }
         } else if (type === 'write') {
             if (checked) { add(rp.access, pageId); add(rp.write, pageId); }
-            else { del(rp.write, pageId); del(rp.adjust, pageId); }
+            else { del(rp.write, pageId); }
         } else if (type === 'adjust') {
             if (checked) { add(rp.access, pageId); add(rp.adjust, pageId); }
             else { del(rp.adjust, pageId); }
@@ -14269,12 +14266,12 @@ const SettingsModule = (function() {
             } else if (mode === 'write') {
                 perms[roleKey] = { access: [...all], write: [...all], adjust: cur.adjust || [] };
             } else if (mode === 'adjust') {
-                perms[roleKey] = { access: [...all], write: [...all], adjust: [...all] };
+                perms[roleKey] = { access: [...all], write: cur.write || [], adjust: [...all] };
             } else {
                 perms[roleKey] = { access: [], write: [], adjust: [] };
             }
             // 전체 허용/해제한 종류의 탭 제한은 지우고, 건드리지 않은 종류는 그대로 둔다
-            const clearedTypes = mode === 'access' ? ['access'] : mode === 'write' ? ['access', 'write'] : ['access', 'write', 'adjust'];
+            const clearedTypes = mode === 'access' ? ['access'] : mode === 'write' ? ['access', 'write'] : mode === 'adjust' ? ['access', 'adjust'] : ['access', 'write', 'adjust'];
             if (cur.tabDeny) {
                 perms[roleKey].tabDeny = cur.tabDeny;
                 AuthModule.clearTabDeny(perms[roleKey], all, clearedTypes);
@@ -14284,7 +14281,7 @@ const SettingsModule = (function() {
                 : mode === 'write'
                     ? '전체 입력 권한이 허용되었습니다.'
                     : mode === 'adjust'
-                        ? '전체 수량 보정 권한이 허용되었습니다.'
+                        ? '전체 수정 권한이 허용되었습니다.'
                         : '전체 권한이 해제되었습니다.';
             await _saveAndRefreshRolePerms(roleKey, perms, message);
         } finally {

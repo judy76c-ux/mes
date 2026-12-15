@@ -4609,7 +4609,7 @@ var InjectionWarehouseModule = (function() {
     // LOT 정보 전체 수정 모달 — 입고일·생산처·LOT번호·현재 수량을 함께 편집한다.
     function openLotEditModal(carModel, partName, color, oldLot, currentQty) {
         if (!_canEditWarehouseLot()) {
-            UIUtils.toast('수량 보정 권한이 있는 사용자만 LOT 수량을 수정할 수 있습니다.', 'warning');
+            UIUtils.toast('수정 권한이 있는 사용자만 LOT 수량을 수정할 수 있습니다.', 'warning');
             return;
         }
         const _cmJs = carModel.replace(/'/g, "\\'");
@@ -4730,7 +4730,7 @@ var InjectionWarehouseModule = (function() {
 
     async function saveLotEdit(carModel, partName, color, oldLot, oldQty) {
         if (!_canEditWarehouseLot()) {
-            UIUtils.toast('수량 보정 권한이 있는 사용자만 LOT 수량을 수정할 수 있습니다.', 'warning');
+            UIUtils.toast('수정 권한이 있는 사용자만 LOT 수량을 수정할 수 있습니다.', 'warning');
             return;
         }
         const newLot      = ((document.getElementById('lotEditLot')      || {}).value || '').trim();
@@ -10626,8 +10626,7 @@ var InjectionWarehouseModule = (function() {
         });
     }
 
-    // 사출 LOT 수량 보정 권한: "수량 보정"(adjust) 또는 입력(write) 보유자.
-    // 물류작업자는 입력 없이 수량 보정만 갖는 경우가 많으므로 adjust를 우선 인정한다.
+    // 사출 LOT 수량 수정·재고실사는 "수정"(adjust) 권한만 허용한다 ("입력"만으로는 불가).
     function _canEditWarehouseLot() {
         try {
             if (_isAdminUser()) return true;
@@ -10635,9 +10634,6 @@ var InjectionWarehouseModule = (function() {
                 if (typeof AuthModule.canAdjustPage === 'function') {
                     if (AuthModule.canAdjustPage('injection-warehouse') ||
                         AuthModule.canAdjustPage('warehouse-overview')) return true;
-                }
-                if (typeof AuthModule.canWritePage === 'function') {
-                    if (AuthModule.canWritePage('injection-warehouse')) return true;
                 }
             }
         } catch (e) { /* 무시 */ }
@@ -10908,7 +10904,7 @@ var InjectionWarehouseModule = (function() {
 
     function openStockCountModal() {
         if (!_canEditWarehouseLot()) {
-            UIUtils.toast('수량 보정 권한이 있는 사용자만 재고실사를 진행할 수 있습니다.', 'warning');
+            UIUtils.toast('수정 권한이 있는 사용자만 재고실사를 진행할 수 있습니다.', 'warning');
             return;
         }
         _resetAuthLotQtyCache();
@@ -11277,7 +11273,7 @@ var InjectionWarehouseModule = (function() {
     /** 검토 요약 확인 후 저장 — 실제 반영은 사용자가 요약을 확인하고 한 번 더 확정해야 진행된다 */
     function reviewStockCount() {
         if (!_canEditWarehouseLot()) {
-            UIUtils.toast('수량 보정 권한이 있는 사용자만 재고실사를 저장할 수 있습니다.', 'warning');
+            UIUtils.toast('수정 권한이 있는 사용자만 재고실사를 저장할 수 있습니다.', 'warning');
             return;
         }
         const reasonEl = document.getElementById('injCountReason');

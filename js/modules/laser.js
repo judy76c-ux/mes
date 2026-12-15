@@ -3136,7 +3136,7 @@ var LaserWorkModule = (function() {
         // 진행중(이어서 입력)은 "입력" 권한, 완료된 기록 수정은 "수정/보정" 권한으로 구분한다.
         const needsAdjust = d.status !== 'in_progress';
         if (needsAdjust ? !_canAdjustLaserWork() : !_canWriteLaserWork()) {
-            UIUtils.toast(needsAdjust ? '수정/보정 권한이 있는 사용자만 작업일지를 수정할 수 있습니다.' : '레이저 작업 입력 권한이 없습니다.', 'warning');
+            UIUtils.toast(needsAdjust ? '수정 권한이 있는 사용자만 작업일지를 수정할 수 있습니다.' : '레이저 작업 입력 권한이 없습니다.', 'warning');
             return;
         }
         // 초/중/종품 사진 복원 — 미복원 시 재업로드 없이 저장하면 기존 사진 URL이 지워짐
@@ -3205,7 +3205,7 @@ var LaserWorkModule = (function() {
         const existing = Storage.getById(STORE, id);
         const needsAdjust = existing && existing.status !== 'in_progress';
         if (needsAdjust ? !_canAdjustLaserWork() : !_canWriteLaserWork()) {
-            UIUtils.toast(needsAdjust ? '수정/보정 권한이 있는 사용자만 작업일지를 수정할 수 있습니다.' : '레이저 작업 입력 권한이 없습니다.', 'warning');
+            UIUtils.toast(needsAdjust ? '수정 권한이 있는 사용자만 작업일지를 수정할 수 있습니다.' : '레이저 작업 입력 권한이 없습니다.', 'warning');
             return;
         }
         const data = collectData();
@@ -9736,7 +9736,7 @@ var LaserStandbyModule = (function() {
     // 체크된 품목은 수량이 같아도 실사 이력·현재고 기준점으로 남긴다(정기 순환).
     async function openBulkStocktake() {
         if (!_canAdjustStandby()) {
-            UIUtils.toast('수정/보정 권한이 있는 사용자만 재고실사를 진행할 수 있습니다.', 'warning');
+            UIUtils.toast('수정 권한이 있는 사용자만 재고실사를 진행할 수 있습니다.', 'warning');
             return;
         }
         await _ensureManualOverridesLoaded();
@@ -9905,7 +9905,7 @@ var LaserStandbyModule = (function() {
 
     async function saveBulkStocktake() {
         if (!_canAdjustStandby()) {
-            UIUtils.toast('수정/보정 권한이 있는 사용자만 재고실사를 저장할 수 있습니다.', 'warning');
+            UIUtils.toast('수정 권한이 있는 사용자만 재고실사를 저장할 수 있습니다.', 'warning');
             return;
         }
         const date = (document.getElementById('lsbStDate') || {}).value
@@ -10303,7 +10303,7 @@ var LaserStandbyModule = (function() {
 
     async function openInboundConfirmModal(sourceIdEnc, sourceTypeEnc) {
         if (!_canAdjustStandby()) {
-            UIUtils.toast('입고 처리 권한이 있는 레이저 운영자(수정/보정)만 처리할 수 있습니다.', 'warning');
+            UIUtils.toast('입고 처리 권한이 있는 레이저 운영자(수정)만 처리할 수 있습니다.', 'warning');
             return;
         }
         await _ensureInboundConfirmLoaded();
@@ -10428,7 +10428,7 @@ var LaserStandbyModule = (function() {
 
     async function saveInboundConfirm(sourceIdEnc, sourceTypeEnc) {
         if (!_canAdjustStandby()) {
-            UIUtils.toast('입고 처리 권한이 있는 레이저 운영자(수정/보정)만 처리할 수 있습니다.', 'warning');
+            UIUtils.toast('입고 처리 권한이 있는 레이저 운영자(수정)만 처리할 수 있습니다.', 'warning');
             return;
         }
         await _ensureInboundConfirmLoaded();
@@ -11227,7 +11227,7 @@ var LaserStandbyModule = (function() {
         if (addMode ? !_canEditStandby() : !_canAdjustStandby()) {
             UIUtils.toast(addMode
                 ? '레이져 대기품 입력 권한이 없습니다. (관리자·설정에서 입력 권한 부여된 역할만 가능)'
-                : '수정/보정 권한이 있는 사용자만 수량을 보정할 수 있습니다.', 'warning');
+                : '수정 권한이 있는 사용자만 수량을 보정할 수 있습니다.', 'warning');
             return;
         }
         await _ensureManualOverridesLoaded();
@@ -11473,7 +11473,7 @@ var LaserStandbyModule = (function() {
         if (addMode ? !_canEditStandby() : !_canAdjustStandby()) {
             UIUtils.toast(addMode
                 ? '레이져 대기품 입력 권한이 없습니다. (관리자·설정에서 입력 권한 부여된 역할만 가능)'
-                : '수정/보정 권한이 있는 사용자만 수량을 보정할 수 있습니다.', 'warning');
+                : '수정 권한이 있는 사용자만 수량을 보정할 수 있습니다.', 'warning');
             return;
         }
         await _ensureManualOverridesLoaded();

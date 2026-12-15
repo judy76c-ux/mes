@@ -739,6 +739,11 @@ const AuthModule = (function () {
             { key:'quality',    label:'품질개선 활동', write:true },
         ],
     };
+    // 수정(adjust)은 조회 전용 탭을 뺀 모든 탭에서 따로 끌 수 있다 (수정 동작 검사는 edit-guard.js)
+    const VIEW_ONLY_TABS = ['paint-mix/analysis', 'paint-inventory/demand', 'five-s/main', 'five-s/plan'];
+    Object.keys(TAB_PAGES).forEach(pageId => TAB_PAGES[pageId].forEach(tab => {
+        tab.adjust = !VIEW_ONLY_TABS.includes(pageId + '/' + tab.key);
+    }));
     const PERM_TYPES = ['access', 'write', 'adjust'];
     const PAGE_GRANT_FN = { access: isPageAccessGranted, write: isPageWriteGranted, adjust: isPageAdjustGranted };
 
@@ -769,6 +774,13 @@ const AuthModule = (function () {
     }
 
     let _activeTab = null; // { pageId, tabKey } — 지금 열려 있는 탭
+    let _editDepth = 0;
+
+    /* 등록된 기록을 고치는 동작을 실행하는 동안에는 "입력" 검사를 "수정" 권한으로 판정한다 (edit-guard.js) */
+    function runAsEdit(fn) {
+        _editDepth++;
+        try { return fn(); } finally { _editDepth--; }
+    }
 
     /* 탭을 열기 직전에 호출: 볼 수 없는 탭이면 볼 수 있는 첫 탭을 돌려주고, 현재 탭으로 기록한다.
        이후 canWritePage/canAdjustPage(pageId)가 이 탭의 권한까지 함께 본다. */
@@ -814,7 +826,7 @@ const AuthModule = (function () {
                 drop(rp.tabDeny[t], id);
             });
         } else {
-            const types = type === 'access' ? PERM_TYPES : type === 'write' ? ['write', 'adjust'] : ['adjust'];
+            const types = type === 'access' ? PERM_TYPES : [type];
             types.forEach(t => {
                 if (!rp[t].includes(pageId)) return;
                 const ids = idsFor(t);
@@ -1156,7 +1168,7 @@ const AuthModule = (function () {
         const type = permissionType === 'write' ? 'write' : (permissionType === 'adjust' ? 'adjust' : 'access');
         const roles = _rolesAllowedForPage(pageId, type);
         const pageLabel = _pageLabel(pageId);
-        const permLabel = type === 'write' ? '입력 가능' : (type === 'adjust' ? '수정/보정 가능' : '접근 가능');
+        const permLabel = type === 'write' ? '입력 가능' : (type === 'adjust' ? '수정 가능' : '접근 가능');
         const permColor = type === 'write' ? '#16a34a' : (type === 'adjust' ? '#d97706' : '#2563eb');
         const emptyMessage = `${permLabel}한 역할이 없습니다.`;
         const rowsHtml = roles.length
@@ -1512,6 +1524,7 @@ const AuthModule = (function () {
     function canWritePage(pageId) {
         const user = getCurrentUser();
         if (!user) return false;
+        if (_editDepth > 0) return canAdjustPage(pageId);
         const policy = _userPassesPageWritePolicy(user, pageId);
         if (policy !== null) return policy;
         const tabKey = _currentTabOf(pageId);
@@ -1765,10 +1778,36 @@ const AuthModule = (function () {
         }
     }
 
+    /* "수정" 권한을 모든 화면에 적용하면서(edit-guard.js) 한 번만 실행: 그동안 "입력"만으로 수정·삭제하던
+       화면은 "수정"도 켜서 기존 동작을 유지한다. 이후에 끈 "수정"은 되돌리지 않는다.
+       저장에 실패하면 완료 표시를 남기지 않아 다음 실행 때 다시 시도한다. */
+    const EDIT_GRANT_KEY = 'auth_edit_from_write_v1';
+    async function _grantEditWhereWriteOnce() {
+        try {
+            if (await Storage.getConfigValue(EDIT_GRANT_KEY)) return;
+            // 캐시가 아니라 서버에 저장된 값을 기준으로 한다 (못 읽었을 때 기본값으로 덮어쓰지 않도록)
+            const saved = await Storage.getConfigValue(AUTH_PERMS_CONFIG_KEY);
+            if (!saved || typeof saved !== 'object') return;
+            const perms = _migratePerms(JSON.parse(JSON.stringify(saved)));
+            Object.keys(perms).forEach(roleKey => {
+                const rp = perms[roleKey];
+                if (!rp || Array.isArray(rp) || !Array.isArray(rp.write)) return;
+                rp.adjust = [...new Set([...(rp.adjust || []), ...rp.write])];
+            });
+            await Storage.setConfigValue(AUTH_PERMS_CONFIG_KEY, perms);
+            _permissionsCache = perms;
+            await _writePersistedJson(PERMS_KEY, perms);
+            await Storage.setConfigValue(EDIT_GRANT_KEY, true);
+        } catch (e) {
+            console.warn('[AuthModule] 수정 권한 1회 보정 실패 — 다음 실행 때 다시 시도:', e);
+        }
+    }
+
     async function init() {
         await _loadAuthStateFromServer();
         await _fixShippingWritePermsOnce();
         await _splitProdQualityTabPermsOnce();
+        await _grantEditWhereWriteOnce();
         await ensureAdminUser();
         await ensureProdNotifyRecipients();
         await ensureIncomingInspNotifyRecipients();
@@ -2779,6 +2818,7 @@ const AuthModule = (function () {
         guardTab,
         setTabPerm,
         clearTabDeny,
+        runAsEdit,
         getRoles: _getDynamicRoles,
         saveRoles,
         getUsers:             _getUsers,
