@@ -3260,6 +3260,11 @@ var LaserWorkModule = (function() {
         Storage.exportToCSV(headers, rows, '레이져_작업일지');
     }
 
+    // 일일 생산 보고서용 — 작업 이력과 같은 기준으로 재공품 수기 입고·출고·보정 기록을 뺀다
+    function isProductionRecord(d) {
+        return !_isInventoryCorrectionRecord(d);
+    }
+
     // 일일 생산 보고서용 — 작업일지와 같은 제품 매칭의 CVT·각인 CT·지그 시간
     function getCycleSpec(carModel, partName, color) {
         return _getLaserCycleSpec(carModel, partName, color);
@@ -3267,6 +3272,7 @@ var LaserWorkModule = (function() {
 
     return {
         getCycleSpec,
+        isProductionRecord,
         render,
         openAddModal,
         search,

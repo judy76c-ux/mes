@@ -75,8 +75,16 @@ var DailyReportCalc = (function () {
         return same.find(p => (p.color || '') === (color || '')) || same[0] || null;
     }
 
+    /** 명단 1명의 MH = 정규 시간(기본 8) + 잔업 − 제외(조퇴·외출·지원 보냄) */
+    function personHours(p) {
+        const regular = p.regular === '' || p.regular == null ? REGULAR_HOURS : num(p.regular);
+        return regular + num(p.ot) - num(p.off);
+    }
+
     function manHours(row) {
         if (!row) return 0;
+        if (Array.isArray(row.people)) return row.people.reduce((s, p) => s + personHours(p), 0);
+        // 명단 방식 이전에 인원 수로 저장한 기록
         const ot = (row.ot || []).reduce((s, o) => s + num(o.count) * num(o.hours), 0);
         return num(row.regular) * REGULAR_HOURS + ot + num(row.supportIn) - num(row.supportOut) - num(row.early);
     }
@@ -86,10 +94,12 @@ var DailyReportCalc = (function () {
         const rows = record.rows || {};
         const groups = MP_GROUPS.map(g => {
             const r = rows[g.key] || {};
+            const people = Array.isArray(r.people) ? r.people : null;
             return Object.assign({}, g, {
-                regular: num(r.regular),
-                otCount: (r.ot || []).reduce((s, o) => s + num(o.count), 0),
-                otHours: (r.ot || []).reduce((s, o) => s + num(o.count) * num(o.hours), 0),
+                people: people || [],
+                regular: people ? people.length : num(r.regular),
+                otCount: people ? people.filter(p => num(p.ot) > 0).length : (r.ot || []).reduce((s, o) => s + num(o.count), 0),
+                otHours: people ? people.reduce((s, p) => s + num(p.ot), 0) : (r.ot || []).reduce((s, o) => s + num(o.count) * num(o.hours), 0),
                 mh: manHours(r),
                 note: r.note || ''
             });
@@ -106,6 +116,15 @@ var DailyReportCalc = (function () {
             total: groups.reduce((s, g) => s + g.mh, 0)
         };
     }
+
+    /** 타임라인 막대에 적을 품목명 */
+    function itemLabel(x) {
+        const car = String(x.carModel || ''), part = String(x.partName || '');
+        const name = car && !part.startsWith(car) ? car + ' ' + part : part;
+        return (name + (x.color ? ' ' + x.color : '')).trim();
+    }
+
+    const _labeled = (list, label) => list.map(([a, b]) => [a, b, label]);
 
     function _newStat() {
         return {
@@ -181,13 +200,13 @@ var DailyReportCalc = (function () {
             if (!key || !w.planSnapshot) return;
             const prev = planInfo.get(key);
             if (!prev || String(w.registeredAt || '') < prev.at) {
-                planInfo.set(key, Object.assign({ at: String(w.registeredAt || ''), line: normLine(w.line) }, w.planSnapshot));
+                planInfo.set(key, Object.assign({ at: String(w.registeredAt || ''), line: normLine(w.line), label: itemLabel(w) }, w.planSnapshot));
             }
         });
         plans.forEach(p => {
             if (!planInfo.has(p.id)) {
                 planInfo.set(p.id, {
-                    line: normLine(p.line), planQty: p.planQty, startTime: p.startTime,
+                    line: normLine(p.line), label: itemLabel(p), planQty: p.planQty, startTime: p.startTime,
                     endTime: p.endTime, mealTimeWork: p.mealTimeWork
                 });
             }
@@ -196,7 +215,7 @@ var DailyReportCalc = (function () {
             const st = stats[info.line];
             if (!st) return;
             st.planQty += num(info.planQty);
-            timeline[info.line].plan.push(...intervals(info.startTime, info.endTime, info.mealTimeWork));
+            timeline[info.line].plan.push(..._labeled(intervals(info.startTime, info.endTime, info.mealTimeWork), info.label));
         });
 
         const countedPlan = new Set();
@@ -215,10 +234,12 @@ var DailyReportCalc = (function () {
 
             st.output += output;
             if (info) st.plannedOutput += output; else st.unplannedOutput += output;
-            timeline[line].actual.push(...iv);
+            timeline[line].actual.push(..._labeled(iv, itemLabel(w)));
             if (stdMin > 0 && actualMin > 0) { st.stdMin += stdMin; st.actualMin += actualMin; }
             else st.noStdCount += 1;
-            st.workMH += num(w.workers) * actualMin / 60;
+            const workers = num(w.workers);
+            const itemMH = workers * actualMin / 60;
+            st.workMH += itemMH;
 
             const inspections = helpers.paintInspections(w) || [];
             let inspQty = 0, defectQty = 0;
@@ -243,7 +264,7 @@ var DailyReportCalc = (function () {
             rows.push({
                 process: line, carModel: w.carModel, partName: w.partName, color: w.color,
                 planQty: firstOfPlan ? num(info.planQty) : null,
-                output, achieve: null,
+                output, achieve: null, workers, mh: itemMH,
                 actualMin, stdMin, efficiency: actualMin > 0 && stdMin > 0 ? stdMin / actualMin : null,
                 inspQty, defectQty, defectAmt: amt,
                 reason: [
@@ -265,7 +286,7 @@ var DailyReportCalc = (function () {
             if (countedPlan.has(p.id) || !(num(p.planQty) > 0)) return;
             rows.push({
                 process: normLine(p.line), carModel: p.carModel, partName: p.partName, color: p.color,
-                planQty: num(p.planQty), output: 0, achieve: 0,
+                planQty: num(p.planQty), output: 0, achieve: 0, workers: 0, mh: 0,
                 actualMin: 0, stdMin: 0, efficiency: null, inspQty: 0, defectQty: 0, defectAmt: 0,
                 reason: '실적 없음'
             });
@@ -345,7 +366,7 @@ var DailyReportCalc = (function () {
             const iv = intervals(w.startTime, end.endTime, false);
             const machine = w.machine || '-';
             const tl = timeline[machine] || (timeline[machine] = { plan: [], actual: [] });
-            tl.actual.push(...iv);
+            tl.actual.push(..._labeled(iv, itemLabel(w)));
             [w.worker1, w.worker2, w.worker3].filter(Boolean).forEach(name => {
                 (personTime[name] || (personTime[name] = [])).push(...iv);
             });
@@ -371,13 +392,14 @@ var DailyReportCalc = (function () {
 
             const row = {
                 process: machine, carModel: w.carModel, partName: w.partName, color: w.color,
-                planQty: null, output, achieve: null,
+                planQty: null, output, achieve: null, workers: 0, mh: 0,
                 actualMin: 0, stdMin, efficiency: null, inspQty, defectQty, defectAmt: amt,
                 reason: [w.overtimeReason, end.source === 'auto' ? '종료시각 미확인' : ''].filter(Boolean).join(' / ')
             };
             rows.push(row);
             const key = w.splitGroupId ? 'split:' + w.splitGroupId : 'work:' + w.id;
-            const g = groups.get(key) || { rows: [], iv: [], stdMin: 0, hasStd: true, machine };
+            const g = groups.get(key) || { rows: [], iv: [], stdMin: 0, hasStd: true, machine, names: new Set() };
+            [w.worker1, w.worker2, w.worker3].filter(Boolean).forEach(n => g.names.add(n));
             g.rows.push(row);
             g.iv.push(...iv);
             g.stdMin += stdMin;
@@ -388,6 +410,8 @@ var DailyReportCalc = (function () {
         groups.forEach(g => {
             const actual = unionMinutes(g.iv);
             g.rows[0].actualMin = actual;
+            g.rows[0].workers = g.names.size;
+            g.rows[0].mh = g.names.size * actual / 60;
             if (actual > 0 && g.hasStd) {
                 const eff = g.stdMin / actual;
                 g.rows.forEach(r => { r.efficiency = eff; });
@@ -421,7 +445,7 @@ var DailyReportCalc = (function () {
         };
     }
 
-    return { compute, manpowerSummary, manHours, intervals, unionMinutes, laserEnd, normLine, MP_GROUPS, MACHINES, PAINT_LINES, REGULAR_HOURS };
+    return { compute, manpowerSummary, manHours, personHours, intervals, unionMinutes, laserEnd, normLine, MP_GROUPS, MACHINES, PAINT_LINES, REGULAR_HOURS };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = DailyReportCalc;
