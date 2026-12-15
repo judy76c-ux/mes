@@ -21003,9 +21003,12 @@ var PaintMixModule = (function() {
         return { cans, openG: _roundQty(bal - cans * packG) };
     }
 
+    // formatNumber는 0을 '-'로 보여 주어 "모름"처럼 읽히므로 캔·잔량 0은 숫자로 표시한다
+    const _canNum = v => (Number(v) ? UIUtils.formatNumber(v) : '0');
+
     function _canSplitText(split) {
         if (!split) return '';
-        return `새 캔 ${UIUtils.formatNumber(split.cans)} · 잔량 ${UIUtils.formatNumber(split.openG)}g`;
+        return `새 캔 ${_canNum(split.cans)} · 잔량 ${_canNum(split.openG)}g`;
     }
 
     function _residualLotHistory(materialId, lotNo) {
@@ -22905,10 +22908,10 @@ var PaintMixModule = (function() {
         return split ? { openG: split.openG, cans: split.cans, packG: packKg * 1000 } : null;
     }
     function _oldHintText(info) {
-        return info ? `열린 캔 잔량 ${UIUtils.formatNumber(info.openG)}g` : '';
+        return info ? `열린 캔 잔량 ${_canNum(info.openG)}g` : '';
     }
     function _newHintText(info) {
-        return info ? `미개봉 ${UIUtils.formatNumber(info.cans)}캔 (1캔 ${UIUtils.formatNumber(info.packG)}g)` : '';
+        return info ? `미개봉 ${_canNum(info.cans)}캔 (1캔 ${_canNum(info.packG)}g)` : '';
     }
     /* 규칙: 열린 캔의 잔량을 다 써야 새 캔을 쓸 수 있다. 같은 도료의 다른 LOT 잔량도 포함한다.
      * 선택할 수 없는 LOT(형식 오류)의 잔량은 막는 근거로 삼지 않는다.
@@ -22939,6 +22942,11 @@ var PaintMixModule = (function() {
             if (lot) oldByLot.set(lot, (oldByLot.get(lot) || 0) + _lineUse(ln).oldG);
         });
         const remain = _leftoverRemain(materialId, oldByLot, ignoreMixId);
+        // 이미 저장된 양 그대로면 "잔량보다 많다"고 경고하지 않는다 (저장도 막지 않는 값)
+        const orig = ignoreMixId ? _mixes().find(m => m.id === ignoreMixId) : null;
+        const savedOld = lot => ((orig && orig.usages) || [])
+            .filter(u => u.materialId === materialId && (u.residualProdLot || u.prodLot || u.lotNo) === lot)
+            .reduce((s, u) => s + (Number(u.residualUseG) || 0) - (Number(u.newCanUseG) || 0), 0);
         lines.forEach(ln => {
             const sel = ln.querySelector('.pmix-residual-lot');
             const newInput = ln.querySelector('.pmix-new-use-g');
@@ -22953,7 +22961,7 @@ var PaintMixModule = (function() {
             if (!warn) return;
             let text = '';
             if (info && !sel.disabled) {
-                if (oldG > info.openG) text = '열린 캔 잔량보다 많습니다. 새 캔에서 쓴 양은 ②에 입력하세요.';
+                if (oldG > info.openG && oldG > savedOld(sel.value)) text = '열린 캔 잔량보다 많습니다. 새 캔에서 쓴 양은 ②에 입력하세요.';
                 else if (remain.length) text = `${newG > 0 ? '새 캔은 쓸 수 없습니다. ' : ''}먼저 사용: ${_leftoverText(remain)}`;
                 else if (newG > info.cans * info.packG) text = '미개봉 캔보다 많습니다.';
             }
