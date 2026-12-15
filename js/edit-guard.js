@@ -52,7 +52,7 @@ const EditGuard = (() => {
         PaintInventoryModule: '_openDetailAdjust _saveDetailAdjust cancelAllPaintInspectionStandby cancelPaintInspectionStandby deleteInventoryRecord edit remove saveEdit setTemperatureStandardEdit',
         PaintMixModule: 'deleteAsResidual deleteMixResidual edit remove removeAllWork removeFormula removeUsage removeWork saveEdit saveMixResidualAdjust saveResidualAdjust',
         PaintingInputModule: 'cancelPendingShipment openSiteStocktake saveSiteStocktake',
-        PaintingInspectionModule: '_submitEditInspection',
+        PaintingInspectionModule: '_submitEditInspection removeFromInspectionWaiting',
         PaintingOutgoingModule: 'remove',
         PaintingWorkModule: '_matHistDelete _matHistEdit _matHistSaveEdit confirmDeletePlan deletePlan openLotActualQtyModal openWorkEditPage removeWork revertConfirmedSiteReturnsForWork saveEdit',
         ProdConditionsModule: 'edit editPreset openTemplateItemsModal remove removeColorStd removeCsMapping removePreset saveEdit',

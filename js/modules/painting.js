@@ -14352,7 +14352,7 @@ const PaintingInspectionModule = (function() {
                 if (removeBtn && el.contains(removeBtn)) {
                     event.preventDefault();
                     event.stopPropagation();
-                    _removeFromInspectionWaiting(removeBtn.getAttribute('data-remove-painting-waiting') || '');
+                    PaintingInspectionModule.removeFromInspectionWaiting(removeBtn.getAttribute('data-remove-painting-waiting') || '');
                     return;
                 }
                 const btn = event.target.closest('[data-open-painting-inspection]');
@@ -14370,7 +14370,7 @@ const PaintingInspectionModule = (function() {
      * 외관 검사 대기품에서 삭제 (관리자 전용).
      * 도장 실적과 등록된 부분검사 이력은 그대로 두고, 남은 수량만 대기 목록에서 뺀다.
      */
-    async function _removeFromInspectionWaiting(waitKey) {
+    async function removeFromInspectionWaiting(waitKey) {
         if (!(typeof AuthModule !== 'undefined' && typeof AuthModule.isAdminUser === 'function' && AuthModule.isAdminUser())) {
             UIUtils.toast('관리자만 삭제할 수 있습니다.', 'warning');
             return;
@@ -18159,6 +18159,7 @@ const PaintingInspectionModule = (function() {
         openEditInspectionModal,
         toggleEditNotifyUsers,
         _submitEditInspection,
+        removeFromInspectionWaiting,
         _addInspectorFieldToModal,
         _switchTab,
         _renderTabContent,
