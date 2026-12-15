@@ -21581,7 +21581,8 @@ var PaintMixModule = (function() {
         return true;
     }
 
-    function _renderResidualSupplierRow(r, fifo, surplus, canStats) {
+    // isSub: 같은 도료의 두 번째 이후 LOT 줄
+    function _renderResidualSupplierRow(r, fifo, surplus, canStats, isSub = false) {
         const split = _canSplit(canStats || _canStats(), r.materialId, r.lotNo, r.residualG, r.packUnit);
         const pct = r.totalWithdrawG > 0 ? (r.residualG / r.totalWithdrawG * 100).toFixed(0) : 0;
         const color = Number(pct) > 50 ? '#15803d' : Number(pct) > 20 ? '#b45309' : '#b91c1c';
@@ -21604,7 +21605,7 @@ var PaintMixModule = (function() {
         ].filter(Boolean).join('');
         return `<tr${fifo ? ` style="background:rgba(${fifo.level === 'violation' ? '220,38,38' : '245,158,11'},0.05);"` : ''}>
             <td style="width:120px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_esc(r.paintName || '-')}">
-                <a href="javascript:void(0)" onclick="PaintMixModule.openResidualHistory('${_js(r.materialId)}','${_js(r.lotNo)}')"
+                ${isSub ? '<span style="color:var(--text-muted);">└ </span>' : ''}<a href="javascript:void(0)" onclick="PaintMixModule.openResidualHistory('${_js(r.materialId)}','${_js(r.lotNo)}')"
                    style="color:#0369a1;text-decoration:underline;font-weight:700;cursor:pointer;">${_esc(r.paintName || '-')}</a>${fifoBadge}${expBadge}${surplusBadge}
             </td>
             <td style="font-family:monospace;font-size:0.78rem;${lotInvalid ? 'color:#dc2626;' : ''}">${_esc(r.lotNo)}${lotBadge}</td>
@@ -21617,8 +21618,36 @@ var PaintMixModule = (function() {
         </tr>`;
     }
 
+    // 같은 도료(도료명)의 LOT 2개 이상일 때 붙이는 합계 줄
+    function _residualPaintTotalRow(name, list, canStats, hasManageCol) {
+        const f = UIUtils.formatNumber;
+        const sum = key => list.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+        const splits = list.map(r => _canSplit(canStats, r.materialId, r.lotNo, r.residualG, r.packUnit)).filter(Boolean);
+        const cans = splits.reduce((s, x) => s + x.cans, 0);
+        const openG = _roundQty(splits.reduce((s, x) => s + x.openG, 0));
+        const td = 'text-align:right;font-weight:800;';
+        return `<tr style="background:var(--bg-secondary);border-bottom:2px solid var(--border-color);">
+            <td colspan="2" style="font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${_esc(name)}">${_esc(name)} 합계 <span style="font-weight:500;color:var(--text-muted);">LOT ${list.length}개</span></td>
+            <td style="${td}">${f(sum('totalWithdrawG'))}</td>
+            <td style="${td}">${f(sum('totalUsedG'))}</td>
+            <td style="${td}">${f(sum('residualG'))}</td>
+            <td style="${td}color:#2563eb;">${cans ? f(cans) + '캔' : '-'}</td>
+            <td style="${td}color:#b45309;">${openG ? f(openG) : '-'}</td>
+            ${hasManageCol ? '<td></td>' : ''}
+        </tr>`;
+    }
+
     function _renderResidualSupplierCard(group, surplusMap) {
-        const items = [...group.items].sort((a, b) => (a.paintName || '').localeCompare(b.paintName || '', 'ko'));
+        // 도료명별로 묶고, 묶음 안에서는 제조 LOT(YYMMDD) 오래된 순 — 먼저 써야 할 것이 위에 온다
+        const items = [...group.items].sort((a, b) => (a.paintName || '').localeCompare(b.paintName || '', 'ko')
+            || String(a.lotNo || '').localeCompare(String(b.lotNo || '')));
+        const byPaint = new Map();
+        items.forEach(r => {
+            const name = r.paintName || '-';
+            if (!byPaint.has(name)) byPaint.set(name, []);
+            byPaint.get(name).push(r);
+        });
+        const hasManageCol = _canWritePaintMix() || _isAdmin();
         const fifoMap = _residualFifoMap(items);
         const canStats = _canStats();
         const manageCol = (_canWritePaintMix() || _isAdmin()) ? '<th style="width:88px;">관리</th>' : '';
@@ -21644,7 +21673,9 @@ var PaintMixModule = (function() {
                                 <th style="text-align:right;width:68px;" title="열려 있는 캔에 남은 양 = 재고 − 새 캔">잔량(g)</th>
                                 ${manageCol}
                             </tr></thead>
-                            <tbody>${items.map(r => _renderResidualSupplierRow(r, fifoMap[`${r.materialId}__${r.lotNo}`], (surplusMap || {})[`${r.materialId}__${r.lotNo}`], canStats)).join('')}</tbody>
+                            <tbody>${[...byPaint.entries()].map(([name, list]) =>
+                                list.map((r, i) => _renderResidualSupplierRow(r, fifoMap[`${r.materialId}__${r.lotNo}`], (surplusMap || {})[`${r.materialId}__${r.lotNo}`], canStats, i > 0)).join('')
+                                + (list.length > 1 ? _residualPaintTotalRow(name, list, canStats, hasManageCol) : '')).join('')}</tbody>
                         </table>
                     </div>
                 </div>
