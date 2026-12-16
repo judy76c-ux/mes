@@ -271,10 +271,20 @@ var PaintIncomingInspectionModule = (function() {
         renderTable(data);
     }
 
+    // 최종 판정값. 예전 기록의 '특채'도 같은 판정으로 읽는다.
+    const SHORT_USE = '단기소진 조건 입고';
+    function _isShortUse(v) {
+        return v === SHORT_USE || v === '특채';
+    }
+
+    function _verdictLabel(v) {
+        return _isShortUse(v) ? SHORT_USE : (v || '-');
+    }
+
     function renderStats(data) {
         const total = data.length;
         const passCount = data.filter(d => d.verdict === '합격').length;
-        const specialCount = data.filter(d => d.verdict === '특채').length;
+        const specialCount = data.filter(d => _isShortUse(d.verdict)).length;
         const failCount = data.filter(d => d.verdict === '불합격').length;
         const totalQty = data.reduce((s, d) => s + (Number(d.incomingQty) || 0), 0);
 
@@ -293,7 +303,7 @@ var PaintIncomingInspectionModule = (function() {
             </div>
             <div class="stat-card orange">
                 <div class="stat-card-value">${specialCount}</div>
-                <div class="stat-card-label">특채</div>
+                <div class="stat-card-label">단기소진 조건 입고</div>
             </div>
             <div class="stat-card red">
                 <div class="stat-card-value">${failCount}</div>
@@ -311,7 +321,7 @@ var PaintIncomingInspectionModule = (function() {
 
         tbody.innerHTML = data.map(d => {
             const verdictType = d.verdict === '합격' ? 'success'
-                : d.verdict === '특채' ? 'warning'
+                : _isShortUse(d.verdict) ? 'warning'
                 : 'danger';
             const containerType = (d.containerStatus === '양호' || d.containerStatus === '합격') ? 'success'
                 : (d.containerStatus === '불량' || d.containerStatus === '불합격') ? 'danger' : '';
@@ -345,7 +355,7 @@ var PaintIncomingInspectionModule = (function() {
                     <td>${d.containerStatus && containerType ? UIUtils.badge(d.containerStatus, containerType) : (d.containerStatus || '-')}</td>
                     <td>${d.expDateCheck && expType ? UIUtils.badge(d.expDateCheck, expType) : (d.expDateCheck || '-')}</td>
                     <td>${d.certCheck && certType ? UIUtils.badge(d.certCheck, certType) : (d.certCheck || '-')}</td>
-                    <td>${UIUtils.badge(d.verdict || '-', verdictType)}</td>
+                    <td>${UIUtils.badge(_verdictLabel(d.verdict), verdictType)}</td>
                     <td style="font-size:0.8rem;color:var(--text-muted);">${d.inspector || '-'}</td>
                     <td>
                         <button class="btn btn-sm btn-outline" onclick="PaintIncomingInspectionModule.view('${d.id}')">
@@ -622,9 +632,9 @@ var PaintIncomingInspectionModule = (function() {
                             <div style="display:flex;align-items:flex-start;gap:10px;margin-bottom:10px;padding:10px 12px;border:1px solid #fdba74;border-radius:8px;background:#fff;">
                                 <span class="material-symbols-outlined" style="color:#ea580c;font-size:22px;">verified</span>
                                 <div>
-                                    <div style="font-weight:700;color:#c2410c;margin-bottom:2px;">6개월 이상 — 특채 · 생산 확인 후 입고</div>
+                                    <div style="font-weight:700;color:#c2410c;margin-bottom:2px;">6개월 이상 — 단기소진 조건 입고 · 생산 확인 후 처리</div>
                                     <div style="font-size:0.82rem;color:var(--text-secondary);">
-                                        원칙상 입고 불가입니다. <strong>특채</strong>로 등록되며 품질·생산 관리자에게 통보됩니다.
+                                        원칙상 입고 불가입니다. <strong>단기소진 조건 입고</strong>로 등록되며 품질·생산 관리자에게 통보됩니다.
                                         생산 일정에 소모 가능한지 확인 후 창고 입고 처리됩니다.
                                     </div>
                                 </div>
@@ -686,7 +696,7 @@ var PaintIncomingInspectionModule = (function() {
                     <select class="form-select" id="piVerdict" onchange="PaintIncomingInspectionModule.onVerdictChange()">
                         <option value="">-- 선택 --</option>
                         <option value="합격" ${d.verdict === '합격' ? 'selected' : ''}>✅ 합격</option>
-                        <option value="특채" ${d.verdict === '특채' ? 'selected' : ''}>⚠ 특채 (예외 입고)</option>
+                        <option value="${SHORT_USE}" ${_isShortUse(d.verdict) ? 'selected' : ''}>⚠ 단기소진 조건 입고</option>
                         <option value="불합격" ${d.verdict === '불합격' ? 'selected' : ''}>❌ 불합격</option>
                     </select>
                 </div>
@@ -695,20 +705,20 @@ var PaintIncomingInspectionModule = (function() {
                     <input type="text" class="form-input" id="piNote" placeholder="비고" value="${d.note || ''}">
                 </div>
             </div>
-            <div id="piSpecialApprovalRow" style="margin-top:12px;${d.verdict === '특채' || d.expDateCheck === '6개월 이상' ? '' : 'display:none;'}">
+            <div id="piSpecialApprovalRow" style="margin-top:12px;${_isShortUse(d.verdict) || d.expDateCheck === '6개월 이상' ? '' : 'display:none;'}">
                 <div style="padding:12px 14px;border:1px solid #fbbf24;border-radius:8px;background:#fffbeb;">
                     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
                         <span class="material-symbols-outlined" style="color:#d97706;">verified</span>
-                        <strong style="color:#b45309;">특채 — 생산 일정 확인 후 입고</strong>
+                        <strong style="color:#b45309;">단기소진 조건 입고 — 생산 일정 확인 후 처리</strong>
                     </div>
                     <div style="font-size:0.82rem;color:var(--text-secondary);margin-bottom:10px;">
-                        6개월 이상 도료는 특채로 등록됩니다. 생산관리자·품질관리자가 일정 소모 가능 여부를 확인한 후 창고 입고가 가능합니다.
+                        6개월 이상 도료는 단기소진 조건 입고로 등록됩니다. 생산관리자·품질관리자가 일정 소모 가능 여부를 확인한 후 창고 입고가 가능합니다.
                     </div>
                     <div class="form-group" style="margin:0 0 10px;">
-                        <label class="form-label">특채 사유 <span style="color:var(--accent-red)">*</span></label>
+                        <label class="form-label">단기소진 조건 입고 사유 <span style="color:var(--accent-red)">*</span></label>
                         <input type="text" class="form-input" id="piSpecialReason"
-                            placeholder="특채 사유 (예: 생산 긴급 투입, 품질 확인 후 사용 등)"
-                            value="${d.specialReason || (d.expDateCheck === '6개월 이상' ? '제조일로부터 6개월 이상 — 특채 입고' : '')}">
+                            placeholder="단기소진 조건 입고 사유 (예: 생산 긴급 투입, 품질 확인 후 사용 등)"
+                            value="${d.specialReason || (d.expDateCheck === '6개월 이상' ? '제조일로부터 6개월 이상 — 단기소진 조건 입고' : '')}">
                     </div>
                 </div>
             </div>
@@ -770,7 +780,7 @@ var PaintIncomingInspectionModule = (function() {
             '입고수량: ' + UIUtils.formatNumber(data.incomingQty),
             '용기 상태: ' + (data.containerStatus || '-'),
             '유효기간 확인: ' + (data.expDateCheck || '-'),
-            '최종 판정: ' + (data.verdict || '-'),
+            '최종 판정: ' + _verdictLabel(data.verdict),
             '검사자: ' + (data.inspector || '-'),
             data.note ? ('비고: ' + data.note) : ''
         ].filter(Boolean).join('\n');
@@ -915,14 +925,14 @@ var PaintIncomingInspectionModule = (function() {
             targetType: 'user',
             targetIds: recipientIds,
             title: isSpecial
-                ? '도료 수입검사 — 특채(생산 확인 후 입고) 통보'
+                ? '도료 수입검사 — 단기소진 조건 입고(생산 확인 필요) 통보'
                 : '도료 수입검사 — 6개월 이상 입고 불가 통보',
             body: [
                 isSpecial
-                    ? '제조일로부터 6개월 이상 경과 도료를 특채로 등록했습니다. 생산 일정에 소모 가능한지 확인해 주세요.'
+                    ? '제조일로부터 6개월 이상 경과 도료를 단기소진 조건 입고로 등록했습니다. 생산 일정에 소모 가능한지 확인해 주세요.'
                     : '제조일로부터 6개월 이상 경과한 도료가 수입검사에서 확인되었습니다.',
                 isSpecial
-                    ? '특채 사유를 확인하고, 생산 일정 소모 가능 여부 확인 후 입고 처리하세요.'
+                    ? '단기소진 조건 입고 사유를 확인하고, 생산 일정 소모 가능 여부 확인 후 입고 처리하세요.'
                     : '입고 불가(불합격) 처리되며 생산 측에 통보합니다.',
                 '',
                 `검사일: ${data.date || '-'}`,
@@ -934,8 +944,8 @@ var PaintIncomingInspectionModule = (function() {
                 `입고수량: ${UIUtils.formatNumber(data.incomingQty)}`,
                 `용기 상태: ${data.containerStatus || '-'}`,
                 `유효기간 확인: ${data.expDateCheck || '-'}`,
-                `최종 판정: ${data.verdict || '-'}`,
-                isSpecial && data.specialReason ? `특채 사유: ${data.specialReason}` : '',
+                `최종 판정: ${_verdictLabel(data.verdict)}`,
+                isSpecial && data.specialReason ? `단기소진 조건 입고 사유: ${data.specialReason}` : '',
                 `검사자: ${data.inspector || '-'}`,
                 data.expDateCheckNote ? `특이사항: ${data.expDateCheckNote}` : '',
                 data.note ? `비고: ${data.note}` : ''
@@ -996,7 +1006,7 @@ var PaintIncomingInspectionModule = (function() {
             if (hintEl) { hintEl.style.display = 'block'; hintEl.style.color = 'var(--accent-orange)'; hintEl.textContent = '✓ 자동 판정: 제조일로부터 6개월 미만 — 입고 가능'; }
         } else if (cat === 'over6') {
             value = '6개월 이상';
-            if (hintEl) { hintEl.style.display = 'block'; hintEl.style.color = 'var(--accent-red)'; hintEl.textContent = '⚠ 자동 판정: 6개월 이상 — 특채 등록 · 생산 확인 후 입고'; }
+            if (hintEl) { hintEl.style.display = 'block'; hintEl.style.color = 'var(--accent-red)'; hintEl.textContent = '⚠ 자동 판정: 6개월 이상 — 단기소진 조건 입고 등록 · 생산 확인 필요'; }
         } else if (cat === 'future') {
             value = '';
             if (hintEl) { hintEl.style.display = 'block'; hintEl.style.color = 'var(--accent-red)'; hintEl.textContent = '⛔ 제조일자가 미래입니다.'; }
@@ -1012,7 +1022,7 @@ var PaintIncomingInspectionModule = (function() {
         if (value === '6개월 이상') {
             const reasonEl = document.getElementById('piSpecialReason');
             if (reasonEl && !reasonEl.value.trim()) {
-                reasonEl.value = '제조일로부터 6개월 이상 — 특채 입고';
+                reasonEl.value = '제조일로부터 6개월 이상 — 단기소진 조건 입고';
             }
             _autoSelectNotifyUsers('pi-special-notify-user');
         }
@@ -1047,7 +1057,7 @@ var PaintIncomingInspectionModule = (function() {
         const expCheck = (document.getElementById('piExpCheckValue') || {}).value
             || (document.querySelector('input[name="piExpCheck"]:checked') || {}).value || '';
         const specialRow = document.getElementById('piSpecialApprovalRow');
-        const showSpecial = verdict === '특채' || expCheck === '6개월 이상';
+        const showSpecial = _isShortUse(verdict) || expCheck === '6개월 이상';
         if (specialRow) specialRow.style.display = showSpecial ? '' : 'none';
         if (showSpecial) _autoSelectNotifyUsers('pi-special-notify-user');
     }
@@ -1070,7 +1080,7 @@ var PaintIncomingInspectionModule = (function() {
         }
         // 6개월 이상 → 특채 자동
         if (expCheck === '6개월 이상' || cat === 'over6') {
-            verdictEl.value = '특채';
+            verdictEl.value = SHORT_USE;
             return;
         }
         if (container === '양호' && (expCheck === '3개월 미만' || expCheck === '6개월 미만')) {
@@ -1152,28 +1162,28 @@ var PaintIncomingInspectionModule = (function() {
             UIUtils.toast('제조일자는 오늘 날짜보다 미래일 수 없습니다.', 'warning');
             return false;
         }
-        if (data.containerStatus === '불량' && (data.verdict === '합격' || data.verdict === '특채')) {
-            UIUtils.toast('용기 상태가 불량이면 합격/특채 판정할 수 없습니다.', 'warning');
+        if (data.containerStatus === '불량' && (data.verdict === '합격' || _isShortUse(data.verdict))) {
+            UIUtils.toast('용기 상태가 불량이면 합격/단기소진 조건 입고 판정을 할 수 없습니다.', 'warning');
             return false;
         }
 
         // 6개월 이상: 특채 자동 처리 + 품질/생산 관리자 통보
         if (data.expDateCheck === '6개월 이상' || ageCat === 'over6') {
-            if (data.verdict !== '특채') {
-                UIUtils.toast('6개월 이상 도료는 특채 자동 처리됩니다. 최종 판정을 확인하세요.', 'warning');
+            if (!_isShortUse(data.verdict)) {
+                UIUtils.toast('6개월 이상 도료는 단기소진 조건 입고로 자동 처리됩니다. 최종 판정을 확인하세요.', 'warning');
                 return false;
             }
             if (!data.specialReason) {
-                UIUtils.toast('특채 사유를 입력하세요.', 'warning');
+                UIUtils.toast('단기소진 조건 입고 사유를 입력하세요.', 'warning');
                 return false;
             }
             data.specialNotifyRecipients = _resolvePaintInspNotifyRecipients();
             return true;
         }
 
-        if (data.verdict === '특채') {
+        if (_isShortUse(data.verdict)) {
             if (!data.specialReason) {
-                UIUtils.toast('특채 사유를 입력하세요.', 'warning');
+                UIUtils.toast('단기소진 조건 입고 사유를 입력하세요.', 'warning');
                 return false;
             }
             data.specialNotifyRecipients = _resolvePaintInspNotifyRecipients();
@@ -1511,19 +1521,19 @@ var PaintIncomingInspectionModule = (function() {
             else if (ageCat === 'under6') finalData.expDateCheck = '6개월 미만';
             else if (ageCat === 'over6') {
                 finalData.expDateCheck = '6개월 이상';
-                finalData.verdict = '특채';
-                if (!finalData.specialReason) finalData.specialReason = '제조일로부터 6개월 이상 — 특채 입고';
+                finalData.verdict = SHORT_USE;
+                if (!finalData.specialReason) finalData.specialReason = '제조일로부터 6개월 이상 — 단기소진 조건 입고';
             }
         }
-        if (finalData.verdict === '특채' || finalData.expDateCheck === '6개월 이상') {
+        if (_isShortUse(finalData.verdict) || finalData.expDateCheck === '6개월 이상') {
             const recipients = _resolvePaintInspNotifyRecipients();
-            finalData.verdict = '특채';
+            finalData.verdict = SHORT_USE;
             finalData.specialNotifyRecipients = recipients;
             finalData.over6NotifyRecipients = recipients;
             if (recipients.length) {
                 const ok = _sendOver6ProdNotification(finalData, recipients, { special: true });
                 if (!ok) {
-                    UIUtils.toast('특채 통보 전송에 실패했습니다. 로그인 상태를 확인하세요.', 'error');
+                    UIUtils.toast('단기소진 조건 입고 통보 전송에 실패했습니다. 로그인 상태를 확인하세요.', 'error');
                     return;
                 }
                 finalData.over6Notified = true;
@@ -1538,10 +1548,10 @@ var PaintIncomingInspectionModule = (function() {
         await Storage.add(STORE, finalData);
         UIUtils.closeModal();
         UIUtils.toast(
-            finalData.verdict === '특채'
-                ? '특채 등록 및 통보 완료. 생산 일정 확인 후 입고 처리하세요.'
+            _isShortUse(finalData.verdict)
+                ? '단기소진 조건 입고 등록 및 통보 완료. 생산 일정 확인 후 입고 처리하세요.'
                 : '도료 수입검사가 등록되었습니다.',
-            finalData.verdict === '특채' ? 'warning' : 'success'
+            _isShortUse(finalData.verdict) ? 'warning' : 'success'
         );
         search();
         if (typeof PaintInventoryModule !== 'undefined' && PaintInventoryModule.renderPaintInspStandby) {
@@ -1586,19 +1596,19 @@ var PaintIncomingInspectionModule = (function() {
             else if (ageCat === 'under6') finalData.expDateCheck = '6개월 미만';
             else if (ageCat === 'over6') {
                 finalData.expDateCheck = '6개월 이상';
-                finalData.verdict = '특채';
-                if (!finalData.specialReason) finalData.specialReason = '제조일로부터 6개월 이상 — 특채 입고';
+                finalData.verdict = SHORT_USE;
+                if (!finalData.specialReason) finalData.specialReason = '제조일로부터 6개월 이상 — 단기소진 조건 입고';
             }
         }
-        if ((finalData.verdict === '특채' || finalData.expDateCheck === '6개월 이상') && !prev.specialNotified && !prev.over6Notified) {
+        if ((_isShortUse(finalData.verdict) || finalData.expDateCheck === '6개월 이상') && !prev.specialNotified && !prev.over6Notified) {
             const recipients = _resolvePaintInspNotifyRecipients();
-            finalData.verdict = '특채';
+            finalData.verdict = SHORT_USE;
             finalData.specialNotifyRecipients = recipients;
             finalData.over6NotifyRecipients = recipients;
             if (recipients.length) {
                 const ok = _sendOver6ProdNotification(finalData, recipients, { special: true });
                 if (!ok) {
-                    UIUtils.toast('특채 통보 전송에 실패했습니다. 로그인 상태를 확인하세요.', 'error');
+                    UIUtils.toast('단기소진 조건 입고 통보 전송에 실패했습니다. 로그인 상태를 확인하세요.', 'error');
                     return;
                 }
                 finalData.over6Notified = true;
@@ -1610,14 +1620,14 @@ var PaintIncomingInspectionModule = (function() {
         } else if (prev.over6Notified || prev.specialNotified) {
             finalData.over6Notified = true;
             finalData.over6NotifiedAt = prev.over6NotifiedAt || prev.specialNotifiedAt || '';
-            finalData.specialNotified = !!prev.specialNotified || finalData.verdict === '특채';
+            finalData.specialNotified = !!prev.specialNotified || _isShortUse(finalData.verdict);
             finalData.specialNotifiedAt = prev.specialNotifiedAt || '';
             if (prev.prodConfirmed) {
                 finalData.prodConfirmed = true;
                 finalData.prodConfirmedAt = prev.prodConfirmedAt || '';
                 finalData.prodConfirmedBy = prev.prodConfirmedBy || '';
                 finalData.prodConfirmNote = prev.prodConfirmNote || '';
-            } else if (finalData.verdict === '특채') {
+            } else if (_isShortUse(finalData.verdict)) {
                 finalData.prodConfirmed = false;
             }
             if (!finalData.over6NotifyRecipients.length && prev.over6NotifyRecipients) {
@@ -1653,9 +1663,9 @@ var PaintIncomingInspectionModule = (function() {
     function view(id) {
         const d = Storage.getById(STORE, id);
         if (!d) return;
-        const verdictText = d.verdict || '-';
+        const verdictText = _verdictLabel(d.verdict);
         const verdictColor = d.verdict === '합격' ? 'var(--accent-green)'
-            : d.verdict === '특채' ? 'var(--accent-orange)'
+            : _isShortUse(d.verdict) ? 'var(--accent-orange)'
             : d.verdict === '불합격' ? 'var(--accent-red)'
             : 'var(--text-muted)';
 
@@ -1678,14 +1688,14 @@ var PaintIncomingInspectionModule = (function() {
                 ${row('LOT 구분', d.lotCheck || '-')}
                 ${row('용기 상태', d.containerStatus || '-')}
                 ${row('유효기간 확인', d.expDateCheck || '-')}
-                ${d.verdict === '특채' ? row('특채 사유', d.specialReason || '-') : ''}
-                ${(d.expDateCheck === '6개월 이상' || d.verdict === '특채') ? row('생산 통보', (d.over6Notified || d.specialNotified)
+                ${_isShortUse(d.verdict) ? row('단기소진 조건 입고 사유', d.specialReason || '-') : ''}
+                ${(d.expDateCheck === '6개월 이상' || _isShortUse(d.verdict)) ? row('생산 통보', (d.over6Notified || d.specialNotified)
                     ? `✓ 통보 완료${((d.specialNotifyRecipients || d.over6NotifyRecipients || []).length) ? ` (${(d.specialNotifyRecipients || d.over6NotifyRecipients || []).length}명)` : ''}`
                     : '미통보') : ''}
-                ${d.verdict === '특채' ? row('생산 확인', d.prodConfirmed
+                ${_isShortUse(d.verdict) ? row('생산 확인', d.prodConfirmed
                     ? `✓ 확인 완료 (${d.prodConfirmedBy || '-'}${d.prodConfirmedAt ? ' / ' + String(d.prodConfirmedAt).slice(0, 10) : ''})`
                     : '생산 일정 소모 확인 대기') : ''}
-                ${d.verdict === '특채' && d.prodConfirmNote ? row('생산 확인 비고', d.prodConfirmNote) : ''}
+                ${_isShortUse(d.verdict) && d.prodConfirmNote ? row('생산 확인 비고', d.prodConfirmNote) : ''}
                 ${row('성적서 접수', d.certCheck || '-')}
                 ${d.certPhotoUrl ? row('성적서 사진', `<a href="${ApiClient.photoUrl(d.certPhotoUrl)}" target="_blank"><img src="${ApiClient.photoUrl(d.certPhotoUrl)}" style="max-height:80px;border-radius:6px;border:1px solid var(--border);cursor:pointer;"></a>`) : ''}
                 ${d.nameplatePhotoUrl ? row('명판 사진', `<a href="${ApiClient.photoUrl(d.nameplatePhotoUrl)}" target="_blank"><img src="${ApiClient.photoUrl(d.nameplatePhotoUrl)}" style="max-height:80px;border-radius:6px;border:1px solid var(--border);cursor:pointer;"></a>`) : ''}
@@ -1842,7 +1852,7 @@ var PaintIncomingInspectionModule = (function() {
             d.containerStatus, d.containerNote,
             d.expDateCheck, d.expDateCheckNote,
             d.certCheck, d.certNote,
-            d.lotCheck, d.verdict, d.note || ''
+            d.lotCheck, _verdictLabel(d.verdict), d.note || ''
         ]);
         Storage.exportToCSV(headers, rows, '원료_수입검사일지');
         UIUtils.toast('내보내기 완료', 'success');

@@ -4,6 +4,12 @@
  */
 
 const PaintInventoryModule = (function() {
+    // 최종 판정값. 예전 기록의 '특채'도 같은 판정으로 읽는다.
+    const SHORT_USE = '단기소진 조건 입고';
+    function _isShortUse(v) {
+        return v === SHORT_USE || v === '특채';
+    }
+
     const STORE          = DB.STORES.PAINT_INVENTORY;
     const MATERIALS_STORE = DB.STORES.PAINT_MATERIALS;
     // 출고 레코드 destination — 비어 있으면 내부 배합실 출고, '외주처'면 외주처로 나간 도료(배합실 잔량에 안 잡힘)
@@ -729,8 +735,9 @@ const PaintInventoryModule = (function() {
 
         const rows = inspections.map(function(insp) {
             const verdict = insp.verdict || '-';
+            const verdictLabel = _isShortUse(verdict) ? SHORT_USE : verdict;
             const vColor = verdict === '합격' ? 'var(--accent-green)'
-                : verdict === '특채' ? 'var(--accent-orange,#f59e0b)'
+                : _isShortUse(verdict) ? 'var(--accent-orange,#f59e0b)'
                 : verdict === '불합격' ? 'var(--accent-red)' : 'var(--text-muted)';
             const linked = linkedById[String(insp.id)] || null;
             const whStatus = insp.warehouseStatus === '입고완료' || linked
@@ -751,7 +758,7 @@ const PaintInventoryModule = (function() {
                 <td style="text-align:right;white-space:nowrap;">${UIUtils.formatNumber(insp.incomingQty || 0)}</td>
                 <td style="white-space:nowrap;">${_escapeHtml(insp.mfgDate || '-')}</td>
                 <td style="white-space:nowrap;">${_escapeHtml(insp.expDate || '-')}</td>
-                <td style="white-space:nowrap;font-weight:700;color:${vColor};">${_escapeHtml(verdict)}</td>
+                <td style="white-space:nowrap;font-weight:700;color:${vColor};">${_escapeHtml(verdictLabel)}</td>
                 <td style="white-space:nowrap;">${whStatus}</td>
                 <td style="text-align:center;white-space:nowrap;">
                     <span style="font-size:0.72rem;color:var(--accent-blue);font-weight:600;">보기</span>
@@ -2624,7 +2631,7 @@ const PaintInventoryModule = (function() {
         const _notPassed = [];
         const passed = inspections
             .filter(i => {
-                const okVerdict = (i.verdict === '합격' || i.verdict === '특채');
+                const okVerdict = (i.verdict === '합격' || _isShortUse(i.verdict));
                 const okQty = (Number(i.incomingQty) || 0) > 0;
                 if (okVerdict && okQty) return true;
                 // 오늘 검사분 중 조건 미충족은 진단용으로 남긴다 (누락 추적)
@@ -2782,8 +2789,8 @@ const PaintInventoryModule = (function() {
                                         ? (i.prodConfirmed
                                             ? '<span class="badge badge-success" style="background:#16a34a;color:#fff;">생산확인 완료</span>'
                                             : '<span class="badge badge-warning" style="background:#dc2626;color:#fff;">생산확인 대기</span>')
-                                        : (i.verdict === '특채'
-                                            ? '<span class="badge badge-warning" style="background:#d97706;color:#fff;">특채 입고대기</span>'
+                                        : (_isShortUse(i.verdict)
+                                            ? '<span class="badge badge-warning" style="background:#d97706;color:#fff;">단기소진 조건 입고 대기</span>'
                                             : '<span class="badge badge-warning" style="background:var(--accent-orange,#f59e0b);color:#fff;">입고대기</span>')}
                                 </td>
                                 <td>
@@ -3370,7 +3377,7 @@ const PaintInventoryModule = (function() {
         const insp = Storage.getById(DB.STORES.PAINT_INCOMING_INSPECTIONS, inspId);
         if (!insp) { UIUtils.toast('검사 정보를 찾을 수 없습니다.', 'error'); return; }
         if (!_needsProdConfirm(insp)) {
-            UIUtils.toast('특채(6개월 이상) 건만 생산 확인이 필요합니다.', 'warning');
+            UIUtils.toast('단기소진 조건 입고(6개월 이상) 건만 생산 확인이 필요합니다.', 'warning');
             return;
         }
         if (insp.prodConfirmed) {
@@ -3385,7 +3392,7 @@ const PaintInventoryModule = (function() {
             '생산 일정 소모 확인',
             `<div style="padding:4px 0;">
                 <div style="padding:12px 14px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;margin-bottom:14px;">
-                    <div style="font-weight:700;color:#c2410c;margin-bottom:4px;">특채 도료 — 생산 일정 소모 가능 여부 확인</div>
+                    <div style="font-weight:700;color:#c2410c;margin-bottom:4px;">단기소진 조건 입고 도료 — 생산 일정 소모 가능 여부 확인</div>
                     <div style="font-size:0.85rem;color:var(--text-secondary);">
                         <strong>${insp.paintName || '-'}</strong> (${insp.supplier || '-'})<br>
                         LOT: ${insp.lotNo || '-'} / 수량: ${UIUtils.formatNumber(insp.incomingQty || 0)}<br>
@@ -3502,7 +3509,7 @@ const PaintInventoryModule = (function() {
         const insp = Storage.getById(DB.STORES.PAINT_INCOMING_INSPECTIONS, inspId);
         if (!insp) { UIUtils.toast('검사 정보를 찾을 수 없습니다.', 'error'); return; }
         if (_needsProdConfirm(insp) && !insp.prodConfirmed) {
-            UIUtils.toast('특채 도료는 생산 일정 소모 확인 후 입고할 수 있습니다.', 'warning');
+            UIUtils.toast('단기소진 조건 입고 도료는 생산 일정 소모 확인 후 입고할 수 있습니다.', 'warning');
             return;
         }
 
@@ -3949,7 +3956,7 @@ const PaintInventoryModule = (function() {
                 .map(i => `${i.materialId}||${i.lotNo}`)
         );
         const pending = inspections.filter(i => {
-            if (i.verdict !== '합격' && i.verdict !== '특채') return false;
+            if (i.verdict !== '합격' && !_isShortUse(i.verdict)) return false;
             if (isPaintInspectionStandbyCanceled(i) || (Number(i.incomingQty) || 0) <= 0) return false;
             if (processedInspIds.has(i.id)) return false;
             const mat = materials.find(m => m.name === i.paintName);
@@ -4049,7 +4056,7 @@ const PaintInventoryModule = (function() {
     }
 
     function _needsProdConfirm(insp) {
-        return !!(insp && (insp.verdict === '특채' || insp.expDateCheck === '6개월 이상'));
+        return !!(insp && (_isShortUse(insp.verdict) || insp.expDateCheck === '6개월 이상'));
     }
 
     function _requireBulkAdmin(onPass) {

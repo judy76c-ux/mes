@@ -1015,7 +1015,7 @@ var IncomingDeleteLogModule = (function () {
         ['date', '검사일'], ['inspector', '검사자'], ['supplier', '구매처'], ['paintName', '도료품명'],
         ['lotNo', 'LOT'], ['mfgDate', '제조일'], ['expDate', '유효기간'], ['incomingQty', '입고수량'],
         ['containerStatus', '용기상태'], ['expDateCheck', '유효기간확인'], ['certCheck', '성적서'],
-        ['verdict', '판정'], ['note', '비고'], ['specialReason', '특채사유']
+        ['verdict', '판정'], ['note', '비고'], ['specialReason', '단기소진 조건 입고 사유']
     ];
 
     function init() {}
@@ -1079,8 +1079,9 @@ var IncomingDeleteLogModule = (function () {
         const diffs = [];
         const fields = type === 'paint' ? PAINT_CHANGE_FIELDS : INJ_CHANGE_FIELDS;
         fields.forEach(function (f) {
-            const a = _val(before && before[f[0]]);
-            const b = _val(after && after[f[0]]);
+            const label = function (v) { return f[0] === 'verdict' && (v === '특채' || v === '단기소진 조건 입고') ? '단기소진 조건 입고' : _val(v); };
+            const a = label(before && before[f[0]]);
+            const b = label(after && after[f[0]]);
             if (a !== b) diffs.push(f[1] + ' ' + a + ' → ' + b);
         });
         if (type !== 'paint') {
@@ -1267,7 +1268,7 @@ var IncomingDeleteLogModule = (function () {
             row('제조일자', d.mfgDate), row('유효기간', d.expDate),
             row('입고수량', UIUtils.formatNumber(d.incomingQty)),
             row('용기 상태', d.containerStatus), row('유효기간 확인', d.expDateCheck),
-            row('성적서 접수', d.certCheck), row('최종 판정', d.verdict), row('비고', d.note),
+            row('성적서 접수', d.certCheck), row('최종 판정', d.verdict === '특채' ? '단기소진 조건 입고' : d.verdict), row('비고', d.note),
         ];
 
         const changeRows = isEdit
