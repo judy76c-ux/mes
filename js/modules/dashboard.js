@@ -2299,6 +2299,13 @@ const DashboardModule = (function() {
         }
 
         function _measurementItems(issue) {
+            // 품목별 항목 기준에 관리항목이 없는 품목은 입력 대상이 아니다.
+            const car = _normText(issue?.carModel);
+            const part = _normText(issue?.partName);
+            if (car && part && !templates.some(function(t) {
+                return _normText(t.carModel) === car && _normText(t.partName) === part
+                    && (t.items || []).some(function(i) { return i && i.selected !== false; });
+            })) return [];
             const template = _templateFor(issue?.carModel, issue?.color);
             const source = issue && Array.isArray(issue.items) && issue.items.length
                 ? issue.items : (template && Array.isArray(template.items) ? template.items : []);
@@ -3046,7 +3053,7 @@ const DashboardModule = (function() {
                 </div>
                 <div style="font-size:.8rem;font-weight:700;color:var(--text-secondary);margin-bottom:6px;">쪽지 수신자</div>
                 ${allUsers.length
-                    ? `<div style="max-height:220px;overflow-y:auto;border:1px solid var(--border-color);border-radius:6px;padding:0 10px;">${userRows}</div>`
+                    ? `<div style="max-height:220px;overflow-y:auto;border:1px solid var(--border-color);border-radius:6px;padding:0 10px;">${typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml('notify-recipient') : ''}${userRows}</div>`
                     : `<div style="padding:14px;text-align:center;color:var(--text-muted);font-size:.85rem;border:1px solid var(--border-color);border-radius:6px;">
                         활성 사용자가 없습니다.
                     </div>`}

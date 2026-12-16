@@ -21299,7 +21299,7 @@ var PaintMixModule = (function() {
         const roles = (typeof AuthModule !== 'undefined' && AuthModule.getRoles) ? AuthModule.getRoles() : [];
         const users = (typeof AuthModule !== 'undefined' && AuthModule.getUsers) ? AuthModule.getUsers() : [];
         const names = rc.roles.map(k => (roles.find(r => r.key === k) || {}).label || k)
-            .concat(rc.users.map(id => { const u = users.find(x => String(x.id) === String(id)); return u ? (u.displayName || u.username) : id; }));
+            .concat(rc.users.map(id => { if (typeof AuthModule !== 'undefined' && id === AuthModule.SLACK_CHANNEL_ID) return 'Slack 채널(전체)'; const u = users.find(x => String(x.id) === String(id)); return u ? (u.displayName || u.username) : id; }));
         return names.length ? names.join(', ') : '지정 안 됨';
     }
 
@@ -21321,7 +21321,7 @@ var PaintMixModule = (function() {
             <div style="display:flex;flex-direction:column;gap:12px;">
                 <div style="font-size:0.8rem;color:var(--text-muted);">FIFO 위반 · 유효기간 만료/임박 알림과 조치 등록 결과를 받을 대상을 선택하세요.</div>
                 <div><strong style="font-size:0.85rem;">역할</strong><div style="margin-top:6px;">${roles.map(r => chk('pmixRcRole', r.key, rc.roles.includes(r.key), r.label)).join('')}</div></div>
-                <div><strong style="font-size:0.85rem;">개별 사용자</strong><div style="margin-top:6px;max-height:220px;overflow:auto;">${users.map(u => chk('pmixRcUser', String(u.id), rc.users.includes(String(u.id)), u.displayName || u.username)).join('')}</div></div>
+                <div><strong style="font-size:0.85rem;">개별 사용자</strong><div style="margin-top:6px;max-height:220px;overflow:auto;">${chk('pmixRcUser', AuthModule.SLACK_CHANNEL_ID, rc.users.includes(AuthModule.SLACK_CHANNEL_ID), 'Slack 채널(전체)')}${users.map(u => chk('pmixRcUser', String(u.id), rc.users.includes(String(u.id)), u.displayName || u.username)).join('')}</div></div>
                 <div style="display:flex;justify-content:flex-end;gap:6px;">
                     <button class="btn btn-outline" onclick="UIUtils.closeModal()">취소</button>
                     <button class="btn btn-primary" onclick="PaintMixModule.saveResidualRecipients()">저장</button>
@@ -28486,8 +28486,15 @@ var ProdQualityModule = (function() {
         return null;
     }
 
+    // DATA 필수 입력 항목 — 품목별 항목 기준에 관리항목이 없는 품목은 입력 대상이 아니다.
+    // (발행본 items에 복사된 마스터 기본 항목(도막두께 등)으로 '미입력'을 만들지 않는다)
+    function _requiredMeasureItems(issue = {}) {
+        if (issue.carModel && issue.partName && !_specItemsForIssue(issue).length) return [];
+        return _measureItemsForIssue(issue);
+    }
+
     function _measureCompletion(issue, record) {
-        const sourceItems = _measureItemsForIssue(issue || {});
+        const sourceItems = _requiredMeasureItems(issue || {});
         const total = sourceItems.length;
         if (!total || !record) return { entered: 0, total };
         const saved = Array.isArray(record.items) ? record.items : [];
@@ -28685,6 +28692,7 @@ var ProdQualityModule = (function() {
             const issue = _issueForSource(w, maps.issueByWork, maps.issueByPlan, maps.issueByFp);
             const hasData = !!(issue && (_issueHasMeasureData(issue, recordMap) || recordMap.get(String(issue.id))));
             if (!_isOverdueQualitySource(w, hasData)) return;
+            if (!_requiredMeasureItems(issue || w).length) return;
             const date = String(w.date || '').slice(0, 10);
             if (!date || date >= UIUtils.today()) return;
             const id = w._fromPlan ? _planSourceId(w.planId) : String(w.id || (issue && issue.id) || '');
@@ -28735,7 +28743,7 @@ var ProdQualityModule = (function() {
         // DATA 입력 화면(_measureRecordForm)과 같은 항목·기록 기준(형제 발행본 포함)으로 센다.
         const recordMap = _measureRecordMap();
         function completion(issue) {
-            const items = _measureItemsForIssue(issue);
+            const items = _requiredMeasureItems(issue);
             const record = _recordForIssue(issue, recordMap);
             const labelOf = function(item) { return String(item.label || item.key || '').trim(); };
             if (!record) return { entered: 0, total: items.length, missingLabels: items.map(labelOf) };
@@ -29296,8 +29304,11 @@ var ProdQualityModule = (function() {
                         : `<button class="btn btn-sm btn-outline" onclick="ProdQualityModule.openTemplateModal('${_js(w.carModel || '')}','${_js(w.color || '')}')">항목설정필요</button>`));
 
             const completion = issue ? _measureCompletion(issue, record) : { entered: 0, total: 0 };
+            const noItems = !_requiredMeasureItems(issue || w).length;
             const dataCell = !issue
                 ? '<span class="badge badge-secondary">-</span>'
+                : noItems
+                ? '<span class="badge badge-secondary">해당 없음</span>'
                 : `<span class="badge ${completion.total > 0 && completion.entered >= completion.total ? 'badge-success' : 'badge-secondary'}">${completion.total > 0 && completion.entered >= completion.total ? '입력완료' : '미입력'}</span>`;
             const countCell = `<strong>${completion.entered}/${completion.total}</strong>`;
 
@@ -29315,7 +29326,7 @@ var ProdQualityModule = (function() {
             const waitingHint = w._fromPlan
                 ? '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:2px;">실적 대기</div>'
                 : '';
-            const overdue = _isOverdueQualitySource(w, !!record);
+            const overdue = !noItems && _isOverdueQualitySource(w, !!record);
             if (issue && issue.id) shownIssueIds.add(issue.id);
             const workPk = _qualityProductKey(w);
             if (workPk) shownProductKeys.add(workPk);
@@ -29369,7 +29380,8 @@ var ProdQualityModule = (function() {
                 ? `<span class="badge badge-success" title="인쇄 완료">● 발행 완료</span><div style="font-size:0.7rem;color:var(--text-muted);margin-top:2px;">${_esc(_fmtPrintedAt(d.printedAt))}</div>`
                 : '<span class="badge badge-warning">인쇄 대기</span>';
             const completion = _measureCompletion(d, record);
-            const dataCell = `<span class="badge ${completion.total > 0 && completion.entered >= completion.total ? 'badge-success' : 'badge-secondary'}">${completion.total > 0 && completion.entered >= completion.total ? '입력완료' : '미입력'}</span>`;
+            const noItems = !_requiredMeasureItems(d).length;
+            const dataCell = noItems ? '<span class="badge badge-secondary">해당 없음</span>' : `<span class="badge ${completion.total > 0 && completion.entered >= completion.total ? 'badge-success' : 'badge-secondary'}">${completion.total > 0 && completion.entered >= completion.total ? '입력완료' : '미입력'}</span>`;
             const countCell = `<strong>${completion.entered}/${completion.total}</strong>`;
             const dataBtn = record
                 ? `<button class="btn btn-sm btn-outline" onclick="ProdQualityModule.openDataView('${_js(d.id)}')">DATA 보기</button>`
@@ -29377,7 +29389,7 @@ var ProdQualityModule = (function() {
             const delBtn = canDelete
                 ? `<button class="btn btn-sm btn-danger" onclick="ProdQualityModule.remove('${_js(d.id)}')">삭제</button>`
                 : '';
-            const overdue = _isOverdueQualitySource(d, !!record);
+            const overdue = !noItems && _isOverdueQualitySource(d, !!record);
             if (d.id) shownIssueIds.add(d.id);
             if (pk) shownProductKeys.add(pk);
 
