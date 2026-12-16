@@ -32,6 +32,14 @@
     const DailyReportModule = (function () {
         let _date = '';
         let _container = null;
+        let _detail = null;   // 손실금액 상세 페이지의 대상. null 이면 보고서
+        const _links = [];    // 링크 번호 → 대상 (품명에 따옴표·괄호가 있어 번호로 넘긴다)
+
+        /** 손실금액에 붙이는 링크. kind: 'defect' 불량 손실 · 'loss' 공정 LOSS */
+        function link(text, scope) {
+            _links.push(scope);
+            return `<a href="#" class="dr-link" title="산출 방법 보기" onclick="DailyReportModule.openLoss(${_links.length - 1});return false;">${text}</a>`;
+        }
 
         const stores = () => [
             DB.STORES.PRODUCTION_PLANS, DB.STORES.PAINTING_WORK, DB.STORES.PAINTING_INSPECTIONS,
@@ -89,6 +97,8 @@
 
         function paint() {
             if (!_container) return;
+            _links.length = 0;
+            if (_detail) { _container.innerHTML = detailPage(_detail); return; }
             _container.innerHTML = `
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
                     <button class="btn btn-outline btn-sm" onclick="DailyReportModule.move(-1)">◀</button>
@@ -101,7 +111,7 @@
                 <div style="overflow:auto;"><style>${CSS}</style>${buildSheet(computeFor(_date))}</div>`;
         }
 
-        function setDate(v) { if (v) { _date = v; paint(); } }
+        function setDate(v) { if (v) { _date = v; _detail = null; paint(); } }
         function move(delta) { setDate(shiftDate(_date, delta)); }
 
         /* ── 보고서 본문 (화면·인쇄 공용) ─────────────────── */
@@ -137,16 +147,20 @@
             .dr-sheet tr.grp td,.dr-sheet tr.sum td,.dr-sheet td[style*="border-left"]{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
             .dr-cols{display:grid;grid-template-columns:2.2fr 1fr;gap:8px;align-items:start;}
             .dr-note{color:#555;font-size:10px;margin-top:4px;}
+            .dr-link{color:#1d4ed8;text-decoration:underline;cursor:pointer;}
+            .dr-formula{border:1.5px solid #333;border-radius:4px;padding:8px 12px;margin:6px 0;font-size:15px;font-weight:700;}
+            .dr-how{margin:4px 0 8px;padding-left:18px;font-size:12px;}
         `;
 
         const money = v => n0(v) + '원';
+        const prodText = (amt, output) => (amt ? n0(amt) : (output ? '단가 미등록' : '-'));
 
         /* 계획도 작업 기록도 없는 도장 라인은 그날 비가동으로 본다 (조업 8시간 = 480분). */
         const IDLE_MIN = 480;
         const isIdle = (r, line) => !r.paint.timeline[line].plan.length
             && !r.paint.stats[line].planQty && !r.paint.rows.some(x => x.process === line);
 
-        function kpiBox(title, st, productivity, mh, withPlan, idle) {
+        function kpiBox(title, st, productivity, mh, withPlan, idle, line) {
             if (idle) return `<div class="dr-kpi"><h3>${esc(title)}</h3><div class="big"><span><b>비가동</b></span></div>
                 <div>생산 계획 없음</div><div>투입 MH ${mh == null ? '미입력' : n1(mh)}</div></div>`;
             const big = [];
@@ -158,7 +172,8 @@
                 : `산출 ${n0(st.output)}`;
             return `<div class="dr-kpi"><h3>${esc(title)}</h3><div class="big">${big.join('')}</div>
                 <div>${out} · 검사 진행 ${pct(st.inspProgress)}${st.inspBase > st.inspQty ? ' (미검사 ' + n0(st.inspBase - st.inspQty) + ')' : ''}</div>
-                <div>불량 ${n0(st.defectQty)} · ${money(st.defectAmt)} &nbsp;|&nbsp; 공정 LOSS ${n0(st.lossQty)} · ${money(st.lossAmt)}${st.unpricedQty ? ' &nbsp;|&nbsp; 단가 미등록 ' + n0(st.unpricedQty) + '개' : ''}</div>
+                <div>생산금액 <b>${money(st.prodAmt)}</b>${st.noSaleQty ? ' (판매가 미등록 ' + n0(st.noSaleQty) + '개 제외)' : ''}</div>
+                <div>불량 ${n0(st.defectQty)} · ${link(money(st.defectAmt), { kind: 'defect', dates: [_date], line })} &nbsp;|&nbsp; 공정 LOSS ${n0(st.lossQty)} · ${link(money(st.lossAmt), { kind: 'loss', dates: [_date], line })}${st.unpricedQty ? ' &nbsp;|&nbsp; 단가 미등록 ' + n0(st.unpricedQty) + '개' : ''}</div>
                 <div>투입 MH ${mh == null ? '미입력' : n1(mh)} · 인당 시간당 ${productivity == null ? '-' : n1(productivity)}</div></div>`;
         }
 
@@ -230,36 +245,36 @@
         function detailTable(r) {
             const mhSum = rows => rows.reduce((s, x) => s + (x.mh || 0), 0);
             const groups = [
-                { name: '도장 A라인', idle: isIdle(r, '도장-A'), color: '#1d4ed8', tint: '#e3eafd', rows: r.paint.rows.filter(x => x.process === '도장-A'), st: r.paint.stats['도장-A'], plan: true, label: () => '도장 A' },
-                { name: '도장 B라인', idle: isIdle(r, '도장-B'), color: '#c2410c', tint: '#fbe8df', rows: r.paint.rows.filter(x => x.process === '도장-B'), st: r.paint.stats['도장-B'], plan: true, label: () => '도장 B' },
-                { name: '레이저', color: '#047857', tint: '#def1ea', rows: r.laser.rows, st: r.laser.stat, plan: false, label: x => (x.process === '-' ? '호기 미지정' : x.process) }
+                { name: '도장 A라인', line: '도장-A', idle: isIdle(r, '도장-A'), color: '#1d4ed8', tint: '#e3eafd', rows: r.paint.rows.filter(x => x.process === '도장-A'), st: r.paint.stats['도장-A'], plan: true, label: () => '도장 A' },
+                { name: '도장 B라인', line: '도장-B', idle: isIdle(r, '도장-B'), color: '#c2410c', tint: '#fbe8df', rows: r.paint.rows.filter(x => x.process === '도장-B'), st: r.paint.stats['도장-B'], plan: true, label: () => '도장 B' },
+                { name: '레이저', line: '레이저', color: '#047857', tint: '#def1ea', rows: r.laser.rows, st: r.laser.stat, plan: false, label: x => (x.process === '-' ? '호기 미지정' : x.process) }
             ];
             const time = min => (min ? hm(min) : '-');
-            const inspCells = (inspQty, output, defectQty, amt) =>
-                `<td class="r">${inspQty ? n0(inspQty) : (output ? '미검사' : '-')}</td><td class="r">${inspQty ? n0(defectQty) : '-'}</td><td class="r">${inspQty ? n0(amt) : '-'}</td>`;
+            const inspCells = (inspQty, output, defectQty, amt, scope) =>
+                `<td class="r">${inspQty ? n0(inspQty) : (output ? '미검사' : '-')}</td><td class="r">${inspQty ? n0(defectQty) : '-'}</td><td class="r">${inspQty ? link(n0(amt), scope) : '-'}</td>`;
             const body = groups.map(g => {
                 const edge = `border-left:5px solid ${g.color};`;
-                const head = `<tr class="grp"><td colspan="16" class="l" style="background:${g.color};color:#fff;">${esc(g.name)} · ${g.idle ? '비가동' : g.rows.length + '건'}</td></tr>`;
-                if (g.idle) return head + `<tr><td colspan="16" style="${edge}"><b>비가동</b> · 생산 계획 없음</td></tr>`;
-                if (!g.rows.length) return head + `<tr><td colspan="16" style="${edge}">작업 기록이 없습니다.</td></tr>`;
+                const head = `<tr class="grp"><td colspan="17" class="l" style="background:${g.color};color:#fff;">${esc(g.name)} · ${g.idle ? '비가동' : g.rows.length + '건'}</td></tr>`;
+                if (g.idle) return head + `<tr><td colspan="17" style="${edge}"><b>비가동</b> · 생산 계획 없음</td></tr>`;
+                if (!g.rows.length) return head + `<tr><td colspan="17" style="${edge}">작업 기록이 없습니다.</td></tr>`;
                 const rows = g.rows.map(x => `<tr>
                     <td style="${edge}white-space:nowrap;">${esc(g.label(x))}</td><td>${esc(x.carModel)}</td><td class="l">${esc(x.partName)}</td><td>${esc(x.color)}</td>
-                    <td class="r">${x.planQty == null ? '-' : n0(x.planQty)}</td><td class="r">${n0(x.output)}</td><td class="r">${pct(x.achieve)}</td>
+                    <td class="r">${x.planQty == null ? '-' : n0(x.planQty)}</td><td class="r">${n0(x.output)}</td><td class="r">${prodText(x.prodAmt, x.output)}</td><td class="r">${pct(x.achieve)}</td>
                     <td class="r">${time(x.actualMin)}</td><td class="r">${time(x.stdMin)}</td><td class="r">${pct(x.efficiency)}</td>
                     <td class="r">${x.workers ? n0(x.workers) : '-'}</td><td class="r">${x.mh ? n1(x.mh) : '-'}</td>
-                    ${inspCells(x.inspQty, x.output, x.defectQty, x.defectAmt)}
+                    ${inspCells(x.inspQty, x.output, x.defectQty, x.defectAmt, { kind: 'defect', dates: [r.date], line: g.line, item: itemKey(x) })}
                     <td class="l">${esc(x.reason)}</td></tr>`).join('');
                 const st = g.st;
                 const total = `<tr class="sum" style="--t:${g.tint}">
                     <td colspan="4" style="${edge}">${esc(g.name)} 소계</td>
-                    <td class="r">${g.plan ? n0(st.planQty) : '-'}</td><td class="r">${n0(st.output)}</td><td class="r">${g.plan ? pct(st.achieve) : '-'}</td>
+                    <td class="r">${g.plan ? n0(st.planQty) : '-'}</td><td class="r">${n0(st.output)}</td><td class="r">${prodText(st.prodAmt, st.output)}</td><td class="r">${g.plan ? pct(st.achieve) : '-'}</td>
                     <td class="r">${time(st.actualMin)}</td><td class="r">${time(st.stdMin)}</td><td class="r">${pct(st.efficiency)}</td>
                     <td class="r">-</td><td class="r">${mhSum(g.rows) ? n1(mhSum(g.rows)) : '-'}</td>
-                    ${inspCells(st.inspQty, st.output, st.defectQty, st.defectAmt)}<td></td></tr>`;
+                    ${inspCells(st.inspQty, st.output, st.defectQty, st.defectAmt, { kind: 'defect', dates: [r.date], line: g.line })}<td></td></tr>`;
                 return head + rows + total;
             }).join('');
             return `<div class="dr-sec">품목별 실적</div><table><tr>
-                <th>라인·호기</th><th>차종</th><th>품명</th><th>컬러</th><th>계획</th><th>산출</th><th>달성률</th><th>실작업</th><th>표준</th><th>작업효율</th><th>인원</th><th>공수(MH)</th><th>검사</th><th>불량</th><th>손실금액</th><th>사유·비고</th></tr>
+                <th>라인·호기</th><th>차종</th><th>품명</th><th>컬러</th><th>계획</th><th>산출</th><th>생산금액</th><th>달성률</th><th>실작업</th><th>표준</th><th>작업효율</th><th>인원</th><th>공수(MH)</th><th>검사</th><th>불량</th><th>손실금액</th><th>사유·비고</th></tr>
                 ${body}</table>`;
         }
 
@@ -277,8 +292,9 @@
             rows.forEach(x => {
                 if (!x.output && !x.inspQty) return;
                 const key = itemKey(x);
-                const it = map.get(key) || { key, carModel: x.carModel, partName: x.partName, color: x.color, output: 0, inspQty: 0, defectQty: 0, amt: 0, types: new Map() };
+                const it = map.get(key) || { key, carModel: x.carModel, partName: x.partName, color: x.color, output: 0, prod: 0, inspQty: 0, defectQty: 0, amt: 0, types: new Map() };
                 it.output += x.output;
+                it.prod += x.prodAmt;
                 it.inspQty += x.inspQty;
                 it.defectQty += x.defectQty;
                 it.amt += x.defectAmt;
@@ -289,17 +305,18 @@
         }
 
         const sumItems = list => list.reduce((s, x) => {
-            s.output += x.output; s.inspQty += x.inspQty; s.defectQty += x.defectQty; s.amt += x.amt;
+            s.output += x.output; s.prod += x.prod; s.inspQty += x.inspQty; s.defectQty += x.defectQty; s.amt += x.amt;
             return s;
-        }, { output: 0, inspQty: 0, defectQty: 0, amt: 0 });
+        }, { output: 0, prod: 0, inspQty: 0, defectQty: 0, amt: 0 });
 
         const itemCells = x => `<td>${esc(x.carModel)}</td><td class="l">${esc(x.partName)}</td><td>${esc(x.color)}</td>`;
 
         function lossTable(r) {
             const all3 = [];
-            const figures = x => x.inspQty
-                ? `<td class="r">${n0(x.inspQty)}</td><td class="r">${n0(x.defectQty)}</td><td class="r">${pct1(x.defectQty / x.inspQty)}</td><td class="r">${n0(x.amt)}</td>`
-                : '<td class="r">미검사</td><td class="r">-</td><td class="r">-</td><td class="r">-</td>';
+            // 합계 줄의 생산금액은 비운다 — 도장품이 레이저를 거치면 같은 제품이 두 번 더해진다.
+            const figures = (x, noProd, scope) => `<td class="r">${noProd ? '-' : prodText(x.prod, x.output)}</td>` + (x.inspQty
+                ? `<td class="r">${n0(x.inspQty)}</td><td class="r">${n0(x.defectQty)}</td><td class="r">${pct1(x.defectQty / x.inspQty)}</td><td class="r">${link(n0(x.amt), Object.assign({ kind: 'defect', dates: [r.date] }, scope))}</td>`
+                : '<td class="r">미검사</td><td class="r">-</td><td class="r">-</td><td class="r">-</td>');
             const body = LINES.map(g => {
                 const items = itemsOf(r, g.key);
                 if (!items.length) return '';
@@ -307,25 +324,26 @@
                 const edge = `border-left:5px solid ${g.color};`;
                 const rows = items.map(x => {
                     const top = Array.from(x.types).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, qty]) => esc(name) + ' ' + n0(qty)).join(', ');
-                    return `<tr><td style="${edge}white-space:nowrap;">${g.name}</td>${itemCells(x)}${figures(x)}<td class="l">${top || '-'}</td></tr>`;
+                    return `<tr><td style="${edge}white-space:nowrap;">${g.name}</td>${itemCells(x)}${figures(x, false, { line: g.key, item: x.key })}<td class="l">${top || '-'}</td></tr>`;
                 }).join('');
-                return rows + `<tr class="sum" style="--t:${g.tint}"><td colspan="4" style="${edge}">${g.name} 소계</td>${figures(sumItems(items))}<td></td></tr>`;
+                return rows + `<tr class="sum" style="--t:${g.tint}"><td colspan="4" style="${edge}">${g.name} 소계</td>${figures(sumItems(items), false, { line: g.key })}<td></td></tr>`;
             }).join('');
-            const total = body ? `<tr class="sum" style="--t:#eef1f5"><td colspan="4">합계</td>${figures(sumItems(all3))}<td></td></tr>` : '';
-            return `<div class="dr-sec">라인·품목별 불량 · 손실금액</div><table><tr>
-                <th>라인</th><th>차종</th><th>품명</th><th>컬러</th><th>검사</th><th>불량</th><th>불량률</th><th>손실금액</th><th>불량 상위 유형</th></tr>
-                ${body || '<tr><td colspan="9">생산 실적 없음</td></tr>'}${total}</table>`;
+            const total = body ? `<tr class="sum" style="--t:#eef1f5"><td colspan="4">합계</td>${figures(sumItems(all3), true, {})}<td></td></tr>` : '';
+            return `<div class="dr-sec">라인·품목별 생산금액 · 불량 손실금액</div><table><tr>
+                <th>라인</th><th>차종</th><th>품명</th><th>컬러</th><th>생산금액</th><th>검사</th><th>불량</th><th>불량률</th><th>손실금액</th><th>불량 상위 유형</th></tr>
+                ${body || '<tr><td colspan="10">생산 실적 없음</td></tr>'}${total}</table>`;
         }
 
         function recentTable(r) {
             const dates = workDates().filter(d => d <= r.date).slice(-5);
             const days = dates.map(d => (d === r.date ? r : computeFor(d)));
-            // 손실금액 (불량률) — 검사가 덜 끝난 날은 진행률을 함께 적는다.
-            const cell = x => {
+            // 생산금액 / 손실금액 (불량률) — 검사가 덜 끝난 날은 진행률을 함께 적는다.
+            const cell = (x, noProd, scope) => {
                 if (!x || (!x.output && !x.inspQty)) return '<td class="r">-</td>';
-                if (!x.inspQty) return '<td class="r">미검사</td>';
+                const prod = noProd ? '' : `<b>${prodText(x.prod, x.output)}</b> / `;
+                if (!x.inspQty) return `<td class="r">${prod}미검사</td>`;
                 const progress = x.output > x.inspQty ? ` · 검${Math.round(x.inspQty / x.output * 100)}%` : '';
-                return `<td class="r">${n0(x.amt)} <span class="dr-note">(${pct1(x.defectQty / x.inspQty)}${progress})</span></td>`;
+                return `<td class="r">${prod}${link(n0(x.amt), Object.assign({ kind: 'defect', dates }, scope))} <span class="dr-note">(${pct1(x.defectQty / x.inspQty)}${progress})</span></td>`;
             };
             const everyDay = days.map(() => []);
             const body = LINES.map(g => {
@@ -341,11 +359,11 @@
                     const hits = perDay.map(list => list.find(x => x.key === item.key));
                     return { item, hits, sum: sumItems(hits.filter(Boolean)) };
                 }).sort((a, b) => b.sum.amt - a.sum.amt).map(({ item, hits, sum }) =>
-                    `<tr><td style="${edge}white-space:nowrap;">${g.name}</td>${itemCells(item)}${hits.map(cell).join('')}${cell(sum)}</tr>`).join('');
-                return rows + `<tr class="sum" style="--t:${g.tint}"><td colspan="4" style="${edge}">${g.name} 소계</td>${perDay.map(l => cell(sumItems(l))).join('')}${cell(sumItems(perDay.flat()))}</tr>`;
+                    `<tr><td style="${edge}white-space:nowrap;">${g.name}</td>${itemCells(item)}${hits.map((x, i) => cell(x, false, { dates: [dates[i]], line: g.key, item: item.key })).join('')}${cell(sum, false, { line: g.key, item: item.key })}</tr>`).join('');
+                return rows + `<tr class="sum" style="--t:${g.tint}"><td colspan="4" style="${edge}">${g.name} 소계</td>${perDay.map((l, i) => cell(sumItems(l), false, { dates: [dates[i]], line: g.key })).join('')}${cell(sumItems(perDay.flat()), false, { line: g.key })}</tr>`;
             }).join('');
-            const total = body ? `<tr class="sum" style="--t:#eef1f5"><td colspan="4">합계</td>${everyDay.map(l => cell(sumItems(l))).join('')}${cell(sumItems(everyDay.flat()))}</tr>` : '';
-            return `<div class="dr-sec">최근 5일 생산분 — 라인·품목별 손실금액 <span class="dr-note">손실금액 (불량률 · 검사 진행) · 현재 기준</span></div><table><tr>
+            const total = body ? `<tr class="sum" style="--t:#eef1f5"><td colspan="4">합계</td>${everyDay.map((l, i) => cell(sumItems(l), true, { dates: [dates[i]] })).join('')}${cell(sumItems(everyDay.flat()), true, {})}</tr>` : '';
+            return `<div class="dr-sec">최근 5일 생산분 — 라인·품목별 생산·손실금액 <span class="dr-note">생산금액 / 손실금액 (불량률 · 검사 진행) · 합계 줄은 손실금액만 · 현재 기준</span></div><table><tr>
                 <th>라인</th><th>차종</th><th>품명</th><th>컬러</th>${dates.map(d => `<th>${esc(d.slice(5))}</th>`).join('')}<th>5일 합계</th></tr>
                 ${body || `<tr><td colspan="${dates.length + 5}">생산 실적 없음</td></tr>`}${total}</table>`;
         }
@@ -371,18 +389,126 @@
                 <div class="dr-head"><div><h2>일일 생산 보고서</h2>생산일 <b>${esc(dateLabel(r.date))}</b> · 작성 ${esc(UIUtils.today())}</div>
                     <table class="dr-sign"><tr><th>작성</th><th>검토</th><th>승인</th></tr><tr><td></td><td></td><td></td></tr></table></div>
                 <div class="dr-kpis">
-                    ${kpiBox('도장 A라인', s['도장-A'], p.paintA, mp && mp.paintA, true, isIdle(r, '도장-A'))}
-                    ${kpiBox('도장 B라인', s['도장-B'], p.paintB, mp && mp.paintB, true, isIdle(r, '도장-B'))}
-                    ${kpiBox('레이저', r.laser.stat, p.laser, mp && mp.laser, false)}
+                    ${kpiBox('도장 A라인', s['도장-A'], p.paintA, mp && mp.paintA, true, isIdle(r, '도장-A'), '도장-A')}
+                    ${kpiBox('도장 B라인', s['도장-B'], p.paintB, mp && mp.paintB, true, isIdle(r, '도장-B'), '도장-B')}
+                    ${kpiBox('레이저', r.laser.stat, p.laser, mp && mp.laser, false, false, '레이저')}
                 </div>
                 <div class="dr-sec">인원 · 공수</div>${manpowerTable(r)}
                 ${timeline(r)}
                 ${detailTable(r)}
                 ${bottom(r)}
-                <div class="dr-note">작업효율 = 표준시간 ÷ 실작업시간(식사 제외). 불량은 생산일 기준이며 출하검사는 제외. 손실금액은 제조가격 기준.
+                <div class="dr-note">작업효율 = 표준시간 ÷ 실작업시간(식사 제외). 불량은 생산일 기준이며 출하검사는 제외. 생산금액은 산출×판매가(라인별 합산, 라인 간 합계는 내지 않음), 손실금액은 제조가격 기준.
                     레이저 종료시각: 직접 입력 ${src.manual}건 · 완료 버튼 ${src.button}건 · 자동값(미확인) ${src.auto}건${r.laser.inProgress ? ' · 작업중(제외) ' + r.laser.inProgress + '건' : ''}.
                     표준을 못 구해 효율에서 뺀 작업 ${s['도장-A'].noStdCount + s['도장-B'].noStdCount + r.laser.stat.noStdCount}건.</div>
             </div>`;
+        }
+
+        /* ── 손실금액 상세 (산출 방법) ───────────────────── */
+        function detailRows(scope) {
+            const out = [];
+            scope.dates.forEach(date => {
+                const r = computeFor(date);
+                LINES.forEach(g => {
+                    if (scope.line && scope.line !== g.key) return;
+                    const rows = g.key === '레이저' ? r.laser.rows : r.paint.rows.filter(x => x.process === g.key);
+                    rows.forEach(x => {
+                        if (!x.basis || (scope.item && itemKey(x) !== scope.item)) return;
+                        if (scope.kind === 'loss' ? !x.basis.lossQty : !x.inspQty) return;
+                        out.push({ date, line: g.key === '레이저' ? '레이저 ' + (x.process === '-' ? '호기 미지정' : x.process) : g.name, x });
+                    });
+                });
+            });
+            return out;
+        }
+
+        function detailSheet(scope) {
+            const defect = scope.kind !== 'loss';
+            const title = defect ? '불량 손실금액' : '공정 LOSS 손실금액';
+            const list = detailRows(scope);
+            const qtyOf = x => (defect ? x.defectQty : x.basis.lossQty);
+            const amtOf = x => (defect ? x.defectAmt : x.basis.lossAmt);
+            const qty = list.reduce((s, { x }) => s + qtyOf(x), 0);
+            const amt = list.reduce((s, { x }) => s + amtOf(x), 0);
+            const unpriced = list.reduce((s, { x }) => s + (x.basis.price > 0 ? 0 : qtyOf(x)), 0);
+            const prices = Array.from(new Set(list.filter(({ x }) => qtyOf(x) > 0 && x.basis.price > 0).map(({ x }) => x.basis.price)));
+            const span = scope.dates.length > 1 ? dateLabel(scope.dates[0]) + ' ~ ' + dateLabel(scope.dates[scope.dates.length - 1]) : dateLabel(scope.dates[0]);
+            const first = scope.item && list[0] ? list[0].x : null;
+            const target = [scope.line ? LINES.find(g => g.key === scope.line).name : '전체 라인',
+                first ? [first.carModel, first.partName, first.color].filter(Boolean).join(' ') : '전체 품목'].join(' · ');
+            const formula = !list.length ? '해당하는 기록이 없습니다.'
+                : prices.length === 1 && !unpriced
+                    ? `${defect ? '불량 수량' : '공정 LOSS 수량'} ${n0(qty)}개 × 제조가격 ${n0(prices[0])}원 = ${n0(amt)}원`
+                    : `작업별 (${defect ? '불량 수량' : '공정 LOSS 수량'} × 제조가격)의 합 = ${n0(amt)}원 · 수량 합계 ${n0(qty)}개`;
+            const how = (defect ? [
+                '손실금액 = 불량 수량 × 제조가격 (작업 기록마다 계산해서 더합니다)',
+                '도장 불량 수량 = 그 작업에 연결된 도장 검사 기록의 불량 수량 합',
+                '레이저 불량 수량 = 그 작업일지에 연결된 레이저 검사 기록의 불량 수량 합',
+                '생산일 기준입니다. 검사를 다음 날 해도 생산한 날의 손실로 잡으므로, 검사가 진행되면 금액이 늘 수 있습니다. 출하검사 불량은 넣지 않습니다.'
+            ] : [
+                '손실금액 = 공정 LOSS 수량 × 제조가격',
+                '도장 공정 LOSS = 투입 수량 − 산출 수량',
+                '레이저 공정 LOSS = 작업일지의 QC 초물 + 중물 + 종물 LOSS'
+            ]).concat([
+                '제조가격 = 제품 정보의 제조가격. 차종·품명·컬러가 같은 제품을 쓰고, 같은 컬러가 없으면 같은 차종·품명의 다른 컬러 제품 가격을 씁니다(표에 표시).',
+                '제조가격이 없는 수량은 금액에서 빠집니다.'
+            ]);
+            const priceCell = x => {
+                if (!x.basis.priceFound) return '제품 미등록';
+                if (!(x.basis.price > 0)) return '미등록';
+                const other = x.basis.priceColor !== String(x.color || '');
+                return n0(x.basis.price) + (other ? `<div class="dr-note">${esc(x.basis.priceColor || '컬러 없음')} 제품 가격</div>` : '');
+            };
+            const qtyCells = x => (defect
+                ? `<td class="r">${n0(x.output)}</td><td class="r">${n0(x.inspQty)}</td><td class="r">${n0(x.defectQty)}</td>`
+                : `<td class="r">${n0(x.basis.inputQty)}</td><td class="r">${n0(x.output)}</td><td class="r">${n0(x.basis.lossQty)}</td>`);
+            const source = x => {
+                if (!defect) return x.basis.qcLoss ? `QC 초 ${n0(x.basis.qcLoss[0])} · 중 ${n0(x.basis.qcLoss[1])} · 종 ${n0(x.basis.qcLoss[2])}` : `투입 ${n0(x.basis.inputQty)} − 산출 ${n0(x.output)}`;
+                const insp = x.basis.inspections.map(i => `${esc(i.date ? i.date.slice(5) : '')} 검사 ${n0(i.inspQty)} / 불량 ${n0(i.defectQty)}`).join('<br>');
+                const types = (x.defects || []).filter(d => d.qty > 0).map(d => esc(d.name) + ' ' + n0(d.qty)).join(', ');
+                return insp + (types ? `<div class="dr-note">유형: ${types}</div>` : '');
+            };
+            const rows = list.map(({ date, line, x }) => `<tr><td>${esc(date.slice(5))}</td><td>${esc(line)}</td>${itemCells(x)}
+                <td style="white-space:nowrap;">${esc(x.basis.startTime)}~${esc(x.basis.endTime)}</td>${qtyCells(x)}
+                <td class="r">${priceCell(x)}</td><td class="r"><b>${n0(amtOf(x))}</b></td><td class="l">${source(x)}</td></tr>`).join('');
+            const heads = defect ? ['산출', '검사', '불량'] : ['투입', '산출', '공정 LOSS'];
+            return `<div class="dr-sheet">
+                <div class="dr-head"><div><h2>${title} 산출 상세</h2>생산일 <b>${esc(span)}</b> · ${esc(target)}</div></div>
+                <div class="dr-formula">${formula}${unpriced ? ` <span class="dr-note">(제조가격 미등록 ${n0(unpriced)}개 제외)</span>` : ''}</div>
+                <div class="dr-sec">산출 방법</div><ul class="dr-how">${how.map(t => `<li>${t}</li>`).join('')}</ul>
+                <div class="dr-sec">작업별 계산 근거</div><table><tr><th>생산일</th><th>라인</th><th>차종</th><th>품명</th><th>컬러</th><th>작업시간</th>
+                ${heads.map(h => `<th>${h}</th>`).join('')}<th>제조가격</th><th>손실금액</th><th>${defect ? '검사 기록' : '수량 근거'}</th></tr>
+                ${rows || '<tr><td colspan="12">해당하는 기록이 없습니다.</td></tr>'}
+                ${rows ? `<tr class="sum" style="--t:#eef1f5"><td colspan="8">합계</td><td class="r">${n0(qty)}</td><td></td><td class="r">${n0(amt)}</td><td></td></tr>` : ''}</table>
+            </div>`;
+        }
+
+        function detailPage(scope) {
+            return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+                    <button class="btn btn-outline btn-sm" onclick="DailyReportModule.closeLoss()">← 보고서로</button>
+                    <span style="flex:1;"></span>
+                    <button class="btn btn-primary" onclick="DailyReportModule.printLoss()">A3 인쇄</button>
+                </div>
+                <div style="overflow:auto;"><style>${CSS}</style>${detailSheet(scope)}</div>`;
+        }
+
+        function openLoss(index) {
+            if (!_links[index]) return;
+            _detail = _links[index];
+            paint();
+            _container.scrollIntoView();
+        }
+
+        function closeLoss() { _detail = null; paint(); }
+
+        function printLoss() {
+            if (!_detail) return;
+            const win = window.open('', '_blank');
+            if (!win) { UIUtils.toast('팝업이 차단되어 인쇄 창을 열 수 없습니다.', 'warning'); return; }
+            win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>손실금액 산출 상세</title>
+                <style>@page{size:A3 landscape;margin:8mm;}body{margin:0;font-family:'Malgun Gothic',sans-serif;}${CSS}
+                .dr-sheet{min-width:0;padding:0;}</style></head><body>${detailSheet(_detail)}
+                <script>window.onload=function(){setTimeout(function(){window.print();},300);};<\/script></body></html>`);
+            win.document.close();
         }
 
         function print() {
@@ -391,13 +517,13 @@
             // A3 가로(420×297mm, 여백 8mm) 한 장에 들어가도록 넘치면 비율로 줄인다.
             win.document.write(`<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>일일 생산 보고서 ${esc(_date)}</title>
                 <style>@page{size:A3 landscape;margin:8mm;}body{margin:0;font-family:'Malgun Gothic',sans-serif;}${CSS}
-                .dr-sheet{width:404mm;min-width:0;padding:0;box-sizing:border-box;}</style></head><body>${buildSheet(computeFor(_date))}
-                <script>window.onload=function(){var s=document.querySelector('.dr-sheet');var max=279*96/25.4;
+                .dr-sheet{width:404mm;min-width:0;padding:0;box-sizing:border-box;}.dr-link{color:inherit;text-decoration:none;}</style></head><body>${buildSheet(computeFor(_date))}
+                <script>window.onload=function(){var s=document.querySelector('.dr-sheet');var max=270*96/25.4;
                 if(s.scrollHeight>max){s.style.zoom=(max/s.scrollHeight).toFixed(3);}setTimeout(function(){window.print();},300);};<\/script></body></html>`);
             win.document.close();
         }
 
-        return { render, setDate, move, print, computeFor };
+        return { render, setDate, move, print, computeFor, openLoss, closeLoss, printLoss };
     })();
 
     /* ════════════════ 인원·공수 일지 ════════════════ */

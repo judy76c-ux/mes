@@ -18159,6 +18159,7 @@ const PaintingInspectionModule = (function() {
     function getWorkInspectionSummary(work) {
         return _listWorkInspections(work).map(function (r) {
             return {
+                date: r.date || '',
                 inspQty: _inspInspectionQty(r),
                 defectQty: _inspDefectTotal(r),
                 defects: (r.defects || []).map(function (d) {

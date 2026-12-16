@@ -16,14 +16,14 @@ var DailyReportCalc = (function () {
     const BUTTON_LATE_LIMIT_MIN = 120;
 
     const MP_GROUPS = [
-        { key: 'paintA', label: '도장 A 라인', area: 'paint' },
-        { key: 'paintB', label: '도장 B 라인', area: 'paint' },
-        { key: 'mix', label: '도장 배합', area: 'paint' },
-        { key: 'operator', label: '도장 오퍼레이터', area: 'paint' },
-        { key: 'paintInsp', label: '도장 검사', area: 'paint' },
-        { key: 'laserWork', label: '레이저 작업', area: 'laser' },
-        { key: 'laserInsp', label: '레이저 검사', area: 'laser' },
-        { key: 'etc', label: '기타 간접', area: 'etc' }
+        { key: 'paintA',      label: '도장 A 라인 작업', shortLabel: '도장 라인 작업', area: 'paint', line: 'A' },
+        { key: 'paintAOpMix', label: '도장 A 운전/배합',  shortLabel: '운전/배합',      area: 'paint', line: 'A' },
+        { key: 'paintAInsp',  label: '도장 A 검사자',     shortLabel: '검사자',         area: 'paint', line: 'A' },
+        { key: 'paintB',      label: '도장 B 라인 작업', shortLabel: '도장 라인 작업', area: 'paint', line: 'B' },
+        { key: 'paintBOpMix', label: '도장 B 운전/배합',  shortLabel: '운전/배합',      area: 'paint', line: 'B' },
+        { key: 'paintBInsp',  label: '도장 B 검사자',     shortLabel: '검사자',         area: 'paint', line: 'B' },
+        { key: 'laserWork',   label: '레이저 전체',       shortLabel: '전체 인원',      area: 'laser' },
+        { key: 'etc',         label: '기타 간접',         shortLabel: '기타 간접',      area: 'etc' }
     ];
 
     const num = v => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0;
@@ -105,15 +105,41 @@ var DailyReportCalc = (function () {
             });
         });
         const sum = keys => groups.filter(g => keys.includes(g.key)).reduce((s, g) => s + g.mh, 0);
+        const legacyRow = k => rows[k] || {};
+        const legacyPeopleCount = k => (Array.isArray(legacyRow(k).people) ? legacyRow(k).people.length : num(legacyRow(k).regular));
+        const legacyOtCount = k => {
+            const r = legacyRow(k);
+            return Array.isArray(r.people) ? r.people.filter(p => num(p.ot) > 0).length : (r.ot || []).reduce((s, o) => s + num(o.count), 0);
+        };
+        const legacyOtHours = k => {
+            const r = legacyRow(k);
+            return Array.isArray(r.people) ? r.people.reduce((s, p) => s + num(p.ot), 0) : (r.ot || []).reduce((s, o) => s + num(o.count) * num(o.hours), 0);
+        };
+        const paintCommonKeys = ['mix', 'operator', 'paintInsp'];
+        const paintCommon = paintCommonKeys.reduce((s, k) => s + manHours(legacyRow(k)), 0);
+        const paintCommonPeople = paintCommonKeys.reduce((s, k) => s + legacyPeopleCount(k), 0);
+        const legacyLaserInsp = manHours(legacyRow('laserInsp'));
+        const legacyLaserPeople = legacyPeopleCount('laserInsp');
+        const paintA = sum(['paintA', 'paintAOpMix', 'paintAInsp']);
+        const paintB = sum(['paintB', 'paintBOpMix', 'paintBInsp']);
+        const laser = sum(['laserWork']) + legacyLaserInsp;
+        const etc = sum(['etc']);
+        const legacyOtSum = paintCommonKeys.concat(['laserInsp']).reduce((s, k) => s + legacyOtHours(k), 0);
+        const legacyOtCnt = paintCommonKeys.concat(['laserInsp']).reduce((s, k) => s + legacyOtCount(k), 0);
         return {
             groups,
-            paintA: sum(['paintA']),
-            paintB: sum(['paintB']),
-            paintCommon: sum(['mix', 'operator', 'paintInsp']),
-            paint: sum(['paintA', 'paintB', 'mix', 'operator', 'paintInsp']),
-            laser: sum(['laserWork', 'laserInsp']),
-            etc: sum(['etc']),
-            total: groups.reduce((s, g) => s + g.mh, 0)
+            paintA,
+            paintB,
+            paintCommon,
+            paintCommonPeople,
+            paint: paintA + paintB + paintCommon,
+            laser,
+            laserExtraPeople: legacyLaserPeople,
+            etc,
+            legacyOtHours: legacyOtSum,
+            legacyOtCount: legacyOtCnt,
+            totalPeople: groups.reduce((s, g) => s + g.regular, 0) + paintCommonPeople + legacyLaserPeople,
+            total: paintA + paintB + paintCommon + laser + etc
         };
     }
 
@@ -130,7 +156,7 @@ var DailyReportCalc = (function () {
         return {
             output: 0, planQty: 0, plannedOutput: 0, unplannedOutput: 0,
             stdMin: 0, actualMin: 0, noStdCount: 0,
-            inspBase: 0, inspQty: 0, defectQty: 0, defectAmt: 0,
+            inspBase: 0, inspQty: 0, defectQty: 0, defectAmt: 0, prodAmt: 0, noSaleQty: 0,
             lossQty: 0, lossAmt: 0, unpricedQty: 0, workMH: 0
         };
     }
@@ -152,6 +178,25 @@ var DailyReportCalc = (function () {
         if (price > 0) return qty * price;
         st.unpricedQty += qty;
         return 0;
+    }
+
+    /** 생산금액 = 산출 × 판매가. 판매가가 없으면 noSaleQty 에 수량을 쌓는다. */
+    function _prodAmount(st, product, qty) {
+        if (!(qty > 0)) return 0;
+        const price = num(product && product.salePrice);
+        if (!(price > 0)) { st.noSaleQty += qty; return 0; }
+        st.prodAmt += qty * price;
+        return qty * price;
+    }
+
+    /** 손실금액 산출 근거 — 어느 제품의 제조가격을 썼는지까지 남긴다. */
+    function _basis(st, product, work) {
+        return {
+            price: num(product && product.manufacturePrice),
+            priceColor: product ? String(product.color || '') : '',
+            priceFound: !!product,
+            startTime: work.startTime || '', endTime: work.endTime || ''
+        };
     }
 
     function _addDefects(defectMap, process, list, product) {
@@ -233,6 +278,7 @@ var DailyReportCalc = (function () {
             const stdMin = Number(m.stdMin) || 0;
 
             st.output += output;
+            const prodAmt = _prodAmount(st, product, output);
             if (info) st.plannedOutput += output; else st.unplannedOutput += output;
             timeline[line].actual.push(..._labeled(iv, itemLabel(w)));
             if (stdMin > 0 && actualMin > 0) { st.stdMin += stdMin; st.actualMin += actualMin; }
@@ -258,6 +304,10 @@ var DailyReportCalc = (function () {
             st.lossQty += lossQty;
             st.lossAmt += _amount(st, product, lossQty);
             _addDefects(defectMap, line, defects, product);
+            const basis = Object.assign(_basis(st, product, w), {
+                inputQty, lossQty, lossAmt: lossQty * num(product && product.manufacturePrice),
+                inspections: inspections.map(r => ({ date: day(r.date), inspQty: num(r.inspQty), defectQty: num(r.defectQty) }))
+            });
 
             const firstOfPlan = info && !countedPlan.has(key);
             if (firstOfPlan) countedPlan.add(key);
@@ -266,7 +316,7 @@ var DailyReportCalc = (function () {
                 planQty: firstOfPlan ? num(info.planQty) : null,
                 output, achieve: null, workers, mh: itemMH,
                 actualMin, stdMin, efficiency: actualMin > 0 && stdMin > 0 ? stdMin / actualMin : null,
-                inspQty, defectQty, defectAmt: amt, defects,
+                inspQty, defectQty, defectAmt: amt, defects, prodAmt, basis,
                 reason: [
                     w.planReason, w.planReasonDetail, w.qtyDiffReason, w.qtyDiffDetail, w.note,
                     info ? '' : '계획 외'
@@ -287,7 +337,7 @@ var DailyReportCalc = (function () {
             rows.push({
                 process: normLine(p.line), carModel: p.carModel, partName: p.partName, color: p.color,
                 planQty: num(p.planQty), output: 0, achieve: 0, workers: 0, mh: 0,
-                actualMin: 0, stdMin: 0, efficiency: null, inspQty: 0, defectQty: 0, defectAmt: 0,
+                actualMin: 0, stdMin: 0, efficiency: null, inspQty: 0, defectQty: 0, defectAmt: 0, prodAmt: 0,
                 reason: '실적 없음'
             });
         });
@@ -382,6 +432,7 @@ var DailyReportCalc = (function () {
             });
             const amt = _amount(stat, product, defectQty);
             stat.output += output;
+            const prodAmt = _prodAmount(stat, product, output);
             stat.inspBase += output;
             stat.inspQty += inspQty;
             stat.defectQty += defectQty;
@@ -389,11 +440,17 @@ var DailyReportCalc = (function () {
             stat.lossQty += qcLoss;
             stat.lossAmt += _amount(stat, product, qcLoss);
             _addDefects(defectMap, '레이저', defects, product);
+            const basis = Object.assign(_basis(stat, product, w), {
+                inputQty: qty, lossQty: qcLoss, lossAmt: qcLoss * num(product && product.manufacturePrice),
+                qcLoss: [num(w.qcFirstLoss), num(w.qcMiddleLoss), num(w.qcLastLoss)],
+                inspections: (input.laserInspections || []).filter(r => r && r.workLogId === w.id)
+                    .map(r => ({ date: day(r.date), inspQty: num(r.inspQty), defectQty: num(r.failQty) }))
+            });
 
             const row = {
                 process: machine, carModel: w.carModel, partName: w.partName, color: w.color,
                 planQty: null, output, achieve: null, workers: 0, mh: 0,
-                actualMin: 0, stdMin, efficiency: null, inspQty, defectQty, defectAmt: amt, defects,
+                actualMin: 0, stdMin, efficiency: null, inspQty, defectQty, defectAmt: amt, defects, prodAmt, basis,
                 reason: [w.overtimeReason, end.source === 'auto' ? '종료시각 미확인' : ''].filter(Boolean).join(' / ')
             };
             rows.push(row);
