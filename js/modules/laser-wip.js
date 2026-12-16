@@ -327,6 +327,7 @@ var LaserWipModule = (function() {
                 </label>
                 <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">선택한 담당자는 저장되어 다음에도 미리 선택됩니다.</div>
                 <div id="${prefix}NotifyUserWrap" style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;">
+                    ${typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user') : ''}
                     ${checks}
                 </div>
             </div>`;

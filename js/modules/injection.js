@@ -888,12 +888,12 @@ var InjectionIncomingModule = (function() {
             '<button type="button" class="btn btn-outline btn-sm" onclick="InjectionIncomingModule._toggleInjDateChangeNotifyUsers()">전체 선택</button>' +
             '</div>' +
             '<div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:6px;">체크한 담당자에게만 쪽지가 발송됩니다. 선택은 저장되어 다음에도 미리 선택됩니다.</div>' +
-            '<div style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + roleBlocks + '</div>' +
+            '<div style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml('injDateChangeNotifyUser') : '') + roleBlocks + '</div>' +
             '</div>';
     }
 
     function _toggleInjDateChangeNotifyUsers() {
-        const checks = Array.from(document.querySelectorAll('.injDateChangeNotifyUser'));
+        const checks = Array.from(document.querySelectorAll('.injDateChangeNotifyUser:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = checks.some(function(c) { return !c.checked; });
         checks.forEach(function(c) { c.checked = shouldCheck; });

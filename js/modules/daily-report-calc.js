@@ -266,7 +266,7 @@ var DailyReportCalc = (function () {
                 planQty: firstOfPlan ? num(info.planQty) : null,
                 output, achieve: null, workers, mh: itemMH,
                 actualMin, stdMin, efficiency: actualMin > 0 && stdMin > 0 ? stdMin / actualMin : null,
-                inspQty, defectQty, defectAmt: amt,
+                inspQty, defectQty, defectAmt: amt, defects,
                 reason: [
                     w.planReason, w.planReasonDetail, w.qtyDiffReason, w.qtyDiffDetail, w.note,
                     info ? '' : '계획 외'
@@ -393,7 +393,7 @@ var DailyReportCalc = (function () {
             const row = {
                 process: machine, carModel: w.carModel, partName: w.partName, color: w.color,
                 planQty: null, output, achieve: null, workers: 0, mh: 0,
-                actualMin: 0, stdMin, efficiency: null, inspQty, defectQty, defectAmt: amt,
+                actualMin: 0, stdMin, efficiency: null, inspQty, defectQty, defectAmt: amt, defects,
                 reason: [w.overtimeReason, end.source === 'auto' ? '종료시각 미확인' : ''].filter(Boolean).join(' / ')
             };
             rows.push(row);

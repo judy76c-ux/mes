@@ -21,6 +21,8 @@ const AuthModule = (function () {
     const INCOMING_INSP_NOTIFY_KEY = 'incoming_insp_notify_recipients_v1';
     const INCOMING_INSP_NOTIFY_INTERVAL_KEY = 'incoming_insp_notify_interval_v1';
     const KIND_NOTIFY_SENT_KEY = 'unentered_work_notify_sent_v1';
+    // 알림 수신자 목록에 섞어 저장하는 특수 ID — 사용자가 아니라 Slack 채널(전체)을 뜻한다.
+    const SLACK_CHANNEL_ID = '__slack_channel__';
     let _usersCache = null;
     let _permissionsCache = null;
     let _messagesCache = null;
@@ -1101,17 +1103,15 @@ const AuthModule = (function () {
             groups[key].messages.push(msg);
             (msg.recipients || []).forEach(function(rec) { groups[key].recipients.push(rec); });
         });
-        Object.keys(groups).forEach(function(key) {
-            const g = groups[key];
-            const aud = _slackAudienceOf(g.recipients);
+        const send = function(g, audience, audienceLabel, recipientsLabel, targets) {
             ApiClient.sendSlackNotify({
-                audience: aud.audience,
-                audienceLabel: aud.audienceLabel,
+                audience: audience,
+                audienceLabel: audienceLabel,
                 title: g.title,
                 body: g.body,
                 senderName: g.senderName,
-                recipientsLabel: _formatSlackRecipientLabel(g.recipients),
-                targets: _slackTargetsForMessages(g.messages)
+                recipientsLabel: recipientsLabel,
+                targets: targets
             }).then(function(result) {
                 if (result && result.failed && result.failed.length) {
                     console.warn('[AuthModule] Slack DM 실패:', result.failed);
@@ -1124,6 +1124,18 @@ const AuthModule = (function () {
             }).catch(function(e) {
                 console.warn('[AuthModule] Slack 알림 실패:', e);
             });
+        };
+        Object.keys(groups).forEach(function(key) {
+            const g = groups[key];
+            const toChannel = g.recipients.some(function(r) { return r && r.type === 'channel'; });
+            const people = g.recipients.filter(function(r) { return r && r.type !== 'channel'; });
+            const aud = _slackAudienceOf(people);
+            // 채널(전체) 지정 또는 전체 공지는 채널에 1건
+            if (toChannel || aud.audience === 'all') send(g, 'all', '', '전체 사용자', []);
+            // 함께 지정한 역할·사용자에게는 DM
+            if (aud.audience !== 'all' && people.length) {
+                send(g, aud.audience, aud.audienceLabel, _formatSlackRecipientLabel(people), _slackTargetsForMessages(g.messages));
+            }
         });
     }
     async function saveRoles(newRoles) {
@@ -1876,7 +1888,7 @@ const AuthModule = (function () {
     }
 
     async function saveProdNotifyRecipients(ids) {
-        _prodNotifyIds = [...new Set((Array.isArray(ids) ? ids : [])
+        _prodNotifyIds = [...new Set((Array.isArray(ids) ? ids : []).filter(function (v) { return v !== SLACK_CHANNEL_ID; })
             .map(function (id) { return String(id || '').trim(); })
             .filter(Boolean))];
         _prodNotifyLoaded = true;
@@ -2299,12 +2311,21 @@ const AuthModule = (function () {
     function toggleIncomingInspNotifyUsers(checkboxClass, forceCheck) {
         const cls = String(checkboxClass || '').trim();
         if (!cls) return;
-        const checks = Array.from(document.querySelectorAll('.' + cls));
+        const checks = Array.from(document.querySelectorAll('.' + cls + ':not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
             : checks.some(function (check) { return !check.checked; });
         checks.forEach(function (check) { check.checked = shouldCheck; });
+    }
+
+    /* 알림 대상 선택 목록에 넣는 「Slack 채널(전체)」 항목. cls는 그 화면의 수신자 체크박스 클래스라서
+       선택값이 수신자 ID와 함께 수집된다. 「전체 선택」류는 [data-slack-channel]을 빼고 골라야 한다. */
+    function slackChannelOptionHtml(cls, checked) {
+        return '<label style="grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid rgba(74,21,75,0.35);border-radius:8px;background:#fff;cursor:pointer;">' +
+            '<input type="checkbox" data-slack-channel="1" class="' + _esc(cls) + '" value="' + SLACK_CHANNEL_ID + '"' + (checked ? ' checked' : '') +
+            ' style="width:14px;height:14px;flex:0 0 auto;accent-color:#4A154B;">' +
+            '<span style="font-size:0.8rem;font-weight:700;color:var(--text-primary);white-space:nowrap;">Slack 채널(전체)</span></label>';
     }
 
     function incomingInspNotifyAdminButtonHtml(kind, opts) {
@@ -2374,8 +2395,14 @@ const AuthModule = (function () {
         const recHint = _incomingInspKindSupportsInterval(kind)
             ? '체크한 사용자만 알림을 받습니다. 지정하지 않으면 보내지 않습니다. 반복은 Chat ID가 있는 수신자 텔레그램으로만 갑니다.'
             : '체크한 사용자만 쪽지를 받습니다. 지정하지 않으면 알림을 보내지 않습니다.';
+        const channelRow = '<label style="display:flex;align-items:center;gap:8px;padding:7px 9px;margin-bottom:12px;border:1px solid rgba(74,21,75,0.35);border-radius:8px;background:#fff;cursor:pointer;">' +
+            '<input type="checkbox" data-slack-channel="1" class="' + _esc(cls) + '" value="' + SLACK_CHANNEL_ID + '"' + (saved.has(SLACK_CHANNEL_ID) ? ' checked' : '') +
+            ' style="width:15px;height:15px;flex:0 0 auto;accent-color:#4A154B;">' +
+            '<span style="font-size:0.82rem;font-weight:700;white-space:nowrap;">Slack 채널(전체)</span>' +
+            '<span style="font-size:0.72rem;color:var(--text-muted);">채널에 1건 게시 (반복 알림은 제외)</span></label>';
         const inner = '<div style="font-size:0.8rem;font-weight:700;color:#dc2626;margin-bottom:8px;">' + _esc(_incomingInspKindLabel(kind)) + ' 알림 수신자</div>' +
             '<div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:10px;">' + recHint + '</div>' +
+            channelRow +
             '<div style="display:flex;flex-direction:column;gap:12px;max-height:240px;overflow:auto;">' + blocks + extra + '</div>';
         if (opts.alwaysExpanded) {
             return '<div style="border:1px solid rgba(220,38,38,0.25);border-radius:8px;background:#fff7f7;padding:10px 12px;">' + inner + '</div>';
@@ -2430,9 +2457,11 @@ const AuthModule = (function () {
             intervalNote = ' · 주기 ' + incomingInspNotifyIntervalLabel(interval);
         }
         UIUtils.closeModal();
+        const peopleCount = ids.filter(function (id) { return id !== SLACK_CHANNEL_ID; }).length;
         UIUtils.toast(
             ids.length
-                ? ('수신자 ' + ids.length + '명을 저장했습니다.' + intervalNote)
+                ? ([peopleCount ? '수신자 ' + peopleCount + '명' : '', peopleCount < ids.length ? 'Slack 채널' : '']
+                    .filter(Boolean).join(' · ') + '을(를) 저장했습니다.' + intervalNote)
                 : '수신자를 비웠습니다. 등록 알림을 보내지 않습니다.',
             'success'
         );
@@ -2627,6 +2656,9 @@ const AuthModule = (function () {
         }
         const users = _getUsers().filter(user => user.active !== false);
         const recipients = ids.map(targetId => {
+            if (targetId === SLACK_CHANNEL_ID) {
+                return { type: 'channel', id: SLACK_CHANNEL_ID, label: 'Slack 채널(전체)' };
+            }
             const user = users.find(row =>
                 String(row.id) === String(targetId) ||
                 String(row.username) === String(targetId)
@@ -2911,6 +2943,8 @@ const AuthModule = (function () {
         shouldPrecheckProdNotify,
         ensureIncomingInspNotifyRecipients,
         getIncomingInspNotifyRecipientIds,
+        SLACK_CHANNEL_ID,
+        slackChannelOptionHtml,
         saveIncomingInspNotifyRecipients,
         ensureIncomingInspNotifyInterval,
         getIncomingInspNotifyInterval,

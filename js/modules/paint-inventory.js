@@ -2243,9 +2243,14 @@ const PaintInventoryModule = (function() {
             const toApprover = AuthModule.sendInternalMessage(Object.assign({}, base, {
                 targetType: 'role', targetIds: [CONCESSION_APPROVER_ROLE]
             }));
-            const toQuality = AuthModule.sendInternalMessage(Object.assign({}, base, ids.length
+            const people = ids.filter(id => id !== AuthModule.SLACK_CHANNEL_ID);
+            const toQuality = AuthModule.sendInternalMessage(Object.assign({}, base, people.length
                 ? { targetType: 'user', targetIds: ids }
                 : { targetType: 'role', targetIds: ['quality_manager'] }));
+            // 채널만 지정한 경우: 품질 관리자 역할에 보내고 채널에도 게시
+            if (!people.length && ids.length) {
+                AuthModule.sendInternalMessage(Object.assign({}, base, { targetType: 'user', targetIds: ids }));
+            }
             return !!(toApprover || toQuality);
         } catch (e) {
             console.warn('[PaintInventory] 특채 승인 요청 통보 실패:', e);
@@ -2314,19 +2319,21 @@ const PaintInventoryModule = (function() {
         const hasAuth = typeof AuthModule !== 'undefined';
         const ids = hasAuth && AuthModule.getIncomingInspNotifyRecipientIds
             ? AuthModule.getIncomingInspNotifyRecipientIds(kind) : [];
+        const people = ids.filter(id => id !== AuthModule.SLACK_CHANNEL_ID);
+        const channelText = people.length < ids.length ? ' Slack 채널에도 게시됩니다.' : '';
         const btn = hasAuth && AuthModule.isAdminUser && AuthModule.isAdminUser()
             ? `<button type="button" class="btn btn-outline" title="${isReq ? '특채 승인 요청을 함께 받을 품질 담당자 지정' : '특채 승인 알림 수신자 지정'}" onclick="PaintInventoryModule._openConcessionNotify('${kind}')"
                     style="padding:3px 10px;font-size:0.78rem;display:inline-flex;align-items:center;gap:4px;white-space:nowrap;">
                     <span class="material-symbols-outlined" style="font-size:15px;">notifications</span>알림 지정</button>` : '';
         const status = isReq
-            ? (ids.length
-                ? `<strong>생산관리자</strong>(승인자)와 품질 담당자 <span style="font-weight:700;color:#c2410c;">${ids.length}명</span>에게 요청이 갑니다.`
+            ? (people.length
+                ? `<strong>생산관리자</strong>(승인자)와 품질 담당자 <span style="font-weight:700;color:#c2410c;">${people.length}명</span>에게 요청이 갑니다.`
                 : `<span style="color:var(--text-secondary);"><strong>생산관리자</strong>(승인자)와 <strong>품질 관리자</strong> 역할 전체에게 요청이 갑니다.</span>`)
             : (ids.length
-                ? `<span style="font-weight:700;color:#c2410c;">${ids.length}명</span>에게 승인 알림이 갑니다.`
+                ? `<span style="font-weight:700;color:#c2410c;">${people.length ? people.length + '명' : 'Slack 채널'}</span>에게 승인 알림이 갑니다.`
                 : `<span style="color:var(--text-muted);">알림 수신자가 지정되지 않았습니다.${btn ? '' : ' 관리자에게 지정을 요청하세요.'}</span>`);
         return `<span class="material-symbols-outlined" style="font-size:18px;color:#d97706;">notifications</span>
-                <span style="flex:1;">${isReq ? '승인 요청 알림' : '특채 승인 알림'} — ${status}${isReq ? '' : ' 요청자에게도 승인 결과가 갑니다.'}</span>${btn}`;
+                <span style="flex:1;">${isReq ? '승인 요청 알림' : '특채 승인 알림'} — ${status}${channelText}${isReq ? '' : ' 요청자에게도 승인 결과가 갑니다.'}</span>${btn}`;
     }
 
     // 수신자 지정 창은 특채 창 위에 쌓였다가 닫히면 특채 창(입력값 포함)이 복원된다.

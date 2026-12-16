@@ -5455,6 +5455,22 @@ const ProductWarehouseModule = (function() {
             });
             items = out;
         })();
+        // 현재 남아 있는 LOT 중 외주품이 있는 품목 — 상세 화면과 같은 LOT 잔량 계산을 쓴다.
+        if (data.some(_pwOutsourceName)) {
+            items.forEach(i => {
+                const parts = i.aliasParts || [i.part];
+                const recs = data.filter(d => (d.carModel || '') === i.car && parts.indexOf(d.partName || '미분류') >= 0
+                    && _canonColor(d.carModel || '', d.color, d.partName || '미분류') === i.color);
+                const osLots = {};
+                recs.forEach(r => {
+                    const os = _pwOutsourceName(r);
+                    if (os) (osLots[String(r.lotNo || '').trim() || '무표기'] = osLots[String(r.lotNo || '').trim() || '무표기'] || []).push(os);
+                });
+                if (!Object.keys(osLots).length) return;
+                i.outsourcers = StockDetailUI.lotBalancesFromRecords(recs).lots
+                    .reduce((a, l) => a.concat(osLots[String(l.lotNo || '').trim() || '무표기'] || []), []);
+            });
+        }
         const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
 
         const _normItemType = raw => {
@@ -5626,7 +5642,9 @@ const ProductWarehouseModule = (function() {
                     onmouseover="this.style.background='var(--bg-secondary)'"
                     onmouseout="this.style.background=''">
                     <td class="pw-col-part">
-                        <span class="pw-part-name-text" title="${_escapeHtml(i.displayPart)}">${_escapeHtml(i.displayPart)}${traceMark}${typeTag}${noMasterTag}</span>
+                        <span class="pw-part-name-text" title="${_escapeHtml(i.displayPart)}">${_escapeHtml(i.displayPart)}${traceMark}${typeTag}${i.outsourcers && i.outsourcers.length
+                            ? `<span title="외주품 재고 포함 · ${_escapeHtml(Array.from(new Set(i.outsourcers)).join(', '))}" style="font-size:0.72em;background:#ffedd5;color:#c2410c;border-radius:3px;padding:0 0.25em;margin-left:0.25em;vertical-align:middle;font-weight:700;">외주</span>`
+                            : ''}${noMasterTag}</span>
                     </td>
                     <td class="pw-col-short pw-col-color">${_escapeHtml(i.color || '')}</td>
                     <td class="pw-col-short pw-col-stock">
@@ -6079,6 +6097,10 @@ const ProductWarehouseModule = (function() {
             if (/수동 출고/.test(src)) return { label: '수동출고', color: '#dc2626', detail: src || '수동 출고' };
             return { label: '출고', color: '#dc2626', detail: src || '제품 출고' };
         }
+        const outsourcer = _pwOutsourceName(d);
+        if (outsourcer) {
+            return { label: '외주입고', color: '#c2410c', detail: `외주품 · ${outsourcer} · ${src || '외주 입고'}` };
+        }
         if (/출하검사|검사 합격/.test(src)) {
             return { label: '출하검사', color: '#7c3aed', detail: src || '검사 합격 입고' };
         }
@@ -6340,6 +6362,8 @@ const ProductWarehouseModule = (function() {
         const nb = String(b || '').replace(/\s+/g, '');
         if (!na || !nb) return false;
         if (na === nb) return true;
+        // 'OS261214'(외주 LOT)와 '261214'(사출 LOT)는 다른 LOT이다. 문자가 섞이면 완전일치만 인정한다.
+        if (/[A-Za-z가-힣]/.test(na + nb)) return false;
         const da = na.replace(/\D/g, '');
         const db = nb.replace(/\D/g, '');
         return !!(da && db && da.length >= 4 && da === db);
@@ -6357,21 +6381,49 @@ const ProductWarehouseModule = (function() {
         return [];
     }
 
-    function _injectionInspHitsForLot(injPartName, carModel, lotNo) {
-        if (!lotNo) return [];
-        const inspections = Storage.getAll(DB.STORES.INJECTION_INSPECTIONS) || [];
-        const hits = [];
-        inspections.forEach(function(d) {
-            const lotList = _pwInspLotList(d);
-            if (!lotList.some(function(l) { return _pwLotEquals(l, lotNo); })) return;
-            let score = 10;
-            if (carModel && String(d.carModel || '').trim() === String(carModel).trim()) score += 6;
-            if (injPartName && String(d.partName || '').trim() === String(injPartName).trim()) score += 4;
-            hits.push({ id: d.id, date: d.date || '', score: score, rec: d });
+    function _pwNormPart(value) {
+        return String(value || '').replace(/\s+/g, '').toLowerCase();
+    }
+
+    /** 검사·작업 기록의 차종이 조회 대상과 같은지. 기록에 차종이 없으면 판단하지 않고 통과시킨다. */
+    function _pwSameCar(recordCar, carModel) {
+        const a = _pwNormPart(recordCar);
+        const b = _pwNormPart(carModel);
+        return !a || !b || a === b;
+    }
+
+    /** 제품 품명에 대응하는 사출 품명 후보 — 사출자재 마스터(mfgProductName/2)의 연결을 따른다. */
+    function _pwInjPartNames(carModel, partNames) {
+        const wanted = (partNames || []).map(_pwNormPart).filter(Boolean);
+        const out = new Set(wanted);
+        (Storage.getAll(DB.STORES.INJECTION_MATERIALS) || []).forEach(function(m) {
+            if (!m || !m.injPartName || !_pwSameCar(m.carModel, carModel)) return;
+            if ([m.mfgProductName, m.mfgProductName2].some(function(n) { return n && wanted.indexOf(_pwNormPart(n)) >= 0; })) {
+                out.add(_pwNormPart(m.injPartName));
+            }
         });
-        hits.sort(function(a, b) { return b.score - a.score || String(b.date).localeCompare(String(a.date)); });
-        const tight = hits.filter(function(h) { return h.score >= 16; });
-        return (tight.length ? tight : hits).map(function(h) { return { id: h.id, date: h.date }; });
+        return out;
+    }
+
+    function _pwPartRelated(recordPart, names) {
+        const a = _pwNormPart(recordPart);
+        if (!a) return false;
+        return Array.from(names).some(function(b) { return a === b || a.indexOf(b) >= 0 || b.indexOf(a) >= 0; });
+    }
+
+    function _injectionInspHitsForLot(injPartName, carModel, lotNo, productPartName) {
+        if (!lotNo) return [];
+        const names = _pwInjPartNames(carModel, [injPartName, productPartName]);
+        // 사출 LOT은 날짜라 차종·품목이 달라도 번호가 겹친다. 차종·품목이 맞지 않는 검사는 대신 붙이지 않는다.
+        const hits = (Storage.getAll(DB.STORES.INJECTION_INSPECTIONS) || []).filter(function(d) {
+            return _pwSameCar(d.carModel, carModel)
+                && _pwPartRelated(d.partName, names)
+                && _pwInspLotList(d).some(function(l) { return _pwLotEquals(l, lotNo); });
+        });
+        const exact = hits.filter(function(d) { return names.has(_pwNormPart(d.partName)); });
+        return (exact.length ? exact : hits)
+            .map(function(d) { return { id: d.id, date: d.date || '' }; })
+            .sort(function(a, b) { return String(b.date).localeCompare(String(a.date)); });
     }
 
     function _pwLookupPaintIncoming(name, prodLot, materialId) {
@@ -6442,10 +6494,11 @@ const ProductWarehouseModule = (function() {
         if (!rec) return null;
         const day = String(rec.paintingDate || rec.paintLot || '').slice(0, 10);
         const car = String(rec.carModel || '').trim();
+        const part = _pwNormPart(rec.partName);
         const color = String(rec.color || '').trim();
         const lots = _pwSplitLots(rec.lotNo || rec.injectionLot);
         const works = Storage.getAll(DB.STORES.PAINTING_WORK) || [];
-        const cands = works.filter(function(w) {
+        let cands = works.filter(function(w) {
             if (car && String(w.carModel || '').trim() && String(w.carModel || '').trim() !== car) return false;
             if (day && String(w.date || '').slice(0, 10) !== day) return false;
             if (color && String(w.color || '').trim() && String(w.color || '').trim() !== color) return false;
@@ -6454,6 +6507,13 @@ const ProductWarehouseModule = (function() {
             }
             return !!day;
         });
+        // 같은 차종·컬러라도 다른 품목의 작업은 붙이지 않는다.
+        if (part) {
+            const exact = cands.filter(function(w) { return _pwNormPart(w.partName) === part; });
+            cands = exact.length ? exact : cands.filter(function(w) {
+                return _pwPartRelated(w.partName || w.injPartName, _pwInjPartNames(car, [rec.partName]));
+            });
+        }
         if (!cands.length) return null;
         cands.sort(function(a, b) {
             return String(b.registeredAt || b.date || '').localeCompare(String(a.registeredAt || a.date || ''));
@@ -6611,7 +6671,8 @@ const ProductWarehouseModule = (function() {
         const injLotsRaw = _pwSplitLots(rec.lotNo || rec.injectionLot);
         const paintingDate = String(rec.paintingDate || rec.paintLot || '').trim();
         const sb = rec.standbyId ? Storage.getById(DB.STORES.SHIPPING_STANDBY, rec.standbyId) : null;
-        const work = _findPaintingWorkForInv(rec) || _findPaintingWorkByLot(rec);
+        const outsourced = _pwOutsourceName(rec);
+        const work = _findPaintingWorkForInv(rec) || (outsourced ? null : _findPaintingWorkByLot(rec));
         const injPartName = work ? (work.injPartName || work.partName || part) : part;
         const t = (typeof Trace !== 'undefined') ? Trace.of(work || rec) : {};
 
@@ -6629,8 +6690,14 @@ const ProductWarehouseModule = (function() {
                 inspId = t.inj.inspId || inspId;
                 inspDate = t.inj.inspDate || inspDate;
             }
+            // 과거에 저장된 계보가 다른 차종의 검사를 가리키면 버린다.
+            const saved = inspId ? Storage.getById(DB.STORES.INJECTION_INSPECTIONS, inspId) : null;
+            if (saved && !_pwSameCar(saved.carModel, car)) {
+                inspId = '';
+                inspDate = '';
+            }
             if (!inspId || !inspDate) {
-                const hits = _injectionInspHitsForLot(injPartName, car, lot);
+                const hits = _injectionInspHitsForLot(injPartName, car, lot, part);
                 if (hits[0]) {
                     inspId = inspId || hits[0].id;
                     inspDate = inspDate || hits[0].date;
@@ -6652,6 +6719,7 @@ const ProductWarehouseModule = (function() {
         ).slice(0, 10);
 
         return {
+            outsourced: outsourced,
             injPartName: injPartName,
             injLots: injLots,
             paintingDate: paintingDate,
@@ -6750,6 +6818,7 @@ const ProductWarehouseModule = (function() {
     function _pwInjLotWithInspCell(g, car) {
         const rows = (g.injLots || []).map(function(row) {
             if (!row.lot) return '';
+            if (g.outsourced && !row.inspId) return `<span>${_escapeHtml(row.lot)}</span>`;
             const onclick = row.inspId
                 ? `ProductWarehouseModule.openInjIncoming('${_jsAttr(row.inspId)}')`
                 : '';
@@ -6760,7 +6829,7 @@ const ProductWarehouseModule = (function() {
             return lotLink + ' <span style="color:var(--text-muted);">/</span> ' + datePart;
         }).filter(Boolean);
         let html = _pwStackCell(rows);
-        const missing = (g.injLots || []).filter(function(r) {
+        const missing = g.outsourced ? [] : (g.injLots || []).filter(function(r) {
             return r.lot && r.lot !== '무표기' && r.lot !== '(미차감 출고)' && !r.inspId;
         });
         if (missing.length) {
@@ -6910,6 +6979,7 @@ const ProductWarehouseModule = (function() {
         const inspections = Storage.getAll(DB.STORES.INJECTION_INSPECTIONS) || [];
         const hits = [];
         inspections.forEach(function(d) {
+            if (!_pwSameCar(d.carModel, car)) return;
             const inspLots = _pwInspLotList(d);
             const matched = wanted.filter(function(w) {
                 return inspLots.some(function(il) { return _pwLotEquals(w, il); });
@@ -6987,7 +7057,7 @@ const ProductWarehouseModule = (function() {
                 <td style="white-space:nowrap;">${isInj ? _escapeHtml(h.verdict || '-') : _escapeHtml(h.matched || '-')}</td>
                 <td style="white-space:nowrap;">
                     <button type="button" class="btn btn-sm btn-primary" style="font-size:0.75rem;padding:2px 8px;"
-                        onclick="ProductWarehouseModule.${openFn}('${_jsAttr(h.id)}')">새창</button>
+                        onclick="ProductWarehouseModule.${openFn}('${_jsAttr(h.id)}')">보기</button>
                 </td>
             </tr>`;
         }).join('') : `<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--text-muted);">수입검사에서 해당 LOT를 찾지 못했습니다.</td></tr>`;
@@ -7183,6 +7253,15 @@ const ProductWarehouseModule = (function() {
         `, `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>${workBtn}`, 'md');
     }
 
+    // 누른 행 위에 상세를 겹쳐 띄운다(닫으면 LOT 목록으로 돌아온다). 여기서는 조회만 하므로
+    // 상세창의 수정·삭제 버튼은 빼고 닫기만 남긴다.
+    function _pwShowRecordView(openView) {
+        if (UIUtils.closeChildModal) UIUtils.closeChildModal(); // 추적 결과창 뒤에 상세가 가리지 않게
+        openView();
+        const footer = document.getElementById('modalFooter');
+        if (footer) footer.innerHTML = '<button type="button" class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>';
+    }
+
     function openInjIncoming(inspId) {
         const id = String(inspId || '').trim();
         if (!id) { UIUtils.toast('연결된 사출 수입검사가 없습니다.', 'warning'); return; }
@@ -7190,7 +7269,7 @@ const ProductWarehouseModule = (function() {
             UIUtils.toast('사출 수입검사 기록을 찾을 수 없습니다.', 'warning');
             return;
         }
-        _pwOpenNewWindow('injection-incoming', 'injIncoming', id);
+        _pwShowRecordView(function() { InjectionIncomingModule.view(id); });
     }
 
     function openPaintIncoming(inspId) {
@@ -7200,7 +7279,7 @@ const ProductWarehouseModule = (function() {
             UIUtils.toast('도료 수입검사 기록을 찾을 수 없습니다.', 'warning');
             return;
         }
-        _pwOpenNewWindow('paint-incoming-inspection', 'paintIncoming', id);
+        _pwShowRecordView(function() { PaintIncomingInspectionModule.view(id); });
     }
 
     function openPaintWork(workId) {
@@ -7208,9 +7287,7 @@ const ProductWarehouseModule = (function() {
         if (!id) { UIUtils.toast('연결된 도장 작업 실적이 없습니다.', 'warning'); return; }
         const work = Storage.getById(DB.STORES.PAINTING_WORK, id);
         if (!work) { UIUtils.toast('도장 작업 실적을 찾을 수 없습니다.', 'warning'); return; }
-        const line = String(work.line || '');
-        const pageId = /도장[-\s]?B|\(B\)|B\s*라인|^B$/i.test(line) ? 'painting-work-b' : 'painting-work-a';
-        _pwOpenNewWindow(pageId, 'paintWork', id);
+        _pwShowRecordView(function() { PaintingWorkModule.openWorkViewPage(id); });
     }
 
     function openLaserWork(workId) {
@@ -7221,6 +7298,22 @@ const ProductWarehouseModule = (function() {
             return;
         }
         _pwOpenNewWindow('laser-work', 'laserWork', id);
+    }
+
+    // ── 외주품 판정 — 입고 기록에 외주처(outsourcingName)가 남아 있으면 외주품이다 ──
+    function _pwOutsourceName(rec) {
+        return rec && rec.type !== '출고' ? String(rec.outsourcingName || '').trim() : '';
+    }
+
+    /** 같은 LOT 판별 키 — 사출 LOT + 도장 LOT */
+    function _pwOsLotKey(rec) {
+        return `${String(rec.lotNo || '').trim()}||${String(rec.paintingDate || '').slice(0, 10)}`;
+    }
+
+    function _pwOutsourceBadge(partners, mixed) {
+        const names = Array.from(new Set((partners || []).filter(Boolean)));
+        if (!names.length) return '';
+        return `<span title="외주처: ${_escapeHtml(names.join(', '))}" style="display:inline-block;margin-left:5px;padding:0 6px;border-radius:999px;font-size:0.7rem;font-weight:700;background:#ffedd5;color:#c2410c;border:1px solid #fdba74;white-space:nowrap;vertical-align:middle;">${mixed ? '외주 포함' : '외주'} · ${_escapeHtml(names.join(', '))}</span>`;
     }
 
     // ── 품목 상세 모달 (사출 창고 패턴) ─────────────────────────────────
@@ -7251,11 +7344,25 @@ const ProductWarehouseModule = (function() {
         // 사출 LOT이 없는 재고(무표기)도 도장 LOT은 있을 수 있으므로 같은 키로 묶는다. 도장 LOT이 있는 입고를 우선한다.
         const lotKeyOf = v => String(v || '').trim() || '무표기';
         const incomingByLot = {};
+        const osByLot = {};
+        const inHouseLots = new Set();
+        const outsourcedKeys = new Set();
         records.filter(r => r.type !== '출고').forEach(r => {
             const lot = lotKeyOf(r.lotNo);
+            const os = _pwOutsourceName(r);
+            if (os) {
+                (osByLot[lot] = osByLot[lot] || []).push(os);
+                outsourcedKeys.add(_pwOsLotKey(r));
+            } else if (r.standbyId || /출하검사|검사 합격|수동 입고/.test(String(r.source || ''))) {
+                inHouseLots.add(lot);
+            }
             const cur = incomingByLot[lot];
-            if (!cur || (!cur.paintingDate && r.paintingDate)
-                || (!!cur.paintingDate === !!r.paintingDate && String(r.date || '') > String(cur.date || ''))) incomingByLot[lot] = r;
+            const better = () => {
+                if (!!_pwOutsourceName(cur) !== !!os) return !os;
+                if (!cur.paintingDate !== !r.paintingDate) return !!r.paintingDate;
+                return String(r.date || '') > String(cur.date || '');
+            };
+            if (!cur || better()) incomingByLot[lot] = r;
         });
 
         const lotGene = {};
@@ -7288,7 +7395,7 @@ const ProductWarehouseModule = (function() {
             return `
             <tr>
                 <td style="white-space:nowrap;">${l.date || '-'}</td>
-                <td style="white-space:nowrap;">${_pwPaintWorkLink(g)}</td>
+                <td style="white-space:nowrap;">${_pwPaintWorkLink(g)}${_pwOutsourceBadge(osByLot[lotKeyOf(l.lotNo)], inHouseLots.has(lotKeyOf(l.lotNo)))}</td>
                 ${laserCell}
                 <td style="white-space:nowrap;">${_pwInjLotWithInspCell(g, car)}</td>
                 <td style="white-space:nowrap;">${_pwPaintLotWithInspBySpecCell(g, true)}</td>
@@ -7316,7 +7423,12 @@ const ProductWarehouseModule = (function() {
         </div>`;
 
         const historySection = StockDetailUI.buildInvHistorySection(records, {
-            routeFn: _productInvRoute,
+            // 외주 LOT에서 나간 출고에도 외주품임을 표시한다.
+            routeFn: function(d) {
+                const route = _productInvRoute(d);
+                if (d.type === '출고' && outsourcedKeys.has(_pwOsLotKey(d))) route.detail = '외주품 · ' + route.detail;
+                return route;
+            },
             lotFn: function(d) {
                 const parts = [];
                 if (d.lotNo) parts.push(d.lotNo);
@@ -7350,6 +7462,8 @@ const ProductWarehouseModule = (function() {
                 <span style="color:var(--text-muted);">·</span>
                 <span><strong>${_escapeHtml(part)}</strong></span>
                 ${color ? `<span style="color:var(--text-muted);">·</span><span>${_escapeHtml(color)}</span>` : ''}
+                ${_pwOutsourceBadge(currentLots.reduce((a, l) => a.concat(osByLot[lotKeyOf(l.lotNo)] || []), []),
+                    currentLots.some(l => !osByLot[lotKeyOf(l.lotNo)] || inHouseLots.has(lotKeyOf(l.lotNo))))}
             </div>
             <div style="margin-bottom:16px;display:flex;gap:16px;flex-wrap:wrap;">
                 <div style="background:var(--bg-secondary);padding:12px 20px;border-radius:8px;text-align:center;">
@@ -7507,6 +7621,7 @@ const ProductWarehouseModule = (function() {
                 }
                 if (r.type === '출고') lotMap[key].balance -= Number(r.quantity) || 0;
                 else lotMap[key].balance += Number(r.quantity) || 0;
+                if (_pwOutsourceName(r)) lotMap[key].outsourcingName = _pwOutsourceName(r);
             });
         return Object.values(lotMap)
             .filter(l => l.balance > 0)
@@ -7546,7 +7661,7 @@ const ProductWarehouseModule = (function() {
         return `<option value="">${placeholder}</option>` +
             lots.map(l => {
                 const key = _stockLotKey(l);
-                const label = `${_pwYmd6(l.paintingDate) || '미표기'}${l.lotNo ? ' / ' + l.lotNo : ''}${l.color ? ' / ' + l.color : ''} — ${UIUtils.formatNumber(l.balance)} EA`;
+                const label = `${_pwYmd6(l.paintingDate) || '미표기'}${l.lotNo ? ' / ' + l.lotNo : ''}${l.color ? ' / ' + l.color : ''} — ${UIUtils.formatNumber(l.balance)} EA${l.outsourcingName ? ' [외주: ' + l.outsourcingName + ']' : ''}`;
                 return `<option value="${_escapeHtml(key)}" ${key === selectedKey ? 'selected' : ''}>${_escapeHtml(label)}</option>`;
             }).join('');
     }
@@ -7563,7 +7678,7 @@ const ProductWarehouseModule = (function() {
             </div>
             <div class="form-row">
                 <div class="form-group"><label class="form-label">입고일자 <span style="color:var(--accent-red)">*</span></label>
-                    <input type="date" class="form-input" id="pwManInDate" value="${UIUtils.today()}"></div>
+                    <input type="date" class="form-input" id="pwManInDate" value="${UIUtils.today()}" onchange="ProductWarehouseModule._fillOutsourcedLot()"></div>
                 <div class="form-group"><label class="form-label">차종 <span style="color:var(--accent-red)">*</span></label>
                     <select class="form-select" id="pwManInCar" onchange="ProductWarehouseModule._onManualInCarChange()">${carOpts}</select></div>
             </div>
@@ -7574,10 +7689,17 @@ const ProductWarehouseModule = (function() {
                     <select class="form-select" id="pwManInColor"><option value="">← 품명 먼저 선택</option></select></div>
             </div>
             <div class="form-row">
+                <div class="form-group" style="flex:0 0 auto;"><label class="form-label">외주 여부</label>
+                    <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;min-height:38px;cursor:pointer;">
+                        <input type="checkbox" id="pwManInOutsourced" onchange="ProductWarehouseModule._onManualInOutsourcedChange()"> 외주품 (도장 외주 완성품)</label></div>
+                <div class="form-group" id="pwManInPartnerWrap" style="display:none;"><label class="form-label">도장 외주처 <span style="color:var(--accent-red)">*</span></label>
+                    <select class="form-select" id="pwManInPartner"></select></div>
+            </div>
+            <div class="form-row">
                 <div class="form-group"><label class="form-label">LOT번호</label>
-                    <input class="form-input" id="pwManInLotNo" placeholder="사출 LOT"></div>
+                    <input class="form-input" id="pwManInLotNo" placeholder="사출 LOT" oninput="this.dataset.auto=''"></div>
                 <div class="form-group"><label class="form-label">도장 LOT (YYMMDD) <span style="color:var(--accent-red)">*</span></label>
-                    <input type="text" class="form-input" id="pwManInPaintDate" maxlength="6" placeholder="YYMMDD"></div>
+                    <input type="text" class="form-input" id="pwManInPaintDate" maxlength="6" placeholder="YYMMDD" oninput="this.dataset.auto=''"></div>
                 <div class="form-group"><label class="form-label">수량 <span style="color:var(--accent-red)">*</span></label>
                     <input type="number" class="form-input" id="pwManInQty" min="1" placeholder="입고 수량"></div>
             </div>
@@ -7608,6 +7730,29 @@ const ProductWarehouseModule = (function() {
             _onManualInPartChange();
             setSel('pwManInColor', color);
         }, '제품 창고 수동 입고 권한이 없습니다.');
+    }
+
+    async function _onManualInOutsourcedChange() {
+        const on = !!(document.getElementById('pwManInOutsourced') || {}).checked;
+        const wrap = document.getElementById('pwManInPartnerWrap');
+        if (wrap) wrap.style.display = on ? '' : 'none';
+        _fillOutsourcedLot();
+        if (!on) return;
+        await SalesOutsourcingModule.ensurePartnersLoaded();
+        const sel = document.getElementById('pwManInPartner');
+        if (sel) sel.innerHTML = SalesOutsourcingModule.partnerOptionsHtml(sel.value, 'paint-in');
+    }
+
+    /** 외주품은 LOT번호(OS+입고일)·도장 LOT(입고일)를 채워 준다. 직접 고친 칸은 건드리지 않는다. */
+    function _fillOutsourcedLot() {
+        const on = !!(document.getElementById('pwManInOutsourced') || {}).checked;
+        const ymd = String((document.getElementById('pwManInDate') || {}).value || '').replace(/-/g, '').slice(2, 8);
+        [['pwManInLotNo', 'OS' + ymd], ['pwManInPaintDate', ymd]].forEach(function(pair) {
+            const el = document.getElementById(pair[0]);
+            if (!el || (el.value && el.dataset.auto !== '1')) return;
+            el.value = on && ymd ? pair[1] : '';
+            el.dataset.auto = '1';
+        });
     }
 
     function _onManualInCarChange() {
@@ -7644,20 +7789,50 @@ const ProductWarehouseModule = (function() {
         const paintErr = _pwPaintDateError(_pwToIso(g('pwManInPaintDate')));
         if (paintErr) { UIUtils.toast(paintErr, 'warning'); return; }
 
+        const outsourced = !!(document.getElementById('pwManInOutsourced') || {}).checked;
+        const partner = outsourced ? g('pwManInPartner') : '';
+        const lotNo = g('pwManInLotNo');
+        if (outsourced && !partner) { UIUtils.toast('도장 외주처를 선택하세요.', 'warning'); return; }
+        if (outsourced && !lotNo) { UIUtils.toast('외주품은 LOT번호를 입력하세요.', 'warning'); return; }
+
         const note = g('pwManInNote');
-        await Storage.add(STORE, {
+        const record = {
             date,
             carModel,
             partName,
             color,
-            lotNo: g('pwManInLotNo'),
+            lotNo,
             paintingDate: _pwToIso(g('pwManInPaintDate')),
             quantity: qty,
             type: '입고',
             source: note ? `수동 입고 (${note})` : '수동 입고'
-        });
+        };
+        try {
+            if (outsourced) {
+                // 창고 입고와 외주처 입출고 이력을 함께 남긴다(영업관리 › 외주처 관리에서 조회).
+                record.id = Storage.generateId();
+                const ledger = SalesOutsourcingModule.ledgerData({
+                    date, type: '입고', category: '완제품', partner,
+                    carModel, partName, color, lotNo, qty, unit: 'EA', note,
+                    refStore: STORE, refId: record.id
+                });
+                record.outsourcingName = partner;
+                record.outsourcingLedgerId = ledger.id;
+                record.processedBy = ledger.processedBy;
+                await Storage.executeTransaction([
+                    { store: STORE, op: 'add', data: record },
+                    { store: DB.STORES.SALES_OUTSOURCING, op: 'add', data: ledger }
+                ]);
+            } else {
+                await Storage.add(STORE, record);
+            }
+        } catch (e) {
+            console.error('[ProductWarehouse] 수동 입고 저장 실패:', e);
+            UIUtils.toast('수동 입고 저장 실패: ' + (e.message || e), 'error');
+            return;
+        }
         UIUtils.closeModal();
-        UIUtils.toast('수동 입고가 등록되었습니다.', 'success');
+        UIUtils.toast(outsourced ? `외주품 수동 입고가 등록되었습니다. (${partner})` : '수동 입고가 등록되었습니다.', 'success');
         loadData();
     }
 
@@ -9060,6 +9235,8 @@ const ProductWarehouseModule = (function() {
         _auditRevert,
         _onManualInCarChange,
         _onManualInPartChange,
+        _onManualInOutsourcedChange,
+        _fillOutsourcedLot,
         saveManualIn,
         _onManualOutCarChange,
         _onManualOutPartChange,

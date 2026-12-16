@@ -135,13 +135,20 @@
             .dr-sheet tr.grp td{font-weight:700;font-size:12px;}
             .dr-sheet tr.sum td{background:var(--t);font-weight:700;}
             .dr-sheet tr.grp td,.dr-sheet tr.sum td,.dr-sheet td[style*="border-left"]{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-            .dr-cols{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:8px;align-items:start;}
+            .dr-cols{display:grid;grid-template-columns:2.2fr 1fr;gap:8px;align-items:start;}
             .dr-note{color:#555;font-size:10px;margin-top:4px;}
         `;
 
         const money = v => n0(v) + '원';
 
-        function kpiBox(title, st, productivity, mh, withPlan) {
+        /* 계획도 작업 기록도 없는 도장 라인은 그날 비가동으로 본다 (조업 8시간 = 480분). */
+        const IDLE_MIN = 480;
+        const isIdle = (r, line) => !r.paint.timeline[line].plan.length
+            && !r.paint.stats[line].planQty && !r.paint.rows.some(x => x.process === line);
+
+        function kpiBox(title, st, productivity, mh, withPlan, idle) {
+            if (idle) return `<div class="dr-kpi"><h3>${esc(title)}</h3><div class="big"><span><b>비가동</b></span></div>
+                <div>생산 계획 없음</div><div>투입 MH ${mh == null ? '미입력' : n1(mh)}</div></div>`;
             const big = [];
             if (withPlan) big.push(`<span>달성률<b>${pct(st.achieve)}</b></span>`);
             big.push(`<span>작업효율<b>${pct(st.efficiency)}</b></span>`);
@@ -174,12 +181,13 @@
 
         function timeline(r) {
             const laserData = m => r.laser.timeline[m] || { plan: [], actual: [] };
+            const shift = DailyReportCalc.intervals('08:30', '17:30');
             const paintGroup = (line, name, color, planColor) => {
                 const d = r.paint.timeline[line];
+                if (isIdle(r, line)) return { name, color, rows: [{ label: '비가동', list: shift.map(([a, b]) => [a, b, '비가동 · 계획 없음']), fill: '#d1d5db', ink: '#111', right: '비가동' }] };
                 return { name, color, rows: [{ label: '계획', list: d.plan, fill: planColor, ink: '#111' }, { label: '실적', list: d.actual, fill: color }] };
             };
             // 조업 8시간 = 08:30~17:30 에서 점심 1시간 제외
-            const shift = DailyReportCalc.intervals('08:30', '17:30');
             const groups = [
                 { name: '조업 8시간', color: '#4b5563', rows: [{ label: '정규', list: shift, fill: '#d1d5db', ink: '#111', shift: true }] },
                 paintGroup('도장-A', '도장 A', '#1d4ed8', '#a9c1f5'),
@@ -211,7 +219,7 @@
             }).join('');
             const row = x => {
                 const used = DailyReportCalc.unionMinutes(x.list);
-                return `<div class="dr-tl${x.shift ? ' slim' : ''}"><span class="nm">${esc(x.label)}</span><span class="bar">${grid}${shade(x.shift)}${bars(x.list, x.fill, x.ink || '#fff')}</span><span class="eff">${used ? hm(used) : '-'}</span></div>`;
+                return `<div class="dr-tl${x.shift ? ' slim' : ''}"><span class="nm">${esc(x.label)}</span><span class="bar">${grid}${shade(x.shift)}${bars(x.list, x.fill, x.ink || '#fff')}</span><span class="eff">${x.right || (used ? hm(used) : '-')}</span></div>`;
             };
             return `<div class="dr-sec">시간대 ${hm(from)} ~ ${hm(to)} <span class="dr-note">연한 색 = 계획, 진한 색 = 실적, 노란 띠 = 식사 · 오른쪽 = 가동 시간</span></div>
                 <div class="dr-tl-axis"><span></span><span class="scale">${hours.map(h => `<b style="left:${at(h)}%">${hm(h)}</b>`).join('')}</span><span class="end"></span></div>` +
@@ -222,8 +230,8 @@
         function detailTable(r) {
             const mhSum = rows => rows.reduce((s, x) => s + (x.mh || 0), 0);
             const groups = [
-                { name: '도장 A라인', color: '#1d4ed8', tint: '#e3eafd', rows: r.paint.rows.filter(x => x.process === '도장-A'), st: r.paint.stats['도장-A'], plan: true, label: () => '도장 A' },
-                { name: '도장 B라인', color: '#c2410c', tint: '#fbe8df', rows: r.paint.rows.filter(x => x.process === '도장-B'), st: r.paint.stats['도장-B'], plan: true, label: () => '도장 B' },
+                { name: '도장 A라인', idle: isIdle(r, '도장-A'), color: '#1d4ed8', tint: '#e3eafd', rows: r.paint.rows.filter(x => x.process === '도장-A'), st: r.paint.stats['도장-A'], plan: true, label: () => '도장 A' },
+                { name: '도장 B라인', idle: isIdle(r, '도장-B'), color: '#c2410c', tint: '#fbe8df', rows: r.paint.rows.filter(x => x.process === '도장-B'), st: r.paint.stats['도장-B'], plan: true, label: () => '도장 B' },
                 { name: '레이저', color: '#047857', tint: '#def1ea', rows: r.laser.rows, st: r.laser.stat, plan: false, label: x => (x.process === '-' ? '호기 미지정' : x.process) }
             ];
             const time = min => (min ? hm(min) : '-');
@@ -231,7 +239,8 @@
                 `<td class="r">${inspQty ? n0(inspQty) : (output ? '미검사' : '-')}</td><td class="r">${inspQty ? n0(defectQty) : '-'}</td><td class="r">${inspQty ? n0(amt) : '-'}</td>`;
             const body = groups.map(g => {
                 const edge = `border-left:5px solid ${g.color};`;
-                const head = `<tr class="grp"><td colspan="16" class="l" style="background:${g.color};color:#fff;">${esc(g.name)} · ${g.rows.length}건</td></tr>`;
+                const head = `<tr class="grp"><td colspan="16" class="l" style="background:${g.color};color:#fff;">${esc(g.name)} · ${g.idle ? '비가동' : g.rows.length + '건'}</td></tr>`;
+                if (g.idle) return head + `<tr><td colspan="16" style="${edge}"><b>비가동</b> · 생산 계획 없음</td></tr>`;
                 if (!g.rows.length) return head + `<tr><td colspan="16" style="${edge}">작업 기록이 없습니다.</td></tr>`;
                 const rows = g.rows.map(x => `<tr>
                     <td style="${edge}white-space:nowrap;">${esc(g.label(x))}</td><td>${esc(x.carModel)}</td><td class="l">${esc(x.partName)}</td><td>${esc(x.color)}</td>
@@ -254,26 +263,106 @@
                 ${body}</table>`;
         }
 
-        function bottom(r) {
-            const top = r.defects.slice(0, 5).map(d =>
-                `<tr><td>${esc(d.process)}</td><td class="l">${esc(d.name)}</td><td class="r">${n0(d.qty)}</td><td class="r">${n0(d.amt)}</td></tr>`).join('');
-            const recent = workDates().filter(d => d <= r.date).slice(-5).map(d => {
-                const x = d === r.date ? r : computeFor(d);
-                const stats = DailyReportCalc.PAINT_LINES.map(l => x.paint.stats[l]).concat(x.laser.stat);
-                const sum = k => stats.reduce((s, st) => s + st[k], 0);
-                return `<tr><td>${esc(d.slice(5))}</td><td class="r">${pct(sum('inspBase') ? Math.min(1, sum('inspQty') / sum('inspBase')) : null)}</td>
-                    <td class="r">${pct1(sum('inspQty') ? sum('defectQty') / sum('inspQty') : null)}</td><td class="r">${n0(sum('defectAmt'))}</td></tr>`;
+        /* 라인·품목별 불량 집계 — 품목별 실적 행을 라인+차종+품명+컬러로 합친다. */
+        const LINES = [
+            { key: '도장-A', name: '도장 A', color: '#1d4ed8', tint: '#e3eafd' },
+            { key: '도장-B', name: '도장 B', color: '#c2410c', tint: '#fbe8df' },
+            { key: '레이저', name: '레이저', color: '#047857', tint: '#def1ea' }
+        ];
+        const itemKey = x => [x.carModel, x.partName, x.color].map(v => String(v || '')).join('|');
+
+        function itemsOf(r, line) {
+            const rows = line === '레이저' ? r.laser.rows : r.paint.rows.filter(x => x.process === line);
+            const map = new Map();
+            rows.forEach(x => {
+                if (!x.output && !x.inspQty) return;
+                const key = itemKey(x);
+                const it = map.get(key) || { key, carModel: x.carModel, partName: x.partName, color: x.color, output: 0, inspQty: 0, defectQty: 0, amt: 0, types: new Map() };
+                it.output += x.output;
+                it.inspQty += x.inspQty;
+                it.defectQty += x.defectQty;
+                it.amt += x.defectAmt;
+                (x.defects || []).forEach(d => { if (d.qty > 0) it.types.set(d.name, (it.types.get(d.name) || 0) + d.qty); });
+                map.set(key, it);
+            });
+            return Array.from(map.values()).sort((a, b) => b.amt - a.amt || b.defectQty - a.defectQty);
+        }
+
+        const sumItems = list => list.reduce((s, x) => {
+            s.output += x.output; s.inspQty += x.inspQty; s.defectQty += x.defectQty; s.amt += x.amt;
+            return s;
+        }, { output: 0, inspQty: 0, defectQty: 0, amt: 0 });
+
+        const itemCells = x => `<td>${esc(x.carModel)}</td><td class="l">${esc(x.partName)}</td><td>${esc(x.color)}</td>`;
+
+        function lossTable(r) {
+            const all3 = [];
+            const figures = x => x.inspQty
+                ? `<td class="r">${n0(x.inspQty)}</td><td class="r">${n0(x.defectQty)}</td><td class="r">${pct1(x.defectQty / x.inspQty)}</td><td class="r">${n0(x.amt)}</td>`
+                : '<td class="r">미검사</td><td class="r">-</td><td class="r">-</td><td class="r">-</td>';
+            const body = LINES.map(g => {
+                const items = itemsOf(r, g.key);
+                if (!items.length) return '';
+                all3.push(...items);
+                const edge = `border-left:5px solid ${g.color};`;
+                const rows = items.map(x => {
+                    const top = Array.from(x.types).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, qty]) => esc(name) + ' ' + n0(qty)).join(', ');
+                    return `<tr><td style="${edge}white-space:nowrap;">${g.name}</td>${itemCells(x)}${figures(x)}<td class="l">${top || '-'}</td></tr>`;
+                }).join('');
+                return rows + `<tr class="sum" style="--t:${g.tint}"><td colspan="4" style="${edge}">${g.name} 소계</td>${figures(sumItems(items))}<td></td></tr>`;
             }).join('');
+            const total = body ? `<tr class="sum" style="--t:#eef1f5"><td colspan="4">합계</td>${figures(sumItems(all3))}<td></td></tr>` : '';
+            return `<div class="dr-sec">라인·품목별 불량 · 손실금액</div><table><tr>
+                <th>라인</th><th>차종</th><th>품명</th><th>컬러</th><th>검사</th><th>불량</th><th>불량률</th><th>손실금액</th><th>불량 상위 유형</th></tr>
+                ${body || '<tr><td colspan="9">생산 실적 없음</td></tr>'}${total}</table>`;
+        }
+
+        function recentTable(r) {
+            const dates = workDates().filter(d => d <= r.date).slice(-5);
+            const days = dates.map(d => (d === r.date ? r : computeFor(d)));
+            // 손실금액 (불량률) — 검사가 덜 끝난 날은 진행률을 함께 적는다.
+            const cell = x => {
+                if (!x || (!x.output && !x.inspQty)) return '<td class="r">-</td>';
+                if (!x.inspQty) return '<td class="r">미검사</td>';
+                const progress = x.output > x.inspQty ? ` · 검${Math.round(x.inspQty / x.output * 100)}%` : '';
+                return `<td class="r">${n0(x.amt)} <span class="dr-note">(${pct1(x.defectQty / x.inspQty)}${progress})</span></td>`;
+            };
+            const everyDay = days.map(() => []);
+            const body = LINES.map(g => {
+                const perDay = days.map(x => itemsOf(x, g.key));
+                const keys = new Map();
+                perDay.forEach((list, i) => {
+                    everyDay[i].push(...list);
+                    list.forEach(x => keys.set(x.key, x));
+                });
+                if (!keys.size) return '';
+                const edge = `border-left:5px solid ${g.color};`;
+                const rows = Array.from(keys.values()).map(item => {
+                    const hits = perDay.map(list => list.find(x => x.key === item.key));
+                    return { item, hits, sum: sumItems(hits.filter(Boolean)) };
+                }).sort((a, b) => b.sum.amt - a.sum.amt).map(({ item, hits, sum }) =>
+                    `<tr><td style="${edge}white-space:nowrap;">${g.name}</td>${itemCells(item)}${hits.map(cell).join('')}${cell(sum)}</tr>`).join('');
+                return rows + `<tr class="sum" style="--t:${g.tint}"><td colspan="4" style="${edge}">${g.name} 소계</td>${perDay.map(l => cell(sumItems(l))).join('')}${cell(sumItems(perDay.flat()))}</tr>`;
+            }).join('');
+            const total = body ? `<tr class="sum" style="--t:#eef1f5"><td colspan="4">합계</td>${everyDay.map(l => cell(sumItems(l))).join('')}${cell(sumItems(everyDay.flat()))}</tr>` : '';
+            return `<div class="dr-sec">최근 5일 생산분 — 라인·품목별 손실금액 <span class="dr-note">손실금액 (불량률 · 검사 진행) · 현재 기준</span></div><table><tr>
+                <th>라인</th><th>차종</th><th>품명</th><th>컬러</th>${dates.map(d => `<th>${esc(d.slice(5))}</th>`).join('')}<th>5일 합계</th></tr>
+                ${body || `<tr><td colspan="${dates.length + 5}">생산 실적 없음</td></tr>`}${total}</table>`;
+        }
+
+        function bottom(r) {
             const equips = new Map(all(DB.STORES.EQUIP_MASTER).map(e => [String(e.id), e]));
-            const downs = all(DB.STORES.EQUIP_DOWNTIME).filter(d => String(d.date || '').slice(0, 10) === r.date).map(d => {
+            const idleRows = DailyReportCalc.PAINT_LINES.filter(l => isIdle(r, l)).map(l =>
+                `<tr><td>${esc(l.replace('-', ' '))}라인</td><td>계획 없음</td><td class="r">${IDLE_MIN}분</td><td class="l">생산 계획 없음</td></tr>`).join('');
+            const downs = idleRows + all(DB.STORES.EQUIP_DOWNTIME).filter(d => String(d.date || '').slice(0, 10) === r.date).map(d => {
                 const e = equips.get(String(d.equipId)) || {};
                 return `<tr><td>${esc(e.name || e.equipName || '-')}</td><td>${esc(d.category)}</td><td class="r">${n0(d.duration)}분</td><td class="l">${esc([d.cause, d.action].filter(Boolean).join(' → '))}</td></tr>`;
             }).join('');
             return `<div class="dr-cols">
-                <div><div class="dr-sec">불량 상위 5 유형</div><table><tr><th>공정</th><th>유형</th><th>수량</th><th>손실금액</th></tr>${top || '<tr><td colspan="4">등록된 불량 없음</td></tr>'}</table></div>
-                <div><div class="dr-sec">최근 5일 생산분 (현재 기준)</div><table><tr><th>생산일</th><th>검사 진행</th><th>불량률</th><th>손실금액</th></tr>${recent}</table></div>
+                <div>${lossTable(r)}</div>
                 <div><div class="dr-sec">비가동 · 조치</div><table><tr><th>설비</th><th>분류</th><th>시간</th><th>원인 → 조치</th></tr>${downs || '<tr><td colspan="4">등록된 비가동 없음</td></tr>'}</table>
-                <table style="margin-top:4px;"><tr><th style="width:70px;">특이사항</th><td style="height:44px;"></td></tr></table></div></div>`;
+                <table style="margin-top:4px;"><tr><th style="width:70px;">특이사항</th><td style="height:44px;"></td></tr></table></div></div>
+                ${recentTable(r)}`;
         }
 
         function buildSheet(r) {
@@ -282,8 +371,8 @@
                 <div class="dr-head"><div><h2>일일 생산 보고서</h2>생산일 <b>${esc(dateLabel(r.date))}</b> · 작성 ${esc(UIUtils.today())}</div>
                     <table class="dr-sign"><tr><th>작성</th><th>검토</th><th>승인</th></tr><tr><td></td><td></td><td></td></tr></table></div>
                 <div class="dr-kpis">
-                    ${kpiBox('도장 A라인', s['도장-A'], p.paintA, mp && mp.paintA, true)}
-                    ${kpiBox('도장 B라인', s['도장-B'], p.paintB, mp && mp.paintB, true)}
+                    ${kpiBox('도장 A라인', s['도장-A'], p.paintA, mp && mp.paintA, true, isIdle(r, '도장-A'))}
+                    ${kpiBox('도장 B라인', s['도장-B'], p.paintB, mp && mp.paintB, true, isIdle(r, '도장-B'))}
                     ${kpiBox('레이저', r.laser.stat, p.laser, mp && mp.laser, false)}
                 </div>
                 <div class="dr-sec">인원 · 공수</div>${manpowerTable(r)}
@@ -314,11 +403,15 @@
     /* ════════════════ 인원·공수 일지 ════════════════ */
     const DailyManpowerModule = (function () {
         const PAGE = 'daily-manpower';
+        const OUTSOURCING_DOC_KEY = 'daily_manpower_outsourcing_v1';
         let _date = '';
         let _calMonth = '';
         let _historyScope = 'month'; // 'month' | 'recent'
         let _dirty = false;
         let _rows = {};
+        let _outsourcing = [];
+        let _editingOsId = '';
+        let _osReturnGroup = '';
         let _container = null;
 
         const AREAS = [
@@ -385,6 +478,13 @@
             .mp-person-cell{display:flex;align-items:center;justify-content:space-between;gap:6px;white-space:nowrap;}
             .mp-person-name{font-weight:700;color:var(--text-primary);}
             .mp-dup-tag{font-size:0.68rem;padding:1px 5px;border-radius:4px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:600;}
+            .mp-os-tag{font-size:0.68rem;padding:1px 5px;border-radius:4px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-weight:700;}
+            .mp-pick-sec{margin-bottom:12px;}
+            .mp-pick-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:0.82rem;font-weight:700;color:var(--text-secondary);}
+            .mp-pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px;}
+            .mp-pick-card{display:flex;gap:8px;align-items:center;min-width:0;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);cursor:pointer;}
+            .mp-pick-card.os{background:#fffaf5;border-color:#fed7aa;}
+            .mp-pick-card span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text-primary);}
             .mp-del-btn{border:none;background:transparent;color:var(--text-muted);cursor:pointer;font-size:0.95rem;line-height:1;padding:2px 4px;border-radius:4px;}
             .mp-del-btn:hover{background:#fee2e2;color:#dc2626;}
             .mp-num-input{width:64px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;}
@@ -410,7 +510,43 @@
             });
         }
 
-        /** 등록된 작업자·검사자 이름 */
+        function normOutsourcing(item) {
+            return {
+                id: String((item && item.id) || ('os_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6))),
+                name: String((item && item.name) || '').trim(),
+                vendor: String((item && item.vendor) || '').trim(),
+                note: String((item && item.note) || '').trim(),
+                active: !(item && item.active === false),
+                updatedAt: (item && item.updatedAt) || ''
+            };
+        }
+
+        function sortOutsourcing(list) {
+            return list.slice().sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'ko'));
+        }
+
+        async function loadOutsourcing() {
+            try {
+                const doc = typeof Storage.getConfigDoc === 'function'
+                    ? await Storage.getConfigDoc(OUTSOURCING_DOC_KEY)
+                    : await Storage.getConfigValue(OUTSOURCING_DOC_KEY);
+                _outsourcing = Array.isArray(doc) ? sortOutsourcing(doc.map(normOutsourcing).filter(x => x.name)) : [];
+            } catch (e) {
+                _outsourcing = [];
+            }
+        }
+
+        async function saveOutsourcingList(nextList) {
+            const sorted = sortOutsourcing(nextList.map(normOutsourcing).filter(x => x.name));
+            if (typeof Storage.setConfigDoc === 'function') await Storage.setConfigDoc(OUTSOURCING_DOC_KEY, sorted);
+            else await Storage.setConfigValue(OUTSOURCING_DOC_KEY, sorted);
+            _outsourcing = sorted;
+        }
+
+        const outsourcingMap = () => new Map(_outsourcing.map(x => [x.name, x]));
+        const isOutsourcingPerson = p => Boolean(p && (p.empType === 'outsourcing' || outsourcingMap().has(p.name)));
+
+        /** 등록된 사내 작업자·검사자 이름 */
         function registered() {
             const names = [];
             [[DB.STORES.OPERATORS, '작업자'], [DB.STORES.INSPECTORS, '검사자']].forEach(([store, kind]) => {
@@ -422,11 +558,19 @@
             return names.sort((a, b) => a.name.localeCompare(b.name, 'ko'));
         }
 
+        /** 근무중인 아웃소싱 인원 */
+        function registeredOutsourcing() {
+            return _outsourcing.filter(p => p.active !== false).slice().sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+        }
+
         async function render(container) {
             _container = container;
             container.innerHTML = '<div class="empty-state"><h4>불러오는 중입니다…</h4></div>';
-            await Storage.refresh(DB.STORES.DAILY_MANPOWER);
-            await ensureStores([DB.STORES.OPERATORS, DB.STORES.INSPECTORS]);
+            await Promise.all([
+                Storage.refresh(DB.STORES.DAILY_MANPOWER),
+                ensureStores([DB.STORES.OPERATORS, DB.STORES.INSPECTORS]),
+                loadOutsourcing()
+            ]);
             if (_container !== container || !container.querySelector('.empty-state')) return;
             if (!Storage.isStoreReady(DB.STORES.DAILY_MANPOWER)) {
                 container.innerHTML = '<div class="empty-state"><h4>자료를 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</h4></div>';
@@ -509,6 +653,7 @@
 
             const byArea = {};
             let totalPeople = 0, totalReg = 0, totalOt = 0, totalOff = 0, totalMh = 0;
+            let osPeople = 0, osMh = 0;
             AREAS.forEach(a => {
                 const s = a.keys.reduce((acc, k) => {
                     const g = byGroup[k];
@@ -518,8 +663,16 @@
                 byArea[a.key] = s;
                 totalPeople += s.count; totalReg += s.reg; totalOt += s.ot; totalOff += s.off; totalMh += s.mh;
             });
+            DailyReportCalc.MP_GROUPS.forEach(g => {
+                ((_rows[g.key] && _rows[g.key].people) || []).forEach(p => {
+                    if (isOutsourcingPerson(p)) {
+                        osPeople += 1;
+                        osMh += DailyReportCalc.personHours(p);
+                    }
+                });
+            });
             const overNames = Object.keys(regularByName).filter(n => regularByName[n] > DailyReportCalc.REGULAR_HOURS);
-            return { byGroup, byArea, nameCounts, overNames, totalPeople, totalReg, totalOt, totalOff, totalMh };
+            return { byGroup, byArea, nameCounts, overNames, totalPeople, totalReg, totalOt, totalOff, totalMh, osPeople, osMh };
         }
 
         function hoursInput(key, index, field, value, placeholder) {
@@ -603,6 +756,11 @@
             </div>`;
         }
 
+        function peopleSubText(stats) {
+            const base = `도장 ${stats.byArea.paint.count} · 레이저 ${stats.byArea.laser.count} · 기타 ${stats.byArea.etc.count}`;
+            return stats.osPeople > 0 ? `${base} (외주 ${stats.osPeople}명 · ${n1(stats.osMh)} MH)` : base;
+        }
+
         function renderKpis(stats) {
             const { byGroup, byArea, totalPeople, totalReg, totalOt, totalOff, totalMh } = stats;
             const paintCommon = byGroup.mix.count + byGroup.operator.count + byGroup.paintInsp.count;
@@ -610,7 +768,7 @@
                 <div class="stat-card blue">
                     <div class="stat-card-value" id="mpKpiPeople">${totalPeople}명</div>
                     <div class="stat-card-label">총 출근 인원</div>
-                    <div id="mpKpiPeopleSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">도장 ${byArea.paint.count} · 레이저 ${byArea.laser.count} · 기타 ${byArea.etc.count}</div>
+                    <div id="mpKpiPeopleSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${peopleSubText(stats)}</div>
                 </div>
                 <div class="stat-card green">
                     <div class="stat-card-value" id="mpKpiTotalMh">${n1(totalMh)} MH</div>
@@ -674,11 +832,15 @@
                     return people.map((p, i) => {
                         const mh = DailyReportCalc.personHours(p);
                         const mhCls = mh < 0 ? 'neg' : (mh > DailyReportCalc.REGULAR_HOURS ? 'over' : '');
+                        const osInfo = outsourcingMap().get(p.name);
+                        const osTag = isOutsourcingPerson(p)
+                            ? `<span class="mp-os-tag" title="아웃소싱${osInfo && osInfo.vendor ? ' (' + esc(osInfo.vendor) + ')' : ''}">외주</span>`
+                            : '';
                         const dupTag = stats.nameCounts[p.name] > 1 ? '<span class="mp-dup-tag" title="두 개 이상의 구분에 배치됨 — 정규시간 합계가 8시간 이내여야 합니다.">겸임</span>' : '';
                         const personCells = `
                             <td class="mp-col-fit"><div class="mp-person-cell">
                                 <span class="mp-person-name">${esc(p.name)}</span>
-                                <span style="display:inline-flex;align-items:center;gap:2px;">${dupTag}${canWrite() ? `<button type="button" class="mp-del-btn" title="명단에서 빼기" onclick="DailyManpowerModule.removePerson('${g.key}',${i})">×</button>` : ''}</span>
+                                <span style="display:inline-flex;align-items:center;gap:2px;">${osTag}${dupTag}${canWrite() ? `<button type="button" class="mp-del-btn" title="명단에서 빼기" onclick="DailyManpowerModule.removePerson('${g.key}',${i})">×</button>` : ''}</span>
                             </div></td>
                             <td class="mp-col-fit">${hoursInput(g.key, i, 'regular', p.regular, DailyReportCalc.REGULAR_HOURS)}</td>
                             <td class="mp-col-fit">${hoursInput(g.key, i, 'ot', p.ot, '0')}</td>
@@ -860,6 +1022,7 @@
                             ${statusBadge}
                         </div>
                         <div class="mp-actions">
+                            <button type="button" class="btn btn-outline" onclick="DailyManpowerModule.openOutsourcingModal()">아웃소싱 인원 관리</button>
                             ${canWrite() ? '<button type="button" class="btn btn-outline" onclick="DailyManpowerModule.copyPrevious()">전일 명단 불러오기</button>' : ''}
                             <button type="button" class="btn btn-secondary" onclick="Router.navigateTo('daily-report')">일일 생산 보고서</button>
                             ${canWrite() ? '<button type="button" class="btn btn-primary" onclick="UIUtils.guardClick(\'daily-manpower-save\', () => DailyManpowerModule.save(), event)">일지 저장</button>' : ''}
@@ -922,7 +1085,7 @@
 
             const paintCommon = stats.byGroup.mix.count + stats.byGroup.operator.count + stats.byGroup.paintInsp.count;
             setText('mpKpiPeople', stats.totalPeople + '명');
-            setText('mpKpiPeopleSub', `도장 ${stats.byArea.paint.count} · 레이저 ${stats.byArea.laser.count} · 기타 ${stats.byArea.etc.count}`);
+            setText('mpKpiPeopleSub', peopleSubText(stats));
             setText('mpKpiTotalMh', n1(stats.totalMh) + ' MH');
             setText('mpKpiTotalSub', `정규 ${n1(stats.totalReg)}h · 잔업 +${n1(stats.totalOt)}h · 제외 -${n1(stats.totalOff)}h`);
             setText('mpKpiPaintMh', n1(stats.byArea.paint.mh) + ' MH');
@@ -959,21 +1122,46 @@
             paint();
         }
 
+        function renderPickerCards(list, inGroup, elsewhere, isOs) {
+            return list.filter(p => !inGroup.has(p.name)).map(p => {
+                const sub = isOs && p.vendor ? p.vendor : '';
+                const detail = [sub, elsewhere[p.name] ? '현재: ' + elsewhere[p.name] : ''].filter(Boolean).join(' · ');
+                const hint = detail ? `${p.name} (${detail})` : p.name;
+                return `<label title="${esc(hint)}" class="mp-pick-card${isOs ? ' os' : ''}">
+                    <input type="checkbox" class="mp-pick" value="${esc(p.name)}" data-emp-type="${isOs ? 'outsourcing' : 'internal'}" style="flex-shrink:0;margin:0;">
+                    <span>${esc(p.name)}</span>
+                </label>`;
+            }).join('');
+        }
+
         function openPicker(key) {
             const group = DailyReportCalc.MP_GROUPS.find(g => g.key === key);
             const inGroup = new Set(_rows[key].people.map(p => p.name));
             const elsewhere = {};
             DailyReportCalc.MP_GROUPS.forEach(g => _rows[g.key].people.forEach(p => { elsewhere[p.name] = g.label; }));
-            const list = registered().filter(p => !inGroup.has(p.name)).map(p => {
-                const hint = elsewhere[p.name] ? `${p.name} (현재: ${elsewhere[p.name]})` : p.name;
-                return `<label title="${esc(hint)}" style="display:flex;gap:8px;align-items:center;min-width:0;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);cursor:pointer;">
-                    <input type="checkbox" class="mp-pick" value="${esc(p.name)}" style="flex-shrink:0;margin:0;">
-                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text-primary);">${esc(p.name)}</span>
-                </label>`;
-            }).join('');
+
+            const internalCards = renderPickerCards(registered(), inGroup, elsewhere, false);
+            const osList = registeredOutsourcing();
+            const osCards = renderPickerCards(osList, inGroup, elsewhere, true);
+            const manageBtn = canWrite()
+                ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.74rem;" onclick="DailyManpowerModule.openOutsourcingModal('${key}')">아웃소싱 명단 관리</button>`
+                : '';
+
             UIUtils.showModal(group.label + ' 인원 추가', `
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px;max-height:50vh;overflow-y:auto;overflow-x:hidden;padding:2px;">
-                    ${list || '<span style="color:var(--text-muted);grid-column:1/-1;">추가할 등록 인원이 없습니다.</span>'}</div>
+                <div style="max-height:52vh;overflow-y:auto;overflow-x:hidden;padding:2px;">
+                    <div class="mp-pick-sec">
+                        <div class="mp-pick-head"><span>사내 인원 (작업자 · 검사자)</span></div>
+                        <div class="mp-pick-grid">
+                            ${internalCards || '<span style="color:var(--text-muted);grid-column:1/-1;font-size:0.82rem;">추가할 등록 인원이 없습니다.</span>'}
+                        </div>
+                    </div>
+                    <div class="mp-pick-sec" style="margin-bottom:0;">
+                        <div class="mp-pick-head"><span>아웃소싱 인원 (근무중)</span>${manageBtn}</div>
+                        <div class="mp-pick-grid">
+                            ${osCards || `<span style="color:var(--text-muted);grid-column:1/-1;font-size:0.82rem;">${osList.length ? '추가할 아웃소싱 인원이 없습니다.' : '등록된 근무중 아웃소싱 인원이 없습니다.'}</span>`}
+                        </div>
+                    </div>
+                </div>
                 <div class="form-group" style="margin-top:12px;">
                     <label class="form-label">직접 입력 (지원·파견 등, 쉼표로 여러 명)</label>
                     <input type="text" class="form-input" id="mpCustom"></div>`,
@@ -982,19 +1170,205 @@
         }
 
         function addPicked(key) {
-            const names = Array.from(document.querySelectorAll('.mp-pick:checked')).map(el => el.value)
-                .concat(String((document.getElementById('mpCustom') || {}).value || '').split(','))
-                .map(n => n.trim()).filter(Boolean);
+            const osMap = outsourcingMap();
+            const picked = Array.from(document.querySelectorAll('.mp-pick:checked')).map(el => ({
+                name: String(el.value || '').trim(),
+                empType: el.dataset.empType === 'outsourcing' ? 'outsourcing' : ''
+            }));
+            const custom = String((document.getElementById('mpCustom') || {}).value || '').split(',')
+                .map(n => n.trim()).filter(Boolean)
+                .map(name => ({ name, empType: osMap.has(name) ? 'outsourcing' : '' }));
+
             let added = false;
-            names.forEach(name => {
-                if (!_rows[key].people.some(p => p.name === name)) {
-                    _rows[key].people.push({ name, regular: '', ot: '', off: '' });
-                    added = true;
-                }
+            picked.concat(custom).forEach(item => {
+                if (!item.name || _rows[key].people.some(p => p.name === item.name)) return;
+                const row = { name: item.name, regular: '', ot: '', off: '' };
+                if (item.empType === 'outsourcing') row.empType = 'outsourcing';
+                _rows[key].people.push(row);
+                added = true;
             });
             UIUtils.closeModal();
             if (added) _dirty = true;
             paint();
+        }
+
+        function renderOutsourcingModalBody() {
+            const activeCount = _outsourcing.filter(x => x.active !== false).length;
+            const inactiveCount = _outsourcing.length - activeCount;
+            const rowsHtml = _outsourcing.length ? _outsourcing.map(item => {
+                const isEdit = _editingOsId === item.id;
+                const badge = item.active !== false
+                    ? '<span class="mp-badge mp-badge-ok" style="padding:2px 8px;font-size:0.72rem;">근무중</span>'
+                    : '<span class="mp-badge" style="padding:2px 8px;font-size:0.72rem;background:#f1f5f9;color:var(--text-muted);border:1px solid var(--border-color);">종료</span>';
+                if (isEdit) {
+                    return `<tr>
+                        <td style="white-space:nowrap;"><input type="text" class="form-input" id="mpOsEditName" value="${esc(item.name)}" style="min-width:90px;padding:4px 6px;"></td>
+                        <td style="white-space:nowrap;"><input type="text" class="form-input" id="mpOsEditVendor" value="${esc(item.vendor)}" style="min-width:100px;padding:4px 6px;" placeholder="업체/소속"></td>
+                        <td style="text-align:center;white-space:nowrap;">${badge}</td>
+                        <td><input type="text" class="form-input" id="mpOsEditNote" value="${esc(item.note)}" style="min-width:120px;padding:4px 6px;" placeholder="비고"></td>
+                        <td style="white-space:nowrap;text-align:center;">
+                            <button type="button" class="btn btn-primary btn-sm" onclick="DailyManpowerModule.saveOutsourcingEdit('${esc(item.id)}')">저장</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.cancelOutsourcingEdit()">취소</button>
+                        </td>
+                    </tr>`;
+                }
+                return `<tr style="${item.active === false ? 'opacity:0.62;' : ''}">
+                    <td style="white-space:nowrap;font-weight:700;">${esc(item.name)}</td>
+                    <td style="white-space:nowrap;">${esc(item.vendor || '-')}</td>
+                    <td style="text-align:center;white-space:nowrap;">${badge}</td>
+                    <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(item.note)}">${esc(item.note || '-')}</td>
+                    <td style="white-space:nowrap;text-align:center;">
+                        ${canWrite() ? `
+                            <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.editOutsourcing('${esc(item.id)}')">수정</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.toggleOutsourcingActive('${esc(item.id)}')">${item.active !== false ? '종료' : '재사용'}</button>
+                            <button type="button" class="btn btn-danger btn-sm" onclick="DailyManpowerModule.removeOutsourcing('${esc(item.id)}')">삭제</button>
+                        ` : '-'}
+                    </td>
+                </tr>`;
+            }).join('')
+                : '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted);">등록된 아웃소싱 인원이 없습니다.</td></tr>';
+
+            return `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                    <span style="font-size:0.82rem;color:var(--text-secondary);">MES 로그인 계정 없이 인원·공수 일지에만 불러와 관리하는 외주/도급 작업자 명단입니다.</span>
+                    <span style="font-size:0.8rem;font-weight:700;">근무중 ${activeCount}명 · 종료 ${inactiveCount}명</span>
+                </div>
+                ${canWrite() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;padding:10px 12px;background:var(--bg-primary);border:1px solid var(--border-color);border-radius:8px;margin-bottom:12px;">
+                    <div class="form-group" style="margin:0;flex:1 1 140px;">
+                        <label class="form-label">성명 <span style="color:var(--accent-red);">*</span> (쉼표로 여러 명 가능)</label>
+                        <input type="text" class="form-input" id="mpOsName" placeholder="예: 김도급, 이파견">
+                    </div>
+                    <div class="form-group" style="margin:0;flex:1 1 130px;">
+                        <label class="form-label">업체 / 소속</label>
+                        <input type="text" class="form-input" id="mpOsVendor" placeholder="예: OO도급">
+                    </div>
+                    <div class="form-group" style="margin:0;flex:1 1 140px;">
+                        <label class="form-label">비고</label>
+                        <input type="text" class="form-input" id="mpOsNote" placeholder="담당 작업 등">
+                    </div>
+                    <button type="button" class="btn btn-primary" onclick="DailyManpowerModule.addOutsourcing()">등록</button>
+                </div>` : ''}
+                <div class="data-table-wrapper" style="max-height:44vh;overflow:auto;">
+                    <table class="data-table data-table--compact">
+                        <thead><tr><th>성명</th><th>업체/소속</th><th style="text-align:center;">상태</th><th>비고</th><th style="text-align:center;">관리</th></tr></thead>
+                        <tbody>${rowsHtml}</tbody>
+                    </table>
+                </div>`;
+        }
+
+        function showOutsourcingModalView() {
+            const footer = _osReturnGroup
+                ? `<button type="button" class="btn btn-primary" onclick="DailyManpowerModule.closeOutsourcingModal()">인원 추가 화면으로 돌아가기</button>`
+                : `<button type="button" class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>`;
+            UIUtils.showModal('아웃소싱 인원 명단 관리', renderOutsourcingModalBody(), footer, 'lg');
+        }
+
+        function openOutsourcingModal(returnGroupKey) {
+            _editingOsId = '';
+            _osReturnGroup = returnGroupKey || '';
+            showOutsourcingModalView();
+        }
+
+        function closeOutsourcingModal() {
+            const backKey = _osReturnGroup;
+            _editingOsId = '';
+            _osReturnGroup = '';
+            UIUtils.closeModal();
+            if (backKey) openPicker(backKey);
+        }
+
+        async function addOutsourcing() {
+            if (!canWrite()) { UIUtils.toast('아웃소싱 인원 등록 권한이 없습니다.', 'warning'); return; }
+            const names = String((document.getElementById('mpOsName') || {}).value || '').split(',').map(s => s.trim()).filter(Boolean);
+            const vendor = String((document.getElementById('mpOsVendor') || {}).value || '').trim();
+            const note = String((document.getElementById('mpOsNote') || {}).value || '').trim();
+            if (!names.length) { UIUtils.toast('성명을 입력해 주세요.', 'warning'); return; }
+
+            const internalSet = new Set(registered().map(p => p.name));
+            const existingSet = new Set(_outsourcing.map(x => x.name));
+            const added = [];
+            const skipped = [];
+            names.forEach(name => {
+                if (internalSet.has(name) || existingSet.has(name)) { skipped.push(name); return; }
+                existingSet.add(name);
+                added.push(normOutsourcing({ name, vendor, note, active: true, updatedAt: new Date().toISOString() }));
+            });
+            if (!added.length) {
+                UIUtils.toast((skipped.join(', ') || '입력한 이름') + ': 사내 작업자 또는 아웃소싱 명단에 이미 등록되어 있습니다.', 'warning');
+                return;
+            }
+            try {
+                await saveOutsourcingList(_outsourcing.concat(added));
+            } catch (e) {
+                UIUtils.toast('아웃소싱 명단을 저장하지 못했습니다.', 'error');
+                return;
+            }
+            UIUtils.toast(`${added.map(x => x.name).join(', ')} 등록했습니다.` + (skipped.length ? ` (중복 제외: ${skipped.join(', ')})` : ''), 'success');
+            showOutsourcingModalView();
+        }
+
+        function editOutsourcing(id) {
+            _editingOsId = id || '';
+            showOutsourcingModalView();
+        }
+
+        function cancelOutsourcingEdit() {
+            _editingOsId = '';
+            showOutsourcingModalView();
+        }
+
+        async function saveOutsourcingEdit(id) {
+            if (!canWrite()) { UIUtils.toast('수정 권한이 없습니다.', 'warning'); return; }
+            const name = String((document.getElementById('mpOsEditName') || {}).value || '').trim();
+            const vendor = String((document.getElementById('mpOsEditVendor') || {}).value || '').trim();
+            const note = String((document.getElementById('mpOsEditNote') || {}).value || '').trim();
+            if (!name) { UIUtils.toast('성명을 입력해 주세요.', 'warning'); return; }
+            const internalSet = new Set(registered().map(p => p.name));
+            const dup = _outsourcing.some(x => x.id !== id && x.name === name) || internalSet.has(name);
+            if (dup) { UIUtils.toast('같은 이름이 이미 등록되어 있습니다.', 'warning'); return; }
+
+            const next = _outsourcing.map(x => x.id === id ? Object.assign({}, x, { name, vendor, note, updatedAt: new Date().toISOString() }) : x);
+            try {
+                await saveOutsourcingList(next);
+            } catch (e) {
+                UIUtils.toast('수정하지 못했습니다.', 'error');
+                return;
+            }
+            _editingOsId = '';
+            UIUtils.toast('수정했습니다.', 'success');
+            showOutsourcingModalView();
+            paint();
+        }
+
+        async function toggleOutsourcingActive(id) {
+            if (!canWrite()) { UIUtils.toast('수정 권한이 없습니다.', 'warning'); return; }
+            const target = _outsourcing.find(x => x.id === id);
+            if (!target) return;
+            const next = _outsourcing.map(x => x.id === id ? Object.assign({}, x, { active: x.active === false, updatedAt: new Date().toISOString() }) : x);
+            try {
+                await saveOutsourcingList(next);
+            } catch (e) {
+                UIUtils.toast('상태를 변경하지 못했습니다.', 'error');
+                return;
+            }
+            UIUtils.toast(target.active === false ? `${target.name}: 근무중으로 변경했습니다.` : `${target.name}: 종료 처리했습니다.`, 'success');
+            showOutsourcingModalView();
+        }
+
+        function removeOutsourcing(id) {
+            if (!canWrite()) { UIUtils.toast('삭제 권한이 없습니다.', 'warning'); return; }
+            const target = _outsourcing.find(x => x.id === id);
+            if (!target) return;
+            UIUtils.confirm(`'${target.name}'을(를) 아웃소싱 명단에서 삭제할까요? (기존 일지 기록은 유지됩니다)`, async function () {
+                try {
+                    await saveOutsourcingList(_outsourcing.filter(x => x.id !== id));
+                } catch (e) {
+                    UIUtils.toast('삭제하지 못했습니다.', 'error');
+                    return;
+                }
+                UIUtils.toast('삭제했습니다.', 'success');
+                showOutsourcingModalView();
+            });
         }
 
         function copyPrevious() {
@@ -1051,7 +1425,9 @@
 
         return {
             render, refreshInPlace, open, move, goToday, setCalMonth, shiftCalMonth,
-            setHistoryScope, jumpTo, set, setNote, removePerson, openPicker, addPicked, copyPrevious, save
+            setHistoryScope, jumpTo, set, setNote, removePerson, openPicker, addPicked, copyPrevious, save,
+            openOutsourcingModal, closeOutsourcingModal, addOutsourcing, editOutsourcing, cancelOutsourcingEdit,
+            saveOutsourcingEdit, toggleOutsourcingActive, removeOutsourcing
         };
     })();
 

@@ -1120,16 +1120,19 @@ var ReworkWipModule = (function () {
             var nameOf = function (u) { return String(u.displayName || u.username || u.id || '').trim(); };
             var ids = (typeof AuthModule.getIncomingInspNotifyRecipientIds === 'function')
                 ? AuthModule.getIncomingInspNotifyRecipientIds('rework_inbound') : [];
-            if (ids && ids.length) {
+            var hasChannel = (ids || []).indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0;
+            ids = (ids || []).filter(function (id) { return id !== AuthModule.SLACK_CHANNEL_ID; });
+            var channelText = hasChannel ? ' + Slack 채널' : '';
+            if (ids.length) {
                 var names = users.filter(function (u) { return u && ids.indexOf(String(u.id)) >= 0; }).map(nameOf).filter(Boolean);
-                return '수신 대상 (관리자 지정): ' + (names.length ? names.join(', ') : '지정된 사용자 ' + ids.length + '명');
+                return '수신 대상 (관리자 지정): ' + (names.length ? names.join(', ') : '지정된 사용자 ' + ids.length + '명') + channelText;
             }
             var mgrs = users.filter(function (u) {
                 if (!u || u.active === false) return false;
                 var roles = [].concat(Array.isArray(u.roles) ? u.roles : [], u.role).map(String);
                 return roles.indexOf('prod_manager') >= 0;
             }).map(nameOf).filter(Boolean);
-            return '수신 대상 (생산관리자 전체): ' + (mgrs.length ? mgrs.join(', ') : '등록된 생산관리자 없음');
+            return '수신 대상 (생산관리자 전체): ' + (mgrs.length ? mgrs.join(', ') : '등록된 생산관리자 없음') + channelText;
         } catch (e) {
             return '수신 대상: 생산관리자';
         }
@@ -1304,13 +1307,19 @@ var ReworkWipModule = (function () {
             try {
                 var ids = (typeof AuthModule.getIncomingInspNotifyRecipientIds === 'function')
                     ? AuthModule.getIncomingInspNotifyRecipientIds('rework_inbound') : [];
-                var target = (ids && ids.length)
-                    ? { targetType: 'user', targetIds: ids }
-                    : { targetType: 'role', targetIds: ['prod_manager'] };
-                AuthModule.sendInternalMessage(Object.assign(target, {
+                var people = (ids || []).filter(function (id) { return id !== AuthModule.SLACK_CHANNEL_ID; });
+                var message = {
                     title: title, body: body, category: 'rework-wip', priority: 'normal',
                     senderName: _currentUserName() || '시스템'
-                }));
+                };
+                var target = people.length
+                    ? { targetType: 'user', targetIds: ids }
+                    : { targetType: 'role', targetIds: ['prod_manager'] };
+                AuthModule.sendInternalMessage(Object.assign(target, message));
+                // 채널만 지정한 경우: 생산관리자 역할에 보내고 채널에도 게시
+                if (!people.length && ids && ids.length) {
+                    AuthModule.sendInternalMessage(Object.assign({ targetType: 'user', targetIds: ids }, message));
+                }
             } catch (e) {
                 console.warn('[ReworkWipModule] 생산관리자 보고 실패:', e);
             }

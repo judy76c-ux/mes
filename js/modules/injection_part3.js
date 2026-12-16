@@ -848,7 +848,7 @@ var PaintIncomingInspectionModule = (function() {
     }
 
     function _autoSelectNotifyUsers(checkboxClass) {
-        const checks = Array.from(document.querySelectorAll('.' + (checkboxClass || 'pi-special-notify-user')));
+        const checks = Array.from(document.querySelectorAll('.' + (checkboxClass || 'pi-special-notify-user') + ':not([data-slack-channel])'));
         const saved = (typeof AuthModule !== 'undefined' && AuthModule.getProdNotifyRecipientIds)
             ? AuthModule.getProdNotifyRecipientIds()
             : [];
@@ -895,7 +895,7 @@ var PaintIncomingInspectionModule = (function() {
                 <button type="button" class="btn btn-outline btn-sm" onclick="PaintIncomingInspectionModule.toggleOver6NotifyUsers(true, '${cls}')">전체 선택</button>
             </div>
             '<div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:10px;">품질 관리자·생산 관리자 중 통보받을 담당자를 선택하세요. 선택한 담당자는 저장되어 다음에도 미리 선택됩니다.</div>
-            <div style="display:flex;flex-direction:column;gap:12px;max-height:180px;overflow:auto;">${roleBlocks}</div>
+            <div style="display:flex;flex-direction:column;gap:12px;max-height:180px;overflow:auto;">${typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(cls, (selectedIds || []).indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0) : ''}${roleBlocks}</div>
         </div>`;
     }
 
@@ -908,7 +908,7 @@ var PaintIncomingInspectionModule = (function() {
 
     function toggleOver6NotifyUsers(forceCheck, checkboxClass) {
         const cls = checkboxClass || 'pi-over6-notify-user';
-        const checks = Array.from(document.querySelectorAll('.' + cls));
+        const checks = Array.from(document.querySelectorAll('.' + cls + ':not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
@@ -1690,7 +1690,7 @@ var PaintIncomingInspectionModule = (function() {
                 ${row('유효기간 확인', d.expDateCheck || '-')}
                 ${_isShortUse(d.verdict) ? row('단기소진 조건 입고 사유', d.specialReason || '-') : ''}
                 ${(d.expDateCheck === '6개월 이상' || _isShortUse(d.verdict)) ? row('생산 통보', (d.over6Notified || d.specialNotified)
-                    ? `✓ 통보 완료${((d.specialNotifyRecipients || d.over6NotifyRecipients || []).length) ? ` (${(d.specialNotifyRecipients || d.over6NotifyRecipients || []).length}명)` : ''}`
+                    ? `✓ 통보 완료${((d.specialNotifyRecipients || d.over6NotifyRecipients || []).filter(id => id !== '__slack_channel__').length) ? ` (${(d.specialNotifyRecipients || d.over6NotifyRecipients || []).filter(id => id !== '__slack_channel__').length}명)` : ''}`
                     : '미통보') : ''}
                 ${_isShortUse(d.verdict) ? row('생산 확인', d.prodConfirmed
                     ? `✓ 확인 완료 (${d.prodConfirmedBy || '-'}${d.prodConfirmedAt ? ' / ' + String(d.prodConfirmedAt).slice(0, 10) : ''})`

@@ -612,7 +612,7 @@ const PaintingIncomingModule = (function() {
             '<button type="button" class="btn btn-outline btn-sm" onclick="PaintingWorkModule.toggleNotifyUsers(\'' + prefix + '\', true)">전체 선택</button>' +
             '</div>' +
             '<div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:5px;">' + helpText + '</div>' +
-            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + roleBlocks + '</div>' +
+            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user', typeof selectedIds !== 'undefined' && (selectedIds || []).indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0) : '') + roleBlocks + '</div>' +
             '</div>';
     }
 
@@ -623,7 +623,7 @@ const PaintingIncomingModule = (function() {
     }
 
     function toggleNotifyUsers(prefix, forceCheck) {
-        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user'));
+        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
@@ -946,6 +946,7 @@ const PaintingIncomingModule = (function() {
 
             const recipientNames = function(ids) {
                 return (ids || []).map(function(id) {
+                    if (typeof AuthModule !== 'undefined' && id === AuthModule.SLACK_CHANNEL_ID) return 'Slack 채널(전체)';
                     const user = users.find(function(row) { return String(row.id) === String(id); });
                     return user ? (user.displayName || user.username || user.id) : String(id || '');
                 }).filter(Boolean).join(', ');
@@ -1566,7 +1567,7 @@ const PaintingWorkModule = (function() {
             '</div>' +
             '<div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:5px;">' + helpText +
             ' 선택한 담당자는 저장되어 다음에도 미리 선택됩니다.</div>' +
-            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + roleBlocks + '</div>' +
+            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user', typeof selectedIds !== 'undefined' && (selectedIds || []).indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0) : '') + roleBlocks + '</div>' +
             '</div>';
     }
 
@@ -1577,7 +1578,7 @@ const PaintingWorkModule = (function() {
     }
 
     function toggleNotifyUsers(prefix, forceCheck) {
-        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user'));
+        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
@@ -13585,7 +13586,7 @@ const PaintingInspectionModule = (function() {
             '<button type="button" class="btn btn-outline btn-sm" onclick="PaintingInspectionModule.toggleEditNotifyUsers(\'' + prefix + '\', true)">전체 선택</button>' +
             '</div>' +
             '<div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:5px;">' + helpText + '</div>' +
-            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + roleBlocks + '</div>' +
+            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow:auto;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user', (selectedIds || []).indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0) : '') + roleBlocks + '</div>' +
             '</div>';
     }
 
@@ -13596,7 +13597,7 @@ const PaintingInspectionModule = (function() {
     }
 
     function toggleEditNotifyUsers(prefix, forceCheck) {
-        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user'));
+        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck

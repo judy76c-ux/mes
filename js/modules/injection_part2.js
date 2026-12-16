@@ -499,11 +499,11 @@ var InjectionWarehouseModule = (function() {
             'onclick="InjectionWarehouseModule.toggleSiteInboundShortageNotify(true)">전체 선택</button></div>' +
             '<div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;">' +
             '생산관리자·도장라인운영자를 선택하세요. 선택한 대상은 저장되며, 에러 처리 시 쪽지로 발송됩니다.</div>' +
-            '<div style="display:flex;flex-direction:column;gap:12px;max-height:200px;overflow:auto;">' + blocks + '</div></div>';
+            '<div style="display:flex;flex-direction:column;gap:12px;max-height:200px;overflow:auto;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml('inj-site-shortage-notify-user', saved.indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0) : '') + blocks + '</div></div>';
     }
 
     function toggleSiteInboundShortageNotify(forceCheck) {
-        const checks = Array.from(document.querySelectorAll('.inj-site-shortage-notify-user'));
+        const checks = Array.from(document.querySelectorAll('.inj-site-shortage-notify-user:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
@@ -2171,6 +2171,7 @@ var InjectionWarehouseModule = (function() {
                 </label>
                 <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">선택한 담당자는 저장되어 다음에도 미리 선택됩니다.</div>
                 <div id="${prefix}NotifyUserWrap" style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;">
+                    ${typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user') : ''}
                     ${checks}
                 </div>
             </div>`;

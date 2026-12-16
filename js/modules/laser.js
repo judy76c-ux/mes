@@ -99,7 +99,7 @@ var LaserWorkModule = (function() {
             '</div>' +
             '<div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:10px;">' + helpText +
             ' 선택한 담당자는 저장되어 다음에도 미리 선택됩니다.</div>' +
-            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:12px;max-height:180px;overflow:auto;">' + roleBlocks + '</div>' +
+            '<div id="' + prefix + 'NotifyUserWrap" style="display:flex;flex-direction:column;gap:12px;max-height:180px;overflow:auto;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user') : '') + roleBlocks + '</div>' +
             '</div>';
     }
 
@@ -110,7 +110,7 @@ var LaserWorkModule = (function() {
     }
 
     function toggleNotifyUsers(prefix, forceCheck) {
-        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user'));
+        const checks = Array.from(document.querySelectorAll('.' + prefix + '-notify-user:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
@@ -7793,6 +7793,9 @@ var LaserStandbyModule = (function() {
 
     function _renderStandbyNotifyDisplay() {
         const recipients = _notifyRecipientNames(_notifyRecipients);
+        if (typeof AuthModule !== 'undefined' && _notifyRecipients.indexOf(AuthModule.SLACK_CHANNEL_ID) >= 0) {
+            recipients.push({ name: 'Slack 채널(전체)' });
+        }
         const chips = recipients.length
             ? recipients.map(function(u) {
                 return '<span style="display:inline-block;padding:3px 9px;border-radius:999px;font-size:0.76rem;font-weight:600;background:#fff;border:1px solid rgba(217,119,6,0.3);color:#d97706;">' + _escapeHtml(u.name) + '</span>';
@@ -7839,7 +7842,7 @@ var LaserStandbyModule = (function() {
             '<div style="font-size:0.78rem;font-weight:700;color:#d97706;">통보 대상 편집 (한 번 저장하면 계속 재사용)</div>' +
             '<button type="button" class="btn btn-outline btn-sm" onclick="LaserStandbyModule.toggleStandbyNotifyUsers(true)">전체 선택</button>' +
             '</div>' +
-            '<div style="display:flex;flex-direction:column;gap:10px;max-height:160px;overflow:auto;margin-bottom:8px;">' + body + '</div>' +
+            '<div style="display:flex;flex-direction:column;gap:10px;max-height:160px;overflow:auto;margin-bottom:8px;">' + (typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml('lsbStandby-notify-user', savedSet.has(AuthModule.SLACK_CHANNEL_ID)) : '') + body + '</div>' +
             '<div style="display:flex;gap:6px;justify-content:flex-end;">' +
             '<button type="button" class="btn btn-secondary btn-sm" onclick="LaserStandbyModule.toggleStandbyNotifyEditor(false)">취소</button>' +
             '<button type="button" class="btn btn-primary btn-sm" onclick="LaserStandbyModule.saveStandbyNotifyRecipients()">저장</button>' +
@@ -7863,7 +7866,7 @@ var LaserStandbyModule = (function() {
     }
 
     function toggleStandbyNotifyUsers(forceCheck) {
-        const checks = Array.from(document.querySelectorAll('.lsbStandby-notify-user'));
+        const checks = Array.from(document.querySelectorAll('.lsbStandby-notify-user:not([data-slack-channel])'));
         if (!checks.length) return;
         const shouldCheck = typeof forceCheck === 'boolean'
             ? forceCheck
@@ -11460,6 +11463,7 @@ var LaserStandbyModule = (function() {
                 </label>
                 <div style="font-size:0.72rem;color:var(--text-muted);margin-top:4px;">선택한 담당자는 저장되어 다음에도 미리 선택됩니다.</div>
                 <div id="${prefix}NotifyUserWrap" style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;">
+                    ${typeof AuthModule !== 'undefined' && AuthModule.slackChannelOptionHtml ? AuthModule.slackChannelOptionHtml(prefix + '-notify-user') : ''}
                     ${checks}
                 </div>
             </div>`;
