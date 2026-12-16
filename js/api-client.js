@@ -336,9 +336,9 @@ const ApiClient = (function() {
     }, 20000);
   }
 
-  // Slack 채널 Incoming Webhook 발송 (쪽지 미러)
+  // Slack 발송 (쪽지 미러): DM 우선, ID 없는 수신자는 채널 게시. targets = [{ slackId, name }]
   async function sendSlackNotify(payload) {
-    return request('POST', '/api/notify/slack', payload || {}, 10000);
+    return request('POST', '/api/notify/slack', payload || {}, 30000);
   }
 
   // 알림 설정 확인
@@ -351,9 +351,9 @@ const ApiClient = (function() {
     return request('POST', '/api/notify/test', payload || {}, 20000);
   }
 
-  // Slack 웹훅 테스트 (채널에 실제 메시지 1건 발송)
-  async function testSlackConnection() {
-    return request('POST', '/api/notify/slack/test', {}, 10000);
+  // Slack 테스트 (slackId로 DM, 채널에 실제 메시지 1건 발송)
+  async function testSlackConnection(payload) {
+    return request('POST', '/api/notify/slack/test', payload || {}, 20000);
   }
 
   async function deletePhoto(relUrl) {

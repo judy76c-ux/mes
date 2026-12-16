@@ -11112,20 +11112,27 @@ const SettingsModule = (function() {
                 <div class="card-header">
                     <h4>
                         <span class="material-symbols-outlined" style="color:#4A154B;">campaign</span>
-                        Slack 채널 알림 (무료)
+                        Slack 알림 (DM 우선)
                     </h4>
                 </div>
                 <div class="card-body">
                     <p style="margin:0 0 14px;font-size:0.875rem;color:var(--text-secondary);line-height:1.65;">
-                        MES <strong>쪽지</strong>가 저장되면 같은 내용을 Slack 채널에도 보냅니다.<br>
+                        MES <strong>쪽지</strong>가 저장되면 Slack ID가 있는 수신자에게는 DM으로 보내고, ID가 없는 수신자가 있으면 채널에 올립니다.<br>
                         <span style="font-size:.8rem;color:var(--text-muted);">
                             준비: ① <a href="https://api.slack.com/apps" target="_blank" rel="noopener">api.slack.com/apps</a> → Create App → Incoming Webhooks On
-                            → ② 채널 선택(#mes-알림) → Webhook URL 복사 → 아래에 저장
+                            → ② 채널 선택(#mes-알림) → Webhook URL 복사<br>
+                            DM: ③ OAuth &amp; Permissions → Bot Token Scopes에 <strong>chat:write</strong> 추가 → 앱 (재)설치 → Bot Token(xoxb-) 복사
+                            → ④ 사용자 관리에 Slack 멤버 ID 입력
                         </span>
                     </p>
+                    <div style="margin-bottom:10px;">
+                        <label class="form-label">Bot Token (DM용)</label>
+                        <input class="form-input" id="slackBotToken" type="password"
+                            placeholder="xoxb-..." autocomplete="off">
+                    </div>
                     <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:flex-end;margin-bottom:12px;">
                         <div>
-                            <label class="form-label">Incoming Webhook URL</label>
+                            <label class="form-label">Incoming Webhook URL (ID 없는 수신자용 채널)</label>
                             <input class="form-input" id="slackWebhookUrl" type="password"
                                 placeholder="https://hooks.slack.com/services/..." autocomplete="off">
                         </div>
@@ -11350,17 +11357,36 @@ const SettingsModule = (function() {
         } catch(e) {}
     }
 
+    function _slackStatusHtml(ok, text) {
+        return '<span style="color:var(--accent-' + (ok ? 'green' : 'red') + ');"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">'
+            + (ok ? 'check_circle' : 'error') + '</span> ' + _tgEsc(text) + '</span>';
+    }
+
+    async function _readSlackConfig() {
+        let cfg = null;
+        if (typeof ApiClient !== 'undefined' && ApiClient.getConfig) {
+            cfg = await ApiClient.getConfig(SLACK_CONFIG_KEY).catch(() => null);
+        }
+        if (!cfg) cfg = await Storage.getConfigValue(SLACK_CONFIG_KEY).catch(() => null);
+        return cfg || {};
+    }
+
+    function _slackSavedSummary(cfg) {
+        if (cfg.botToken && cfg.webhookUrl) return 'Bot Token과 Webhook이 저장되어 있습니다. DM 우선, ID 없는 수신자는 채널로 전달됩니다.';
+        if (cfg.botToken) return 'Bot Token만 저장되어 있습니다. Slack ID가 없는 수신자에게는 Slack 알림이 가지 않습니다.';
+        return 'Webhook만 저장되어 있습니다. 모든 쪽지가 채널로 전달됩니다.';
+    }
+
     async function _loadSlackConfig() {
         try {
-            let cfg = await Storage.getConfigValue(SLACK_CONFIG_KEY).catch(() => null);
-            if ((!cfg || !cfg.webhookUrl) && typeof ApiClient !== 'undefined' && ApiClient.getConfig) {
-                cfg = await ApiClient.getConfig(SLACK_CONFIG_KEY).catch(() => null);
-            }
-            if (!cfg || !cfg.webhookUrl) return;
-            const el = document.getElementById('slackWebhookUrl');
-            if (el) el.value = '••••••••';
+            const cfg = await _readSlackConfig();
+            if (!cfg.webhookUrl && !cfg.botToken) return;
+            const urlEl = document.getElementById('slackWebhookUrl');
+            if (urlEl && cfg.webhookUrl) urlEl.value = '••••••••';
+            const tokenEl = document.getElementById('slackBotToken');
+            if (tokenEl && cfg.botToken) tokenEl.value = '••••••••';
             const statusEl = document.getElementById('slackNotifyStatus');
-            if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-green);"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">check_circle</span> Slack Webhook이 저장되어 있습니다. 쪽지 발송 시 채널에도 전달됩니다.</span>';
+            if (statusEl) statusEl.innerHTML = _slackStatusHtml(true, _slackSavedSummary(cfg));
         } catch(e) {}
     }
 
@@ -11515,24 +11541,36 @@ const SettingsModule = (function() {
     }
 
     async function saveSlackConfig() {
-        const el = document.getElementById('slackWebhookUrl');
-        const url = el ? el.value.trim() : '';
-        if (!url || url === '••••••••') {
-            UIUtils.toast('Slack Webhook URL을 입력하세요.', 'warning'); return;
+        const urlEl = document.getElementById('slackWebhookUrl');
+        const tokenEl = document.getElementById('slackBotToken');
+        const read = el => {
+            const v = el ? el.value.trim() : '';
+            return v === '••••••••' ? '' : v;
+        };
+        const url = read(urlEl);
+        const token = read(tokenEl);
+        if (!url && !token) {
+            UIUtils.toast('새 Bot Token 또는 Webhook URL을 입력하세요.', 'warning'); return;
         }
-        if (!_isSlackWebhookUrl(url)) {
+        if (url && !_isSlackWebhookUrl(url)) {
             UIUtils.toast('Webhook URL은 https://hooks.slack.com/services/ 로 시작해야 합니다.', 'warning');
             return;
         }
+        if (token && !token.startsWith('xoxb-')) {
+            UIUtils.toast('Bot Token은 xoxb- 로 시작해야 합니다.', 'warning');
+            return;
+        }
         try {
-            const existing = await Storage.getConfigValue(SLACK_CONFIG_KEY).catch(() => ({})) || {};
-            existing.webhookUrl = url;
-            await Storage.setConfigValue(SLACK_CONFIG_KEY, existing);
-            await ApiClient.setConfig(SLACK_CONFIG_KEY, existing);
-            if (el) el.value = '••••••••';
+            const cfg = await _readSlackConfig();
+            if (url) cfg.webhookUrl = url;
+            if (token) cfg.botToken = token;
+            await Storage.setConfigValue(SLACK_CONFIG_KEY, cfg);
+            await ApiClient.setConfig(SLACK_CONFIG_KEY, cfg);
+            if (url && urlEl) urlEl.value = '••••••••';
+            if (token && tokenEl) tokenEl.value = '••••••••';
             const statusEl = document.getElementById('slackNotifyStatus');
-            if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-green);"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">check_circle</span> 저장되었습니다. 쪽지 발송 시 Slack 채널에도 전달됩니다.</span>';
-            UIUtils.toast('Slack Webhook이 저장되었습니다.', 'success');
+            if (statusEl) statusEl.innerHTML = _slackStatusHtml(true, _slackSavedSummary(cfg));
+            UIUtils.toast('Slack 설정이 저장되었습니다.', 'success');
         } catch(e) {
             UIUtils.toast('저장 실패: ' + e.message, 'error');
         }
@@ -11542,14 +11580,12 @@ const SettingsModule = (function() {
         const statusEl = document.getElementById('slackNotifyStatus');
         if (statusEl) statusEl.innerHTML = '<span style="color:var(--text-muted);">테스트 중…</span>';
         try {
-            const result = await ApiClient.testSlackConnection();
-            if (statusEl) {
-                statusEl.innerHTML = result.success
-                    ? '<span style="color:var(--accent-green);"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">check_circle</span> ' + (result.message || '연결 성공') + '</span>'
-                    : '<span style="color:var(--accent-red);"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">error</span> ' + (result.message || '연결 실패') + '</span>';
-            }
+            const cur = AuthModule.getCurrentUser && AuthModule.getCurrentUser();
+            const me = cur && (AuthModule.getUsers() || []).find(u => String(u.id) === String(cur.id));
+            const result = await ApiClient.testSlackConnection({ slackId: (me && me.slackId) || '' });
+            if (statusEl) statusEl.innerHTML = _slackStatusHtml(!!result.success, result.message || (result.success ? '연결 성공' : '연결 실패'));
         } catch(e) {
-            if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-red);"><span class="material-symbols-outlined" style="font-size:14px;vertical-align:-2px;">error</span> ' + e.message + '</span>';
+            if (statusEl) statusEl.innerHTML = _slackStatusHtml(false, e.message);
         }
     }
 
@@ -13953,6 +13989,9 @@ const SettingsModule = (function() {
             <div class="form-group"><label class="form-label">텔레그램 Chat ID <span style="font-size:.75rem;color:var(--text-muted);font-weight:400;">(@userinfobot 으로 확인)</span></label>
                 <input type="text" class="form-input" id="umChatId" value="${_esc(u ? (u.chatId || '') : '')}" placeholder="예: 123456789">
             </div>
+            <div class="form-group"><label class="form-label">Slack 멤버 ID <span style="font-size:.75rem;color:var(--text-muted);font-weight:400;">(Slack 프로필 ⋮ → 멤버 ID 복사)</span></label>
+                <input type="text" class="form-input" id="umSlackId" value="${_esc(u ? (u.slackId || '') : '')}" placeholder="예: U01ABCD2EFG">
+            </div>
             <div class="form-group"><label class="form-label">역할</label>
                 <div id="umRoleRows">
                     ${selectedRoles.map((role, index) => roleRow(role, index > 0)).join('')}
@@ -14007,6 +14046,7 @@ const SettingsModule = (function() {
         const password    = (document.getElementById('umPassword')    || {}).value || '';
         const phone       = (document.getElementById('umPhone')       || {}).value || '';
         const chatId      = (document.getElementById('umChatId')      || {}).value || '';
+        const slackId     = String((document.getElementById('umSlackId') || {}).value || '').trim().toUpperCase();
         const sealFont    = (document.getElementById('umSealFont')    || {}).value || 'gothic';
         const selectedRoles = Array.from(document.querySelectorAll('.um-role-select'))
             .map(select => String(select.value || '').trim())
@@ -14017,6 +14057,9 @@ const SettingsModule = (function() {
 
         if (!username.trim()) { UIUtils.toast('사용자 ID를 입력하세요.', 'warning'); return; }
         if (!displayName.trim()) { UIUtils.toast('이름을 입력하세요.', 'warning'); return; }
+        if (slackId && !/^[UW][A-Z0-9]{6,}$/.test(slackId)) {
+            UIUtils.toast('Slack 멤버 ID는 U 또는 W로 시작하는 영문·숫자입니다.', 'warning'); return;
+        }
 
         const users = AuthModule.getUsers();
         if (userId) {
@@ -14025,7 +14068,7 @@ const SettingsModule = (function() {
             if (idx < 0) return;
             const photo = _pendingPhoto !== undefined ? (_pendingPhoto || null) : (users[idx].photo || null);
             const seal = _pendingSeal !== undefined ? (_pendingSeal || null) : (users[idx].seal || null);
-            users[idx] = { ...users[idx], displayName: displayName.trim(), phone: phone.trim(), chatId: chatId.trim(), photo, seal, sealFont, role, roles, active,
+            users[idx] = { ...users[idx], displayName: displayName.trim(), phone: phone.trim(), chatId: chatId.trim(), slackId, photo, seal, sealFont, role, roles, active,
                            ...(password ? { password } : {}) };
         } else {
             /* 추가 */
@@ -14034,7 +14077,7 @@ const SettingsModule = (function() {
                 UIUtils.toast('이미 존재하는 사용자 ID입니다.', 'warning'); return;
             }
             users.push({ id: 'user_' + Date.now(), username: username.trim(),
-                         displayName: displayName.trim(), password, phone: phone.trim(), chatId: chatId.trim(), photo: _pendingPhoto || null, seal: _pendingSeal || null, sealFont, role, roles, active, createdAt: new Date().toISOString() });
+                         displayName: displayName.trim(), password, phone: phone.trim(), chatId: chatId.trim(), slackId, photo: _pendingPhoto || null, seal: _pendingSeal || null, sealFont, role, roles, active, createdAt: new Date().toISOString() });
         }
         _pendingPhoto = null;
         _pendingSeal = null;

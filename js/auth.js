@@ -1017,6 +1017,22 @@ const AuthModule = (function () {
         return out;
     }
 
+    /* Slack 발송 대상 = 수신 대상(사용자·역할·전체)을 활성 사용자로 펼친 목록.
+       ID가 없는 사람도 포함해야 서버가 채널 게시가 필요한지 판단할 수 있다. */
+    function _slackTargetsForMessages(batch) {
+        return _getUsers()
+            .filter(function(u) {
+                return u && u.active !== false
+                    && (batch || []).some(function(msg) { return _messageTargetsUser(msg, u); });
+            })
+            .map(function(u) {
+                return {
+                    slackId: String(u.slackId || '').trim(),
+                    name: String(u.displayName || u.username || u.id || '')
+                };
+            });
+    }
+
     function _flushTelegramMirrors(batch) {
         if (!batch || !batch.length) return;
         if (typeof ApiClient === 'undefined' || typeof ApiClient.sendNotify !== 'function') return;
@@ -1068,9 +1084,11 @@ const AuthModule = (function () {
                     title: msg.title,
                     body: msg.body,
                     senderName: msg.senderName,
-                    recipients: []
+                    recipients: [],
+                    messages: []
                 };
             }
+            groups[key].messages.push(msg);
             (msg.recipients || []).forEach(function(rec) { groups[key].recipients.push(rec); });
         });
         Object.keys(groups).forEach(function(key) {
@@ -1079,15 +1097,19 @@ const AuthModule = (function () {
                 title: g.title,
                 body: g.body,
                 senderName: g.senderName,
-                recipientsLabel: _formatSlackRecipientLabel(g.recipients)
+                recipientsLabel: _formatSlackRecipientLabel(g.recipients),
+                targets: _slackTargetsForMessages(g.messages)
             }).then(function(result) {
+                if (result && result.failed && result.failed.length) {
+                    console.warn('[AuthModule] Slack DM 실패:', result.failed);
+                }
                 if (result && result.skipped) {
-                    console.info('[AuthModule] Slack 채널 미설정 — 쪽지만 저장했습니다.');
+                    console.info('[AuthModule] Slack 미설정 수신자가 있습니다 — 쪽지는 저장했습니다.');
                 } else if (result && result.success === false) {
-                    console.warn('[AuthModule] Slack 채널 알림 실패:', result.detail || result.error);
+                    console.warn('[AuthModule] Slack 알림 실패:', result.detail || result.error);
                 }
             }).catch(function(e) {
-                console.warn('[AuthModule] Slack 채널 알림 실패:', e);
+                console.warn('[AuthModule] Slack 알림 실패:', e);
             });
         });
     }

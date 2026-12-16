@@ -1,10 +1,10 @@
 /**
  * 알림 라우트
  * POST /api/notify              — 텔레그램 메시지 발송 (레거시)
- * POST /api/notify/slack        — Slack 채널 Incoming Webhook 발송
+ * POST /api/notify/slack        — Slack DM 우선, DM을 못 받는 수신자는 채널(Incoming Webhook) 게시
  * GET  /api/notify/config       — 설정 확인
  * POST /api/notify/test         — 텔레그램 연결 테스트
- * POST /api/notify/slack/test   — Slack 웹훅 테스트 발송
+ * POST /api/notify/slack/test   — Slack 웹훅·DM 테스트 발송
  */
 const https = require('https');
 const { URL } = require('url');
@@ -24,17 +24,17 @@ async function _getConfigRow(pool, key) {
   } catch { return null; }
 }
 
-function _httpsJsonPost(hostname, path, body) {
+function _httpsJsonPost(hostname, path, body, extraHeaders) {
   return new Promise((resolve, reject) => {
     const bodyStr = JSON.stringify(body);
     const req = https.request({
       hostname,
       path,
       method: 'POST',
-      headers: {
+      headers: Object.assign({
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Length': Buffer.byteLength(bodyStr, 'utf8')
-      }
+      }, extraHeaders || {})
     }, (res) => {
       let data = '';
       res.on('data', c => { data += c; });
@@ -45,6 +45,7 @@ function _httpsJsonPost(hostname, path, body) {
       });
     });
     req.on('error', reject);
+    req.setTimeout(8000, () => req.destroy(new Error('응답 시간 초과')));
     req.write(bodyStr);
     req.end();
   });
@@ -70,6 +71,78 @@ function _slackPost(webhookUrl, payload) {
   const u = _parseSlackWebhook(webhookUrl);
   if (!u) return Promise.reject(new Error('Slack Webhook URL이 올바르지 않습니다.'));
   return _httpsJsonPost(u.hostname, u.pathname + u.search, payload);
+}
+
+/* Bot Token으로 개인 DM 발송. 실패 사유는 던지지 않고 결과로 돌려준다(채널 게시로 대신하기 위해). */
+async function _slackDm(botToken, slackId, text) {
+  try {
+    const result = await _httpsJsonPost('slack.com', '/api/chat.postMessage',
+      { channel: slackId, text }, { Authorization: `Bearer ${botToken}` });
+    const ok = !!(result.body && result.body.ok);
+    return { ok, error: ok ? '' : String((result.body && result.body.error) || result.status) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+async function _slackChannel(webhookUrl, text) {
+  const result = await _slackPost(webhookUrl, { text });
+  const ok = result.status === 200 && String(result.raw || result.body) === 'ok';
+  return { ok, error: ok ? '' : String(result.raw || result.status) };
+}
+
+/**
+ * DM 우선 발송. targets = [{ slackId, name }] (수신 대상 사용자 전원, ID가 없으면 slackId는 빈 값)
+ * Slack ID가 없거나 DM이 실패한 수신자가 있으면 채널에 1건만 게시한다.
+ */
+async function _deliverSlack(cfg, payload) {
+  const botToken = cfg.botToken || '';
+  const webhookUrl = cfg.webhookUrl || '';
+  const targets = Array.isArray(payload.targets) ? payload.targets : [];
+  const dmTargets = [];
+  const channelNames = [];
+  const seen = new Set();
+  targets.forEach((t) => {
+    const slackId = String((t && t.slackId) || '').trim();
+    const name = String((t && t.name) || '').trim();
+    if (!botToken || !slackId) { channelNames.push(name); return; }
+    if (seen.has(slackId)) return;
+    seen.add(slackId);
+    dmTargets.push({ slackId, name });
+  });
+
+  const dmText = _buildSlackNoteText(payload);
+  const failed = [];
+  let dmSent = 0;
+  for (let i = 0; i < dmTargets.length; i += 10) {
+    await Promise.all(dmTargets.slice(i, i + 10).map(async (t) => {
+      const r = await _slackDm(botToken, t.slackId, dmText);
+      if (r.ok) { dmSent += 1; return; }
+      failed.push({ name: t.name, error: r.error });
+      channelNames.push(t.name);
+    }));
+  }
+
+  // 대상 목록이 비어 있으면(예: 구버전 화면, 인원 없는 역할) 기존처럼 채널에 게시한다.
+  const needChannel = channelNames.length > 0 || dmSent === 0;
+  let channel = null;
+  if (needChannel && webhookUrl) {
+    // 일부가 DM으로 받았으면 채널 글의 수신자에는 DM을 못 받은 사람만 적는다.
+    const recipientsLabel = dmSent > 0
+      ? [...new Set(channelNames.filter(Boolean))].join(', ')
+      : payload.recipientsLabel;
+    channel = await _slackChannel(webhookUrl, _buildSlackNoteText({ ...payload, recipientsLabel }));
+  }
+
+  const undelivered = needChannel && !(channel && channel.ok);
+  return {
+    success: !undelivered,
+    skipped: needChannel && !webhookUrl,
+    dmSent,
+    channelPosted: !!(channel && channel.ok),
+    failed,
+    detail: channel ? (channel.error || 'ok') : ''
+  };
 }
 
 function _buildTelegramMessage(templateKey, count, extraInfo) {
@@ -242,29 +315,22 @@ module.exports = function(app, getPool) {
     res.json({ success: allOk, sent, results });
   });
 
-  /* ── POST /api/notify/slack ─── Slack 채널 발송 ────────── */
+  /* ── POST /api/notify/slack ─── Slack DM 우선 발송 ─────── */
   app.post('/api/notify/slack', async (req, res) => {
     const payload = req.body || {};
     const cfg = await _getConfigRow(getPool(), SLACK_CONFIG_KEY);
-    const webhookUrl = cfg && cfg.webhookUrl;
-    if (!webhookUrl) {
+    if (!cfg || (!cfg.webhookUrl && !cfg.botToken)) {
       return res.json({
         success: false,
         skipped: true,
-        error: 'Slack Webhook이 없습니다. 설정 > 시스템 탭에서 Webhook URL을 저장하세요.'
+        error: 'Slack 설정이 없습니다. 설정 > 시스템 탭에서 Bot Token 또는 Webhook URL을 저장하세요.'
       });
     }
     if (!String(payload.title || '').trim() && !String(payload.body || '').trim()) {
       return res.status(400).json({ error: 'title 또는 body가 필요합니다.' });
     }
     try {
-      const result = await _slackPost(webhookUrl, { text: _buildSlackNoteText(payload) });
-      const ok = result.status === 200 && String(result.raw || result.body) === 'ok';
-      res.json({
-        success: ok,
-        status: result.status,
-        detail: ok ? 'ok' : (result.raw || result.body)
-      });
+      res.json(await _deliverSlack(cfg, payload));
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -277,7 +343,8 @@ module.exports = function(app, getPool) {
     res.json({
       configured: !!(tg && tg.botToken),
       botTokenSet: !!(tg && tg.botToken),
-      slackWebhookSet: !!(slack && slack.webhookUrl)
+      slackWebhookSet: !!(slack && slack.webhookUrl),
+      slackBotSet: !!(slack && slack.botToken)
     });
   });
 
@@ -398,23 +465,30 @@ module.exports = function(app, getPool) {
   /* ── POST /api/notify/slack/test ─── Slack 테스트 발송 ─── */
   app.post('/api/notify/slack/test', async (req, res) => {
     const cfg = await _getConfigRow(getPool(), SLACK_CONFIG_KEY);
-    if (!cfg || !cfg.webhookUrl) {
-      return res.status(503).json({ error: 'Slack Webhook URL을 먼저 저장하세요.' });
+    if (!cfg || (!cfg.webhookUrl && !cfg.botToken)) {
+      return res.status(503).json({ error: 'Slack Bot Token 또는 Webhook URL을 먼저 저장하세요.' });
     }
+    const slackId = String((req.body && req.body.slackId) || '').trim();
+    const stamp = new Date().toLocaleString('ko-KR');
     try {
-      const result = await _slackPost(cfg.webhookUrl, {
-        text: '*[MES] Slack 연결 테스트*\n채널 알림이 정상입니다.\n_' + new Date().toLocaleString('ko-KR') + '_'
-      });
-      const ok = result.status === 200 && String(result.raw || result.body) === 'ok';
-      if (ok) {
-        res.json({ success: true, message: 'Slack 채널로 테스트 메시지를 보냈습니다. 채널·휴대폰 앱에서 확인하세요.' });
-      } else {
-        res.json({
-          success: false,
-          message: 'Slack 발송 실패 — Webhook URL과 채널 권한을 확인하세요.',
-          detail: result.raw || result.body
-        });
+      const parts = [];
+      let success = true;
+      if (cfg.botToken) {
+        if (slackId) {
+          const dm = await _slackDm(cfg.botToken, slackId, '*[MES] Slack DM 테스트*\n개인 알림이 정상입니다.\n_' + stamp + '_');
+          parts.push(dm.ok ? '내 Slack DM으로 보냈습니다.' : 'DM 실패 (' + dm.error + ')');
+          success = success && dm.ok;
+        } else {
+          parts.push('DM 테스트 생략: 사용자 관리에 내 Slack ID를 먼저 입력하세요.');
+          success = false;
+        }
       }
+      if (cfg.webhookUrl) {
+        const ch = await _slackChannel(cfg.webhookUrl, '*[MES] Slack 연결 테스트*\n채널 알림이 정상입니다.\n_' + stamp + '_');
+        parts.push(ch.ok ? '채널로 보냈습니다.' : '채널 발송 실패 (' + ch.error + ')');
+        success = success && ch.ok;
+      }
+      res.json({ success, message: parts.join(' / ') });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
