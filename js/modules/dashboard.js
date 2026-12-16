@@ -3030,12 +3030,12 @@ const DashboardModule = (function() {
             `<div style="min-width:360px;max-width:500px;">
                 <div style="background:#4A154B12;border:1px solid #4A154B40;border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:.85rem;display:flex;align-items:center;gap:8px;">
                     <span class="material-symbols-outlined" style="font-size:18px;color:#4A154B;">campaign</span>
-                    <div><strong>${label}</strong> ${count}건 알림을<br>MES 쪽지, Slack, 텔레그램(Chat ID 있는 수신자)에 함께 보냅니다.</div>
+                    <div><strong>${label}</strong> ${count}건 알림을<br>MES 쪽지, Slack DM, 텔레그램(Chat ID 있는 수신자)에 함께 보냅니다.</div>
                 </div>
                 <div style="font-size:.78rem;color:var(--text-secondary);margin-bottom:10px;line-height:1.55;">
                     <div style="color:${slackReady ? 'var(--accent-green)' : 'var(--accent-red)'};">
                         ${slackReady
-                            ? 'Slack 연결됨 — ID가 있는 수신자는 DM, 없으면 채널로 전달됩니다.'
+                            ? 'Slack 연결됨 — Slack ID가 있는 수신자에게 DM으로 전달됩니다.'
                             : 'Slack 미설정 — Slack 전달은 건너뜁니다.'}
                     </div>
                     <div style="color:${telegramReady ? 'var(--accent-green)' : 'var(--accent-red)'};">
@@ -3112,7 +3112,7 @@ const DashboardModule = (function() {
         }
         if (statusEl) {
             statusEl.innerHTML = '<span style="color:var(--accent-green);">✓ 쪽지 ' + noteOk +
-                '건 저장. Chat ID가 있는 수신자 텔레그램과 Slack에도 전달됩니다.</span>';
+                '건 저장. Chat ID가 있는 수신자 텔레그램과 Slack DM에도 전달됩니다.</span>';
         }
         setTimeout(function() { UIUtils.closeModal(); }, 1600);
     }

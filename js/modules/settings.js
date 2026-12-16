@@ -11112,12 +11112,12 @@ const SettingsModule = (function() {
                 <div class="card-header">
                     <h4>
                         <span class="material-symbols-outlined" style="color:#4A154B;">campaign</span>
-                        Slack 알림 (DM 우선)
+                        Slack 알림
                     </h4>
                 </div>
                 <div class="card-body">
                     <p style="margin:0 0 14px;font-size:0.875rem;color:var(--text-secondary);line-height:1.65;">
-                        MES <strong>쪽지</strong>가 저장되면 Slack ID가 있는 수신자에게는 DM으로 보내고, ID가 없는 수신자가 있으면 채널에 올립니다.<br>
+                        MES <strong>쪽지</strong> 수신 대상이 <strong>전체</strong>이면 채널에만, <strong>역할·개인</strong>이면 해당 사람에게 DM으로만 보냅니다. Slack ID가 없는 사람은 MES 쪽지로만 받습니다.<br>
                         <span style="font-size:.8rem;color:var(--text-muted);">
                             준비: ① <a href="https://api.slack.com/apps" target="_blank" rel="noopener">api.slack.com/apps</a> → Create App → Incoming Webhooks On
                             → ② 채널 선택(#mes-알림) → Webhook URL 복사<br>
@@ -11132,7 +11132,7 @@ const SettingsModule = (function() {
                     </div>
                     <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:flex-end;margin-bottom:12px;">
                         <div>
-                            <label class="form-label">Incoming Webhook URL (ID 없는 수신자용 채널)</label>
+                            <label class="form-label">Incoming Webhook URL (전체 알림 채널)</label>
                             <input class="form-input" id="slackWebhookUrl" type="password"
                                 placeholder="https://hooks.slack.com/services/..." autocomplete="off">
                         </div>
@@ -11372,9 +11372,9 @@ const SettingsModule = (function() {
     }
 
     function _slackSavedSummary(cfg) {
-        if (cfg.botToken && cfg.webhookUrl) return 'Bot Token과 Webhook이 저장되어 있습니다. DM 우선, ID 없는 수신자는 채널로 전달됩니다.';
-        if (cfg.botToken) return 'Bot Token만 저장되어 있습니다. Slack ID가 없는 수신자에게는 Slack 알림이 가지 않습니다.';
-        return 'Webhook만 저장되어 있습니다. 모든 쪽지가 채널로 전달됩니다.';
+        if (cfg.botToken && cfg.webhookUrl) return 'Bot Token과 Webhook이 저장되어 있습니다. 전체 알림은 채널, 역할·개인 알림은 DM으로 전달됩니다.';
+        if (cfg.botToken) return 'Bot Token만 저장되어 있습니다. 전체 알림은 Slack으로 가지 않습니다.';
+        return 'Webhook만 저장되어 있습니다. 전체 알림만 전달되고 역할·개인 알림은 Slack으로 가지 않습니다.';
     }
 
     async function _loadSlackConfig() {

@@ -1033,6 +1033,16 @@ const AuthModule = (function () {
             });
     }
 
+    /* Slack 수신 구분: 전체 > 역할 > 개인 */
+    function _slackAudienceOf(recipients) {
+        const rows = (recipients || []).filter(Boolean);
+        if (rows.some(function(r) { return r.type === 'all'; })) return { audience: 'all', audienceLabel: '' };
+        const roles = rows.filter(function(r) { return r.type === 'role'; })
+            .map(function(r) { return r.label || r.id; });
+        if (roles.length) return { audience: 'role', audienceLabel: [...new Set(roles)].join(', ') };
+        return { audience: 'user', audienceLabel: '' };
+    }
+
     function _flushTelegramMirrors(batch) {
         if (!batch || !batch.length) return;
         if (typeof ApiClient === 'undefined' || typeof ApiClient.sendNotify !== 'function') return;
@@ -1093,7 +1103,10 @@ const AuthModule = (function () {
         });
         Object.keys(groups).forEach(function(key) {
             const g = groups[key];
+            const aud = _slackAudienceOf(g.recipients);
             ApiClient.sendSlackNotify({
+                audience: aud.audience,
+                audienceLabel: aud.audienceLabel,
                 title: g.title,
                 body: g.body,
                 senderName: g.senderName,
@@ -1104,7 +1117,7 @@ const AuthModule = (function () {
                     console.warn('[AuthModule] Slack DM 실패:', result.failed);
                 }
                 if (result && result.skipped) {
-                    console.info('[AuthModule] Slack 미설정 수신자가 있습니다 — 쪽지는 저장했습니다.');
+                    console.info('[AuthModule] Slack 발송 대상 없음(설정 또는 Slack ID 없음) — 쪽지는 저장했습니다.');
                 } else if (result && result.success === false) {
                     console.warn('[AuthModule] Slack 알림 실패:', result.detail || result.error);
                 }

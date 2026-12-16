@@ -1,7 +1,7 @@
 /**
  * 알림 라우트
  * POST /api/notify              — 텔레그램 메시지 발송 (레거시)
- * POST /api/notify/slack        — Slack DM 우선, DM을 못 받는 수신자는 채널(Incoming Webhook) 게시
+ * POST /api/notify/slack        — Slack 발송: 전체는 채널(Incoming Webhook), 역할·개인은 DM
  * GET  /api/notify/config       — 설정 확인
  * POST /api/notify/test         — 텔레그램 연결 테스트
  * POST /api/notify/slack/test   — Slack 웹훅·DM 테스트 발송
@@ -92,57 +92,46 @@ async function _slackChannel(webhookUrl, text) {
 }
 
 /**
- * DM 우선 발송. targets = [{ slackId, name }] (수신 대상 사용자 전원, ID가 없으면 slackId는 빈 값)
- * Slack ID가 없거나 DM이 실패한 수신자가 있으면 채널에 1건만 게시한다.
+ * 수신 대상에 따라 발송 경로를 나눈다.
+ *   전체(all)          → 채널에만 1건
+ *   역할(role)·개인(user) → Slack ID가 있는 사람에게 DM만. 개인 내용이 채널에 보이지 않도록 채널 대체는 하지 않는다.
+ * targets = [{ slackId, name }] (수신 대상 사용자 전원, ID가 없으면 slackId는 빈 값)
  */
 async function _deliverSlack(cfg, payload) {
-  const botToken = cfg.botToken || '';
-  const webhookUrl = cfg.webhookUrl || '';
-  const targets = Array.isArray(payload.targets) ? payload.targets : [];
+  const audience = _slackAudience(payload);
+  const text = _buildSlackNoteText(payload);
+  const out = { success: false, skipped: false, audience, dmSent: 0, channelPosted: false, failed: [], noSlackId: [], detail: '' };
+
+  if (audience === 'all') {
+    if (!cfg.webhookUrl) return Object.assign(out, { skipped: true, detail: 'Webhook 없음' });
+    const channel = await _slackChannel(cfg.webhookUrl, text);
+    return Object.assign(out, { success: channel.ok, channelPosted: channel.ok, detail: channel.error || 'ok' });
+  }
+
+  if (!cfg.botToken) return Object.assign(out, { skipped: true, detail: 'Bot Token 없음' });
+
   const dmTargets = [];
-  const channelNames = [];
   const seen = new Set();
-  targets.forEach((t) => {
+  (Array.isArray(payload.targets) ? payload.targets : []).forEach((t) => {
     const slackId = String((t && t.slackId) || '').trim();
     const name = String((t && t.name) || '').trim();
-    if (!botToken || !slackId) { channelNames.push(name); return; }
+    if (!slackId) { out.noSlackId.push(name); return; }
     if (seen.has(slackId)) return;
     seen.add(slackId);
     dmTargets.push({ slackId, name });
   });
 
-  const dmText = _buildSlackNoteText(payload);
-  const failed = [];
-  let dmSent = 0;
   for (let i = 0; i < dmTargets.length; i += 10) {
     await Promise.all(dmTargets.slice(i, i + 10).map(async (t) => {
-      const r = await _slackDm(botToken, t.slackId, dmText);
-      if (r.ok) { dmSent += 1; return; }
-      failed.push({ name: t.name, error: r.error });
-      channelNames.push(t.name);
+      const r = await _slackDm(cfg.botToken, t.slackId, text);
+      if (r.ok) out.dmSent += 1;
+      else out.failed.push({ name: t.name, error: r.error });
     }));
   }
 
-  // 대상 목록이 비어 있으면(예: 구버전 화면, 인원 없는 역할) 기존처럼 채널에 게시한다.
-  const needChannel = channelNames.length > 0 || dmSent === 0;
-  let channel = null;
-  if (needChannel && webhookUrl) {
-    // 일부가 DM으로 받았으면 채널 글의 수신자에는 DM을 못 받은 사람만 적는다.
-    const recipientsLabel = dmSent > 0
-      ? [...new Set(channelNames.filter(Boolean))].join(', ')
-      : payload.recipientsLabel;
-    channel = await _slackChannel(webhookUrl, _buildSlackNoteText({ ...payload, recipientsLabel }));
-  }
-
-  const undelivered = needChannel && !(channel && channel.ok);
-  return {
-    success: !undelivered,
-    skipped: needChannel && !webhookUrl,
-    dmSent,
-    channelPosted: !!(channel && channel.ok),
-    failed,
-    detail: channel ? (channel.error || 'ok') : ''
-  };
+  out.skipped = dmTargets.length === 0;
+  out.success = dmTargets.length > 0 && out.failed.length === 0;
+  return out;
 }
 
 function _buildTelegramMessage(templateKey, count, extraInfo) {
@@ -236,6 +225,23 @@ function _chatsFromUpdates(body) {
   return out;
 }
 
+/* 수신 구분. audience가 없는 요청(새로고침 전 화면)은 수신자 표시 문구로 판정한다. */
+function _slackAudience(payload) {
+  const a = String(payload.audience || '');
+  if (a === 'all' || a === 'role' || a === 'user') return a;
+  const label = String(payload.recipientsLabel || '');
+  if (label.indexOf('전체 사용자') >= 0) return 'all';
+  return label.indexOf('역할:') >= 0 ? 'role' : 'user';
+}
+
+function _slackHeader(payload) {
+  const audience = _slackAudience(payload);
+  if (audience === 'all') return '[MES 전체]';
+  if (audience === 'user') return '[MES 개인]';
+  const roles = String(payload.audienceLabel || '').trim();
+  return roles ? `[MES 역할: ${roles}]` : '[MES 역할]';
+}
+
 function _buildSlackNoteText(payload) {
   const title = String(payload.title || 'MES 알림').trim() || 'MES 알림';
   const body = String(payload.body || '').trim();
@@ -243,7 +249,7 @@ function _buildSlackNoteText(payload) {
   const rec = String(payload.recipientsLabel || '').trim();
   const extra = String(payload.extraInfo || '').trim();
   const lines = [
-    `*[MES 쪽지] ${title}*`,
+    `*${_slackHeader(payload)} ${title}*`,
     sender ? `보낸이: ${sender}` : '',
     rec ? `수신: ${rec}` : '',
     body,
@@ -315,7 +321,7 @@ module.exports = function(app, getPool) {
     res.json({ success: allOk, sent, results });
   });
 
-  /* ── POST /api/notify/slack ─── Slack DM 우선 발송 ─────── */
+  /* ── POST /api/notify/slack ─── Slack 발송 (전체=채널, 역할·개인=DM) ── */
   app.post('/api/notify/slack', async (req, res) => {
     const payload = req.body || {};
     const cfg = await _getConfigRow(getPool(), SLACK_CONFIG_KEY);

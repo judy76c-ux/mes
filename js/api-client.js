@@ -336,7 +336,7 @@ const ApiClient = (function() {
     }, 20000);
   }
 
-  // Slack 발송 (쪽지 미러): DM 우선, ID 없는 수신자는 채널 게시. targets = [{ slackId, name }]
+  // Slack 발송 (쪽지 미러): audience 'all'은 채널, 'role'·'user'는 DM. targets = [{ slackId, name }]
   async function sendSlackNotify(payload) {
     return request('POST', '/api/notify/slack', payload || {}, 30000);
   }
