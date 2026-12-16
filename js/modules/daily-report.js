@@ -470,7 +470,7 @@
             .mp-log-table th,.mp-log-table td{border:1px solid var(--border-color);padding:5px 8px;vertical-align:middle;}
             .mp-log-table thead th{background:#f1f5f9;color:var(--text-secondary);font-size:0.76rem;font-weight:700;text-align:center;white-space:nowrap;padding:7px 8px;}
             .mp-log-table td.mp-col-fit{width:1%;white-space:nowrap;}
-            .mp-log-table td.mp-col-note{width:auto;min-width:180px;padding:3px 6px;background:#fff;}
+            .mp-log-table td.mp-col-note{width:auto;min-width:120px;padding:3px 6px;background:#fff;}
             .mp-area-cell{text-align:center;font-weight:800;font-size:0.82rem;white-space:nowrap;width:1%;}
             .mp-grp-cell{background:#fafbfc;white-space:nowrap;width:1%;}
             .mp-grp-inner{display:flex;align-items:center;justify-content:space-between;gap:8px;}
@@ -487,7 +487,7 @@
             .mp-pick-card span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text-primary);}
             .mp-del-btn{border:none;background:transparent;color:var(--text-muted);cursor:pointer;font-size:0.95rem;line-height:1;padding:2px 4px;border-radius:4px;}
             .mp-del-btn:hover{background:#fee2e2;color:#dc2626;}
-            .mp-num-input{width:64px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;}
+            .mp-num-input{width:58px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;}
             .mp-mh-val{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%;}
             .mp-mh-val.neg{color:#dc2626;} .mp-mh-val.over{color:#1d4ed8;}
             .mp-sub-cell{text-align:right;white-space:nowrap;width:1%;background:#fafbfc;font-variant-numeric:tabular-nums;}
@@ -810,7 +810,7 @@
                     const grpCell = `<td class="mp-grp-cell" rowspan="${rowSpan}" style="border-left:3px solid ${accent};">
                         <div class="mp-grp-inner">
                             <span class="mp-grp-name">${esc(g.label)}</span>
-                            ${canWrite() ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:0.74rem;" onclick="DailyManpowerModule.openPicker('${g.key}')">+ 추가</button>` : ''}
+                            ${canWrite() ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:0.74rem;" onclick="DailyManpowerModule.openPicker('${g.key}')">+ 인원 추가</button>` : ''}
                         </div>
                     </td>`;
                     const subCell = `<td class="mp-sub-cell" rowspan="${rowSpan}" id="mpSum_${g.key}">
@@ -824,7 +824,7 @@
                     if (!people.length) {
                         return `<tr>
                             ${areaCell}${grpCell}
-                            <td colspan="5" class="mp-empty-row">배치 인원이 없습니다.${canWrite() ? ` <button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:0.72rem;margin-left:4px;" onclick="DailyManpowerModule.openPicker('${g.key}')">인원 추가</button>` : ''}</td>
+                            <td colspan="5" class="mp-empty-row">배치 인원이 없습니다.${canWrite() ? " (왼쪽 '+ 인원 추가'로 등록)" : ''}</td>
                             ${subCell}${noteCell}
                         </tr>`;
                     }
@@ -889,14 +889,14 @@
                     <table class="mp-log-table">
                         <thead>
                             <tr>
-                                <th>부문</th>
-                                <th>공정 · 구분</th>
-                                <th>성명</th>
-                                <th>정규(h)</th>
-                                <th>잔업(h)</th>
-                                <th>제외(h)</th>
-                                <th>개인 MH</th>
-                                <th>구분 소계</th>
+                                <th style="width:48px;">부문</th>
+                                <th style="width:1%;">공정 · 구분</th>
+                                <th style="width:116px;">성명</th>
+                                <th style="width:68px;">정규(h)</th>
+                                <th style="width:68px;">잔업(h)</th>
+                                <th style="width:68px;">제외(h)</th>
+                                <th style="width:74px;">개인 MH</th>
+                                <th style="width:84px;">구분 소계</th>
                                 <th>특이사항 · 비고</th>
                             </tr>
                         </thead>

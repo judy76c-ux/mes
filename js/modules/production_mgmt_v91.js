@@ -17599,102 +17599,136 @@ var ProdConditionsModule = (function() {
 
     // ── C/S 프리셋 관리 뷰 ──────────────────────────────────────────
 
+    // 프리셋 화면 상태: 선택한 양식, 검색어, 펼친 차종, 등록 줄 표시 (다시 그려도 유지)
+    let _presetTab = 'A-KNOB';
+    let _presetSearch = '';
+    let _presetAddOpen = false;
+    const _presetOpenCars = new Set();
+    const CS_PRESET_TABS = { 'A-KNOB': '도장 A · KNOB', 'A-COVER': '도장 A · COVER', 'B-LINE': '도장 B' };
+
+    function _presetCarHtml(group) {
+        const openKey = `${_presetTab}|${group.carModel}`;
+        return `
+            <details data-cs-car="${_esc(group.carModel)}" ${_presetOpenCars.has(openKey) ? 'open' : ''}
+                     style="border-top:1px solid var(--border-color);">
+                <summary style="cursor:pointer;padding:10px 6px;white-space:nowrap;">
+                    <strong style="display:inline-block;min-width:7em;font-size:0.88rem;">${_esc(group.carModel)}</strong>
+                    <span style="font-size:0.78rem;color:var(--text-muted);">${group.items.length}개</span>
+                </summary>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));column-gap:24px;padding:0 6px 10px 22px;">
+                    ${group.items.map(m => {
+                        const jsPid = String(m.presetId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+                        return `
+                        <div data-cs-part-row="${_esc(m.partName)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;">
+                            <span style="font-size:0.82rem;white-space:nowrap;">${_esc(m.partName)}</span>
+                            <button type="button" title="연결 삭제"
+                                    data-cs-remove-preset="${_esc(jsPid)}" data-cs-remove-idx="${m.productIdx}"
+                                    onclick="ProdConditionsModule.removeCsMapping('${jsPid}',${m.productIdx})"
+                                    style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:16px;line-height:1;padding:0 4px;">×</button>
+                        </div>`;
+                    }).join('')}
+                </div>
+            </details>`;
+    }
+
+    // 검색은 다시 그리지 않고 행을 숨긴다 (입력 중 커서 유지)
+    function _filterPresetList(content) {
+        const q = _presetSearch.trim().toLowerCase();
+        let shown = 0;
+        content.querySelectorAll('details[data-cs-car]').forEach(box => {
+            const car = box.getAttribute('data-cs-car') || '';
+            const carHit = car.toLowerCase().includes(q);
+            let hit = 0;
+            box.querySelectorAll('[data-cs-part-row]').forEach(row => {
+                const ok = !q || carHit || (row.getAttribute('data-cs-part-row') || '').toLowerCase().includes(q);
+                row.style.display = ok ? 'flex' : 'none';
+                if (ok) hit++;
+            });
+            box.style.display = hit ? '' : 'none';
+            box.open = q ? hit > 0 : _presetOpenCars.has(`${_presetTab}|${car}`);
+            shown += hit;
+        });
+        const none = content.querySelector('#cpNoResult');
+        if (none) none.style.display = q && !shown ? '' : 'none';
+    }
+
     function _renderPresetsView(content) {
         try {
             _csPresets = _normalizedCsPresets(_csPresets);
+            if (!CS_PRESET_TABS[_presetTab]) _presetTab = 'A-KNOB';
+            const key = _presetTab;
+            const jsKey = String(key);
             const carModels = _getMasterCarModels();
-            const groups = Object.entries(CS_TPL_LABELS).map(([key, label]) => ({
-                key, label,
-                mappings: _getMappingsForCsType(key)
-            }));
+            const mappings = _getMappingsForCsType(key);
+            const cars = _groupCsMappingsByCar(mappings);
             content.innerHTML = `
             <div class="card">
-                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
-                    <h4>
-                        <span class="material-symbols-outlined">bookmark</span>
-                        C/S 프리셋 관리
-                    </h4>
-                    <button class="btn btn-outline btn-sm" data-cs-preset-action="open-modal" onclick="ProdConditionsModule.openAddPresetModal()">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+                    <h4><span class="material-symbols-outlined">bookmark</span> C/S 프리셋 관리</h4>
+                    <button class="btn btn-outline btn-sm" data-cs-preset-action="open-modal" onclick="ProdConditionsModule.openAddPresetModal()" style="white-space:nowrap;">
                         <span class="material-symbols-outlined">add</span> 고급 프리셋
                     </button>
                 </div>
                 <div class="card-body">
-                    ${_renderCsPresetAuditHtml()}
-                    <p style="font-size:0.85rem;color:var(--text-muted);margin-bottom:20px;">
-                        C/S 양식별로 <strong>차종·품명</strong>을 등록하면, 공정 C/S 기록 시 해당 조합 선택 시 C/S 양식이 자동 적용됩니다.
-                        같은 차종의 품명을 여러 개 선택해서 한 번에 등록할 수 있습니다.
-                    </p>
-                    ${groups.map(g => {
-                        const jsKey = String(g.key).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                        return `
-                        <div style="margin-bottom:28px;padding:16px;background:var(--bg-secondary);border-radius:10px;border:1px solid var(--border-color);">
-                            <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
-                                <span style="font-weight:800;font-size:0.95rem;color:var(--accent-blue);">${g.label}</span>
-                                <span style="font-size:0.78rem;color:var(--text-muted);">연결 ${g.mappings.length}건</span>
-                                ${_isAdmin() ? `<button type="button" class="btn btn-outline btn-sm"
-                                        onclick="ProdConditionsModule.openTemplateItemsModal('${jsKey}')"
-                                        style="margin-left:auto;">
-                                    <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">edit_note</span>
-                                    양식 항목 수정
-                                </button>` : ''}
-                            </div>
-                            <div style="display:flex;flex-wrap:wrap;gap:6px;min-height:28px;margin-bottom:12px;">
-                                ${g.mappings.length === 0
-                                    ? `<span style="color:var(--text-muted);font-size:0.82rem;">등록된 차종·품명이 없습니다.</span>`
-                                    : _groupCsMappingsByCar(g.mappings).map(group => `
-                                        <div style="width:100%;background:#fff;border:1px solid #dbeafe;border-radius:14px;padding:10px 12px;">
-                                            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-                                                <span class="material-symbols-outlined" style="font-size:16px;color:#2563eb;">directions_car</span>
-                                                <strong style="font-size:0.83rem;color:#1d4ed8;">${_esc(group.carModel)}</strong>
-                                                <span style="font-size:0.74rem;color:var(--text-muted);">${group.items.length}개 품명</span>
-                                            </div>
-                                            <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                                                ${group.items.map(m => {
-                                                    const jsPid = String(m.presetId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                                                    return `
-                                                    <span style="display:inline-flex;align-items:center;gap:6px;
-                                                                  background:rgba(37,99,235,0.08);border:1px solid rgba(37,99,235,0.25);
-                                                                  border-radius:12px;padding:4px 10px;font-size:0.78rem;color:#1d4ed8;">
-                                                        ${_esc(m.partName)}
-                                                        <button type="button"
-                                                                data-cs-remove-preset="${_esc(jsPid)}"
-                                                                data-cs-remove-idx="${m.productIdx}"
-                                                                onclick="ProdConditionsModule.removeCsMapping('${jsPid}',${m.productIdx})"
-                                                                style="background:none;border:none;cursor:pointer;color:#dc2626;font-size:16px;line-height:1;padding:0;">×</button>
-                                                    </span>`;
-                                                }).join('')}
-                                            </div>
-                                        </div>
-                                    `).join('')}
-                            </div>
-                            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-                                        padding:12px;background:var(--bg-primary);border-radius:8px;border:1px dashed var(--border-color);">
-                                <span style="font-size:0.78rem;font-weight:600;color:var(--text-muted);white-space:nowrap;">차종·품명 추가</span>
-                                <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;max-width:220px;${_partSelectShellStyle()}">
-                                    <span class="material-symbols-outlined" style="font-size:18px;color:#2563eb;">directions_car</span>
-                                    <select id="cpInlineCar_${g.key}" class="form-select"
-                                            data-cs-inline-car="${_esc(jsKey)}"
-                                            onchange="ProdConditionsModule._onInlineCsCarInput('${jsKey}', true)"
-                                            style="flex:1;border:none;background:transparent;height:100%;padding:0;box-shadow:none;font-size:0.84rem;">
-                                        <option value="">차종 선택</option>
-                                        ${carModels.map(car => `<option value="${_esc(car)}">${_esc(car)}</option>`).join('')}
-                                    </select>
-                                </div>
-                                ${_renderInlinePartPicker(jsKey, '')}
-                                <button type="button" class="btn btn-primary btn-sm"
-                                        data-cs-inline-add="${_esc(jsKey)}"
-                                        onclick="ProdConditionsModule.addInlineCsMapping('${jsKey}')"
-                                        style="height:40px;padding:0 16px;border-radius:12px;">
-                                    <span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">playlist_add</span> 일괄 등록
-                                </button>
-                            </div>
-                        </div>`;
-                    }).join('')}
+                    <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
+                        ${Object.entries(CS_PRESET_TABS).map(([k, label]) => {
+                            const n = _getMappingsForCsType(k).length;
+                            const on = k === key;
+                            return `<button type="button" data-cs-tab="${k}" aria-pressed="${on}"
+                                style="flex:1;min-width:170px;text-align:left;cursor:pointer;padding:10px 14px;border-radius:10px;white-space:nowrap;
+                                       border:2px solid ${on ? 'var(--accent-blue)' : 'var(--border-color)'};
+                                       background:${on ? 'rgba(37,99,235,0.08)' : 'var(--bg-primary)'};color:var(--text-primary);">
+                                <span style="display:block;font-size:0.98rem;font-weight:800;${on ? 'color:var(--accent-blue);' : ''}">${label}</span>
+                                <span style="font-size:0.76rem;color:var(--text-muted);">${n ? n + '개 품명' : '등록 없음'}</span>
+                            </button>`;
+                        }).join('')}
+                    </div>
+
+                    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+                        <input type="text" class="form-input" id="cpListSearch" placeholder="차종·품명 검색" value="${_esc(_presetSearch)}" style="flex:1;min-width:200px;">
+                        <button type="button" class="btn btn-sm ${_presetAddOpen ? 'btn-outline' : 'btn-primary'}" data-cs-toggle-add style="white-space:nowrap;">
+                            <span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">${_presetAddOpen ? 'close' : 'add'}</span> ${_presetAddOpen ? '등록 닫기' : '품명 등록'}
+                        </button>
+                        ${_isAdmin() ? `<button type="button" class="btn btn-outline btn-sm" onclick="ProdConditionsModule.openTemplateItemsModal('${jsKey}')" style="white-space:nowrap;">
+                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">edit_note</span> 양식 항목 수정
+                        </button>` : ''}
+                    </div>
+
+                    <div style="display:${_presetAddOpen ? 'flex' : 'none'};align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;
+                                padding:12px;border-radius:8px;border:1px dashed var(--accent-blue);">
+                        <span style="font-size:0.8rem;font-weight:700;color:var(--accent-blue);white-space:nowrap;">${CS_PRESET_TABS[key]}에 등록</span>
+                        <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;max-width:220px;${_partSelectShellStyle()}">
+                            <span class="material-symbols-outlined" style="font-size:18px;color:#2563eb;">directions_car</span>
+                            <select id="cpInlineCar_${key}" class="form-select" data-cs-inline-car="${_esc(jsKey)}"
+                                    onchange="ProdConditionsModule._onInlineCsCarInput('${jsKey}', true)"
+                                    style="flex:1;border:none;background:transparent;height:100%;padding:0;box-shadow:none;font-size:0.84rem;">
+                                <option value="">차종 선택</option>
+                                ${carModels.map(car => `<option value="${_esc(car)}">${_esc(car)}</option>`).join('')}
+                            </select>
+                        </div>
+                        ${_renderInlinePartPicker(jsKey, '')}
+                        <button type="button" class="btn btn-primary btn-sm" data-cs-inline-add="${_esc(jsKey)}"
+                                onclick="ProdConditionsModule.addInlineCsMapping('${jsKey}')"
+                                style="height:40px;padding:0 16px;border-radius:12px;white-space:nowrap;">
+                            <span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">playlist_add</span> 일괄 등록
+                        </button>
+                    </div>
+
+                    ${cars.length
+                        ? cars.map(_presetCarHtml).join('')
+                        : '<div style="padding:28px 10px;text-align:center;color:var(--text-muted);font-size:0.86rem;border-top:1px solid var(--border-color);">등록된 품명이 없습니다. 「품명 등록」으로 추가하세요.</div>'}
+                    <div id="cpNoResult" style="display:none;padding:20px;text-align:center;color:var(--text-muted);font-size:0.86rem;">검색 결과가 없습니다.</div>
+
+                    <details style="margin-top:14px;border-top:1px solid var(--border-color);padding-top:10px;">
+                        <summary style="cursor:pointer;font-size:0.84rem;font-weight:700;color:var(--text-muted);">중복 / 누락 확인 (전체 라인)</summary>
+                        <div style="margin-top:10px;">${_renderCsPresetAuditHtml()}</div>
+                    </details>
                 </div>
             </div>
         `;
-            groups.forEach(g => _onInlineCsCarInput(g.key, false));
+            if (_presetAddOpen) _onInlineCsCarInput(key, false);
             _bindPresetViewEvents(content);
+            _filterPresetList(content);
         } catch (error) {
             console.error('[ProdConditionsModule] preset view render failed:', error);
             content.innerHTML = `
@@ -17711,6 +17745,22 @@ var ProdConditionsModule = (function() {
 
     function _bindPresetViewEvents(content) {
         if (!content) return;
+        content.querySelectorAll('[data-cs-tab]').forEach(button => {
+            button.onclick = () => { _presetTab = button.getAttribute('data-cs-tab'); _presetSearch = ''; _renderPresetsView(content); };
+        });
+        content.querySelectorAll('[data-cs-toggle-add]').forEach(button => {
+            button.onclick = () => { _presetAddOpen = !_presetAddOpen; _renderPresetsView(content); };
+        });
+        content.querySelectorAll('details[data-cs-car] > summary').forEach(summary => {
+            summary.onclick = () => {
+                if (_presetSearch.trim()) return;
+                const box = summary.parentElement;
+                const openKey = `${_presetTab}|${box.getAttribute('data-cs-car')}`;
+                if (box.open) _presetOpenCars.delete(openKey); else _presetOpenCars.add(openKey);
+            };
+        });
+        const search = content.querySelector('#cpListSearch');
+        if (search) search.oninput = () => { _presetSearch = search.value; _filterPresetList(content); };
         document.querySelectorAll('[data-cs-part-dropdown]').forEach(dropdown => { dropdown.style.display = 'none'; });
         content.querySelectorAll('[data-cs-preset-action="open-modal"]').forEach(button => {
             button.onclick = () => openAddPresetModal();
