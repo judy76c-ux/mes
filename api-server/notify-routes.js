@@ -470,6 +470,14 @@ module.exports = function(app, getPool) {
     }
     const slackId = String((req.body && req.body.slackId) || '').trim();
     const stamp = new Date().toLocaleString('ko-KR');
+    // dmOnly: 사용자 관리의 개인 DM 테스트 — 채널에는 올리지 않는다.
+    const dmOnly = !!(req.body && req.body.dmOnly);
+    if (dmOnly) {
+      if (!cfg.botToken) return res.json({ success: false, message: 'Bot Token이 없습니다. 설정 > 시스템의 Slack 카드에서 저장하세요.' });
+      if (!slackId) return res.json({ success: false, message: 'Slack 멤버 ID를 입력하세요.' });
+      const dm = await _slackDm(cfg.botToken, slackId, '*[MES] Slack DM 테스트*\n개인 알림이 정상입니다.\n_' + stamp + '_');
+      return res.json({ success: dm.ok, message: dm.ok ? 'DM을 보냈습니다.' : 'DM 실패 (' + dm.error + ')' });
+    }
     try {
       const parts = [];
       let success = true;

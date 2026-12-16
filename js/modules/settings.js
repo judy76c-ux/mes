@@ -11589,6 +11589,25 @@ const SettingsModule = (function() {
         }
     }
 
+    /* 사용자 수정 창의 개인 DM 테스트 — 저장 전이라도 입력칸의 ID로 보낸다. */
+    async function testUserSlackDm() {
+        const statusEl = document.getElementById('umSlackTestStatus');
+        if (!statusEl) return;
+        const slackId = String((document.getElementById('umSlackId') || {}).value || '').trim().toUpperCase();
+        if (!slackId) {
+            statusEl.innerHTML = _slackStatusHtml(false, 'Slack 멤버 ID를 입력하세요.');
+            return;
+        }
+        statusEl.innerHTML = '<span style="color:var(--text-muted);">보내는 중…</span>';
+        try {
+            const result = await ApiClient.testSlackConnection({ slackId, dmOnly: true });
+            statusEl.innerHTML = _slackStatusHtml(!!result.success,
+                result.success ? 'DM을 보냈습니다. Slack에서 확인한 뒤 저장을 누르세요.' : (result.message || 'DM 실패'));
+        } catch (e) {
+            statusEl.innerHTML = _slackStatusHtml(false, e.message);
+        }
+    }
+
         async function loadImageStoragePolicy() {
         const statusEl = document.getElementById('imageStorageStatus');
         const inputEl = document.getElementById('sysNasUploadDirInput');
@@ -13990,7 +14009,11 @@ const SettingsModule = (function() {
                 <input type="text" class="form-input" id="umChatId" value="${_esc(u ? (u.chatId || '') : '')}" placeholder="예: 123456789">
             </div>
             <div class="form-group"><label class="form-label">Slack 멤버 ID <span style="font-size:.75rem;color:var(--text-muted);font-weight:400;">(Slack 프로필 ⋮ → 멤버 ID 복사)</span></label>
-                <input type="text" class="form-input" id="umSlackId" value="${_esc(u ? (u.slackId || '') : '')}" placeholder="예: U01ABCD2EFG">
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <input type="text" class="form-input" id="umSlackId" value="${_esc(u ? (u.slackId || '') : '')}" placeholder="예: U01ABCD2EFG" style="flex:1;min-width:0;">
+                    <button type="button" class="btn btn-outline" style="white-space:nowrap;flex-shrink:0;" onclick="SettingsModule.testUserSlackDm()">DM 테스트</button>
+                </div>
+                <div id="umSlackTestStatus" style="font-size:0.82rem;margin-top:4px;"></div>
             </div>
             <div class="form-group"><label class="form-label">역할</label>
                 <div id="umRoleRows">
@@ -14454,7 +14477,7 @@ const SettingsModule = (function() {
 
     return {
         render,
-        saveTelegramConfig, testAlimtalk, saveSlackConfig, testSlackNotify,
+        saveTelegramConfig, testAlimtalk, saveSlackConfig, testSlackNotify, testUserSlackDm,
         openUserModal, addUserRoleRow, removeUserRoleRow, saveUser, deleteUser, onPermChange, toggleAllPerm,
         onRolePermSelect, onGroupPermChange, togglePermGroupExpand, onPagePermChange, toggleAllGroupPerm, openRoleModal, saveRole, deleteRole,
         fixShippingWritePermsNow,
