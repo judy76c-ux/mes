@@ -35,7 +35,7 @@ const AuthModule = (function () {
         'overdue_inbound_a', 'overdue_inbound_b',
         'laser_inbound', 'paint_out', 'paint_concession', 'paint_concession_req',
         'paint_mix_a', 'paint_mix_b',
-        'quality_cs', 'laser_jig', 'rework_inbound'
+        'quality_cs', 'laser_jig', 'rework_inbound', 'ship_standby'
     ];
     function _emptyIncomingInspNotify() {
         const o = {};
@@ -1877,6 +1877,7 @@ const AuthModule = (function () {
         if (kind === 'paint_mix_a' || kind === 'paint_mix' || kind === 'paint_mix_missing') return 'paint_mix_a';
         if (kind === 'quality_cs' || kind === 'pq_data' || kind === 'prod_quality') return 'quality_cs';
         if (kind === 'rework_inbound') return 'rework_inbound';
+        if (kind === 'ship_standby') return 'ship_standby';
         return 'injection';
     }
 
@@ -1903,6 +1904,7 @@ const AuthModule = (function () {
         if (key === 'paint_mix_a') return '도료 사용 미등록 (도장-A)';
         if (key === 'quality_cs') return '초중종물 DATA 미입력';
         if (key === 'rework_inbound') return '잔여 재공품 입고 보고 (생산관리자)';
+        if (key === 'ship_standby') return '출하검사 대기';
         return '사출 수입검사';
     }
 
@@ -1929,6 +1931,8 @@ const AuthModule = (function () {
             text = '어제 이전 출고 중 ' + line + ' 현장 입고 확인이 없으면 지정한 사용자에게 알림이 갑니다. 도장-A / 도장-B 수신자는 따로 지정합니다.';
         } else if (key === 'laser_inbound') {
             text = '도장 실적 또는 사출→레이져 직행 출고가 「입고 확인 대기」에 오르면 지정한 사용자에게 알림이 갑니다.';
+        } else if (key === 'ship_standby') {
+            text = '도장 검사·레이져 검사 등록 등으로 「출하검사 대기」에 품목이 오르면 지정한 사용자에게 알림이 갑니다. 반복 알림은 출하검사를 등록할 때까지 이어집니다.';
         } else if (key === 'laser_jig') {
             text = '레이져 공정 품목에 쓰는 도장 지그가 수명 90%에 도달하거나 초과하면 지정한 사용자에게 알림이 갑니다. 도장 지그 수명관리의 「조치 필요」와 같습니다.';
         } else if (key === 'paint_out') {

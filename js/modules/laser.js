@@ -5838,13 +5838,11 @@ var LaserInspectionModule = (function() {
                     status: '대기'
                 });
                 UIUtils.toast('포장수량이 생겨 출하검사 대기에 등록했습니다.', 'success');
-                // 출하검사 바이패스(임시): 외관·신뢰성 자동 합격 → 완제품 입고 확인 대기
-                if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
             }
             return;
         }
 
-        const done = linked.filter(r => r.status === '완료');
+        const done = linked.filter(r => r.status === '완료' && Number(r.goodQty || 0) !== packQty);
         const waiting = linked.filter(r => r.status !== '완료');
 
         if (packQty <= 0 || isWip) {
@@ -5880,6 +5878,21 @@ var LaserInspectionModule = (function() {
     }
 
     async function _commitInspectionImpl(existingId, data, isPartial) {
+        // 출하 쪽 동기화: 포장수량이 바뀌는데 이미 출하검사·입고된 건이면 아무것도 저장하지 않는다
+        let shipSync = null;
+        if (existingId && typeof ShippingReceiptModule !== 'undefined') {
+            const prev = Storage.getById(STORE, existingId) || {};
+            const isWip = typeof LaserWipModule !== 'undefined' &&
+                LaserWipModule.isAfterLaserDrainProduct(data.carModel || '', data.partName || '');
+            const qty = isWip ? 0 : (Number(data.packQty) || 0);
+            const qtyChanged = (Number(data.packQty) || 0) !== (Number(prev.packQty) || 0);
+            if (qtyChanged) {
+                const blocked = ShippingReceiptModule.sourceBlockReason({ laserInspectionId: existingId });
+                if (blocked) { UIUtils.toast(blocked, 'warning'); return; }
+            }
+            if (qtyChanged || data.date !== prev.date) shipSync = { qty, date: data.date };
+        }
+
         // 외관검사 합계(양품+불량) ↔ 레이저 작업일지 작업수량 연동 + 부분검사 진행상태 반영
         let syncResult = null;
         try {
@@ -5906,6 +5919,7 @@ var LaserInspectionModule = (function() {
             await Storage.update(STORE, existingId, data);
             // 수정분을 이미 올라간 출하검사 대기에도 반영(중복 등록 없이 수량/LOT만 갱신)
             try {
+                if (shipSync) await ShippingReceiptModule.syncSource({ laserInspectionId: existingId }, shipSync);
                 await _syncStandbyFromInspection(existingId, data);
             } catch (e) {
                 console.error('[LaserInspection] standby sync failed:', e);
@@ -5989,8 +6003,6 @@ var LaserInspectionModule = (function() {
                     customer     : _prod ? (_prod.customer || '') : '',
                     status       : '대기'
                 });
-                // 출하검사 바이패스(임시): 외관·신뢰성 자동 합격 → 완제품 입고 확인 대기
-                if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
             }
         }
         try {
@@ -6500,6 +6512,12 @@ var LaserInspectionModule = (function() {
         }
         UIUtils.confirm('해당 검사 기록을 삭제하시겠습니까?', async () => {
             const rec = Storage.getById(STORE, id);
+            if (typeof ShippingReceiptModule !== 'undefined') {
+                const src = { laserInspectionId: id };
+                const blocked = ShippingReceiptModule.sourceBlockReason(src);
+                if (blocked) { UIUtils.toast(blocked, 'warning'); return; }
+                await ShippingReceiptModule.releaseSource(src);
+            }
             try {
                 if (rec && typeof LaserWipModule !== 'undefined' && typeof LaserWipModule.syncInspectionResidualOut === 'function') {
                     await LaserWipModule.syncInspectionResidualOut({
@@ -12087,7 +12105,10 @@ var LaserStandbyModule = (function() {
             ${_standbyHistoryPaintLotFilterHtml(lotGroupRows)}
             <div id="lsbInvHistorySection">${historySection}</div>
             `,
-            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>${canAdjust ? `
+            `<button class="btn btn-secondary" onclick="UIUtils.closeModal()">닫기</button>${_canEditStandby() ? `
+            <button class="btn btn-primary" onclick="UIUtils.closeModal();setTimeout(()=>LaserStandbyModule.openAdjustModal('${_keyJs}', true),80);">
+                <span class="material-symbols-outlined" style="font-size:1rem;">add_box</span> 재고 등록
+            </button>` : ''}${canAdjust ? `
             <button class="btn btn-outline" onclick="UIUtils.closeModal();setTimeout(()=>LaserStandbyModule.openAdjustModal('${_keyJs}', false, true),80);">
                 <span class="material-symbols-outlined" style="font-size:1rem;">fact_check</span> 재고 실사
             </button>` : ''}`,

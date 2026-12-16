@@ -311,15 +311,96 @@
         return { render, setDate, move, print, computeFor };
     })();
 
-    /* ════════════════ 인원·공수 입력 ════════════════ */
+    /* ════════════════ 인원·공수 일지 ════════════════ */
     const DailyManpowerModule = (function () {
         const PAGE = 'daily-manpower';
         let _date = '';
+        let _calMonth = '';
+        let _historyScope = 'month'; // 'month' | 'recent'
+        let _dirty = false;
         let _rows = {};
         let _container = null;
 
+        const AREAS = [
+            { key: 'paint', label: '도장', color: '#1d4ed8', tint: '#eff6ff', keys: ['paintA', 'paintB', 'mix', 'operator', 'paintInsp'] },
+            { key: 'laser', label: '레이저', color: '#047857', tint: '#ecfdf5', keys: ['laserWork', 'laserInsp'] },
+            { key: 'etc', label: '기타', color: '#475569', tint: '#f8fafc', keys: ['etc'] }
+        ];
+        const GROUP_ACCENT = {
+            paintA: '#1d4ed8', paintB: '#c2410c', mix: '#2563eb', operator: '#3b82f6', paintInsp: '#0284c7',
+            laserWork: '#047857', laserInsp: '#0d9488', etc: '#475569'
+        };
+
         const records = () => Storage.getAll(DB.STORES.DAILY_MANPOWER) || [];
         const canWrite = () => AuthModule.canWritePage(PAGE);
+        const numVal = v => Number(String(v == null ? '' : v).replace(/,/g, '')) || 0;
+        const regHours = p => (p.regular === '' || p.regular == null ? DailyReportCalc.REGULAR_HOURS : numVal(p.regular));
+        const otHours = p => numVal(p.ot);
+        const offHours = p => numVal(p.off);
+
+        const MP_CSS = `
+            .mp-wrap{display:flex;flex-direction:column;gap:12px;}
+            .mp-topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;}
+            .mp-date-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+            .mp-date-title{font-size:1.05rem;font-weight:800;color:var(--text-primary);margin-left:4px;white-space:nowrap;}
+            .mp-badge{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;font-size:0.76rem;font-weight:700;white-space:nowrap;}
+            .mp-badge-ok{background:#dcfce7;color:#15803d;border:1px solid #86efac;}
+            .mp-badge-miss{background:#fef3c7;color:#b45309;border:1px solid #fcd34d;}
+            .mp-badge-warn{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;}
+            .mp-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+            .mp-cal-card .card-header{padding:8px 14px;}
+            .mp-cal-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:4px;}
+            .mp-cal-day{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:4px 2px;border-radius:7px;border:1px solid var(--border-color);background:var(--bg-secondary);cursor:pointer;font-size:0.72rem;line-height:1.25;transition:all .15s;min-height:42px;}
+            .mp-cal-day:hover{border-color:var(--accent-blue);transform:translateY(-1px);}
+            .mp-cal-day.done{background:#f0fdf4;border-color:#86efac;}
+            .mp-cal-day.miss{background:#fef2f2;border-color:#fca5a5;}
+            .mp-cal-day.wknd{background:#f8fafc;color:var(--text-muted);}
+            .mp-cal-day.future{background:#f8fafc;opacity:0.65;}
+            .mp-cal-day.selected{border:2px solid var(--accent-blue);box-shadow:0 0 0 2px rgba(59,130,246,0.18);}
+            .mp-cal-num{font-weight:700;white-space:nowrap;}
+            .mp-cal-num.sun{color:#dc2626;} .mp-cal-num.sat{color:#2563eb;}
+            .mp-cal-sub{font-size:0.66rem;font-weight:600;white-space:nowrap;}
+            .mp-cal-day.done .mp-cal-sub{color:#15803d;}
+            .mp-cal-day.miss .mp-cal-sub{color:#dc2626;}
+            .mp-miss-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border-color);font-size:0.78rem;}
+            .mp-miss-chip{border:1px solid #fca5a5;background:#fef2f2;color:#b91c1c;border-radius:999px;padding:2px 9px;font-size:0.74rem;font-weight:700;cursor:pointer;}
+            .mp-miss-chip:hover{background:#fee2e2;}
+            .mp-sheet-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:2px solid var(--border-color);background:linear-gradient(180deg,#ffffff,#f8fafc);}
+            .mp-sheet-title{font-size:1.08rem;font-weight:800;color:var(--text-primary);display:flex;align-items:center;gap:8px;}
+            .mp-sheet-meta{font-size:0.8rem;color:var(--text-secondary);margin-top:2px;}
+            .mp-meta-box{display:grid;grid-template-columns:repeat(4,auto);border:1px solid var(--border-color);border-radius:8px;overflow:hidden;background:var(--bg-secondary);font-size:0.76rem;}
+            .mp-meta-cell{padding:4px 10px;border-left:1px solid var(--border-color);text-align:center;white-space:nowrap;}
+            .mp-meta-cell:first-child{border-left:none;}
+            .mp-meta-cell span{display:block;font-size:0.68rem;color:var(--text-muted);}
+            .mp-meta-cell strong{font-size:0.84rem;color:var(--text-primary);}
+            .mp-log-table{width:100%;table-layout:auto;border-collapse:collapse;font-size:0.84rem;}
+            .mp-log-table th,.mp-log-table td{border:1px solid var(--border-color);padding:5px 8px;vertical-align:middle;}
+            .mp-log-table thead th{background:#f1f5f9;color:var(--text-secondary);font-size:0.76rem;font-weight:700;text-align:center;white-space:nowrap;padding:7px 8px;}
+            .mp-log-table td.mp-col-fit{width:1%;white-space:nowrap;}
+            .mp-log-table td.mp-col-note{width:auto;min-width:180px;padding:3px 6px;background:#fff;}
+            .mp-area-cell{text-align:center;font-weight:800;font-size:0.82rem;white-space:nowrap;width:1%;}
+            .mp-grp-cell{background:#fafbfc;white-space:nowrap;width:1%;}
+            .mp-grp-inner{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+            .mp-grp-name{font-weight:700;color:var(--text-primary);}
+            .mp-person-cell{display:flex;align-items:center;justify-content:space-between;gap:6px;white-space:nowrap;}
+            .mp-person-name{font-weight:700;color:var(--text-primary);}
+            .mp-dup-tag{font-size:0.68rem;padding:1px 5px;border-radius:4px;background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:600;}
+            .mp-del-btn{border:none;background:transparent;color:var(--text-muted);cursor:pointer;font-size:0.95rem;line-height:1;padding:2px 4px;border-radius:4px;}
+            .mp-del-btn:hover{background:#fee2e2;color:#dc2626;}
+            .mp-num-input{width:64px;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;}
+            .mp-mh-val{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%;}
+            .mp-mh-val.neg{color:#dc2626;} .mp-mh-val.over{color:#1d4ed8;}
+            .mp-sub-cell{text-align:right;white-space:nowrap;width:1%;background:#fafbfc;font-variant-numeric:tabular-nums;}
+            .mp-sub-cell b{display:block;font-size:0.86rem;color:var(--text-primary);}
+            .mp-sub-cell span{font-size:0.72rem;color:var(--text-muted);}
+            .mp-empty-row{color:var(--text-muted);font-size:0.78rem;text-align:center;background:#fcfcfd;}
+            .mp-area-sum td{font-weight:700;font-size:0.8rem;font-variant-numeric:tabular-nums;white-space:nowrap;}
+            .mp-log-table tfoot td{background:#eef2ff;font-weight:800;font-size:0.84rem;border-top:2px solid #cbd5e1;font-variant-numeric:tabular-nums;white-space:nowrap;}
+            .mp-sheet-foot{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;background:#f8fafc;border-top:1px solid var(--border-color);}
+            .mp-warn-banner{margin:10px 16px 0;padding:8px 12px;border-radius:8px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:0.8rem;font-weight:600;}
+            .mp-hist-row{cursor:pointer;}
+            .mp-hist-row.active td{background:#eff6ff !important;}
+        `;
 
         function loadRows(record) {
             _rows = {};
@@ -352,97 +433,547 @@
                 return;
             }
             if (!_date) _date = UIUtils.today();
-            open(_date);
+            _openImmediate(_date);
         }
 
         // 입력 중인 값이 다른 창의 저장 때문에 지워지지 않게 그대로 둔다.
         function refreshInPlace() {}
 
-        function open(date) {
+        function _openImmediate(date) {
+            if (!date) return;
             _date = date;
+            _calMonth = date.slice(0, 7);
+            _dirty = false;
             loadRows(records().find(r => r.date === date));
             paint();
         }
 
+        function open(date) {
+            if (!date) return;
+            if (_dirty && date !== _date && typeof UIUtils.confirm === 'function') {
+                UIUtils.confirm('저장하지 않은 일지 변경사항이 있습니다. 저장하지 않고 다른 날짜로 이동할까요?', function () {
+                    _openImmediate(date);
+                });
+                return;
+            }
+            _openImmediate(date);
+        }
+
+        function move(delta) { open(shiftDate(_date, delta)); }
+        function goToday() { open(UIUtils.today()); }
+
+        function setCalMonth(ym) {
+            if (!ym) return;
+            _calMonth = ym;
+            paint();
+        }
+
+        function shiftCalMonth(delta) {
+            const [y, m] = (_calMonth || _date.slice(0, 7)).split('-').map(Number);
+            const d = new Date(y, m - 1 + delta, 1);
+            const p = x => String(x).padStart(2, '0');
+            setCalMonth(`${d.getFullYear()}-${p(d.getMonth() + 1)}`);
+        }
+
+        function setHistoryScope(scope) {
+            _historyScope = scope === 'recent' ? 'recent' : 'month';
+            paint();
+        }
+
+        function jumpTo(date) {
+            open(date);
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+        }
+
         const attr = () => (canWrite() ? '' : 'disabled');
         const countText = key => `${_rows[key].people.length}명 · ${n1(DailyReportCalc.manHours(_rows[key]))} MH`;
-        const total = () => Object.values(_rows).reduce((s, r) => s + DailyReportCalc.manHours(r), 0);
-        const totalText = () => `합계 ${Object.values(_rows).reduce((s, r) => s + r.people.length, 0)}명 · ${n1(total())} MH`;
+
+        function computeLiveStats() {
+            const byGroup = {};
+            const nameCounts = {};
+            const regularByName = {};
+            DailyReportCalc.MP_GROUPS.forEach(g => {
+                const r = _rows[g.key] || { people: [], note: '' };
+                let reg = 0, ot = 0, off = 0, mh = 0;
+                r.people.forEach(p => {
+                    const pr = regHours(p), po = otHours(p), pf = offHours(p);
+                    reg += pr; ot += po; off += pf;
+                    mh += DailyReportCalc.personHours(p);
+                    nameCounts[p.name] = (nameCounts[p.name] || 0) + 1;
+                    regularByName[p.name] = (regularByName[p.name] || 0) + pr;
+                });
+                byGroup[g.key] = { count: r.people.length, reg, ot, off, mh };
+            });
+
+            const byArea = {};
+            let totalPeople = 0, totalReg = 0, totalOt = 0, totalOff = 0, totalMh = 0;
+            AREAS.forEach(a => {
+                const s = a.keys.reduce((acc, k) => {
+                    const g = byGroup[k];
+                    acc.count += g.count; acc.reg += g.reg; acc.ot += g.ot; acc.off += g.off; acc.mh += g.mh;
+                    return acc;
+                }, { count: 0, reg: 0, ot: 0, off: 0, mh: 0 });
+                byArea[a.key] = s;
+                totalPeople += s.count; totalReg += s.reg; totalOt += s.ot; totalOff += s.off; totalMh += s.mh;
+            });
+            const overNames = Object.keys(regularByName).filter(n => regularByName[n] > DailyReportCalc.REGULAR_HOURS);
+            return { byGroup, byArea, nameCounts, overNames, totalPeople, totalReg, totalOt, totalOff, totalMh };
+        }
 
         function hoursInput(key, index, field, value, placeholder) {
-            return `<input type="number" min="0" step="any" inputmode="decimal" class="form-input" style="width:64px;padding:4px 6px;text-align:right;"
+            return `<input type="number" min="0" step="any" inputmode="decimal" class="form-input mp-num-input"
                 value="${esc(value)}" placeholder="${placeholder}" ${attr()} oninput="DailyManpowerModule.set('${key}',${index},'${field}',this.value)">`;
         }
 
-        function card(g) {
-            const r = _rows[g.key];
-            const people = r.people.map((p, i) => `<tr>
-                <td style="white-space:nowrap;font-weight:700;">${esc(p.name)}</td>
-                <td>${hoursInput(g.key, i, 'regular', p.regular, DailyReportCalc.REGULAR_HOURS)}</td>
-                <td>${hoursInput(g.key, i, 'ot', p.ot, '0')}</td>
-                <td>${hoursInput(g.key, i, 'off', p.off, '0')}</td>
-                <td>${canWrite() ? `<button class="btn btn-outline btn-sm" title="명단에서 빼기" onclick="DailyManpowerModule.removePerson('${g.key}',${i})">×</button>` : ''}</td></tr>`).join('');
-            return `<div class="card"><div class="card-body" style="padding:12px;">
-                <div style="display:flex;gap:8px;align-items:center;white-space:nowrap;margin-bottom:6px;">
-                    <strong>${esc(g.label)}</strong><span id="mpSum_${g.key}" style="color:var(--text-muted);">${countText(g.key)}</span>
-                    <span style="flex:1;"></span>
-                    ${canWrite() ? `<button class="btn btn-outline btn-sm" onclick="DailyManpowerModule.openPicker('${g.key}')">+ 인원 추가</button>` : ''}
+        function renderCalendarCard() {
+            const ym = _calMonth || _date.slice(0, 7);
+            const [y, m] = ym.split('-').map(Number);
+            const daysInMonth = new Date(y, m, 0).getDate();
+            const today = UIUtils.today();
+            const p2 = x => String(x).padStart(2, '0');
+            const recByDate = new Map(records().map(r => [r.date, r]));
+
+            let doneCount = 0;
+            const missedWeekdays = [];
+            const tiles = [];
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const ds = `${ym}-${p2(d)}`;
+                const dow = new Date(y, m - 1, d).getDay();
+                const isWeekend = dow === 0 || dow === 6;
+                const rec = recByDate.get(ds);
+                const mp = rec ? DailyReportCalc.manpowerSummary(rec) : null;
+                const peopleCount = mp ? mp.groups.reduce((s, g) => s + g.regular, 0) : 0;
+
+                let cls = '';
+                let sub = '-';
+                if (rec) {
+                    cls = 'done';
+                    doneCount += 1;
+                    sub = peopleCount + '명';
+                } else if (!isWeekend && ds < today) {
+                    cls = 'miss';
+                    sub = '미작성';
+                    missedWeekdays.push(ds);
+                } else if (ds === today && !isWeekend) {
+                    cls = 'miss';
+                    sub = '오늘';
+                    missedWeekdays.push(ds);
+                } else if (isWeekend) {
+                    cls = 'wknd';
+                    sub = WEEK[dow];
+                } else {
+                    cls = 'future';
+                }
+                if (ds === _date) cls += ' selected';
+                const numCls = dow === 0 ? 'sun' : (dow === 6 ? 'sat' : '');
+                const title = `${ds}(${WEEK[dow]}) · ${rec ? `${peopleCount}명 / ${n1(mp.total)} MH` : '미작성'}`;
+                tiles.push(`<button type="button" class="mp-cal-day ${cls}" title="${esc(title)}" onclick="DailyManpowerModule.open('${ds}')">
+                    <span class="mp-cal-num ${numCls}">${d}<small style="font-weight:500;">(${WEEK[dow]})</small></span>
+                    <span class="mp-cal-sub">${esc(sub)}</span>
+                </button>`);
+            }
+
+            const missRecent = missedWeekdays.slice(-6).map(ds =>
+                `<button type="button" class="mp-miss-chip" onclick="DailyManpowerModule.open('${ds}')">${esc(ds.slice(5))}(${WEEK[new Date(ds + 'T00:00:00').getDay()]})</button>`
+            ).join('');
+
+            return `<div class="card mp-cal-card">
+                <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+                    <h4 style="margin:0;">
+                        <span class="material-symbols-outlined" style="font-size:18px;color:var(--accent-blue);">calendar_month</span>
+                        ${y}년 ${m}월 일지 작성 현황
+                    </h4>
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                        <span class="mp-badge mp-badge-ok">작성 ${doneCount}일</span>
+                        <span class="mp-badge ${missedWeekdays.length ? 'mp-badge-warn' : 'mp-badge-ok'}">${missedWeekdays.length ? `미작성(평일) ${missedWeekdays.length}일` : '평일 누락 없음'}</span>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.shiftCalMonth(-1)">◀ 이전달</button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.shiftCalMonth(1)">다음달 ▶</button>
+                    </div>
                 </div>
-                ${r.people.length ? `<table class="data-table" style="text-align:center;">
-                    <thead><tr><th>이름</th><th>정규(h)</th><th>잔업(h)</th><th>제외(h)</th><th></th></tr></thead><tbody>${people}</tbody></table>` : ''}
-                <input type="text" class="form-input" style="margin-top:6px;padding:4px 6px;" placeholder="비고" value="${esc(r.note)}" ${attr()}
-                    oninput="DailyManpowerModule.setNote('${g.key}',this.value)">
-            </div></div>`;
+                <div class="card-body" style="padding:10px 14px;">
+                    <div class="mp-cal-grid">${tiles.join('')}</div>
+                    ${missedWeekdays.length ? `<div class="mp-miss-bar">
+                        <span style="color:#b91c1c;font-weight:700;">미작성 일자 바로가기:</span>
+                        ${missRecent}${missedWeekdays.length > 6 ? `<span style="color:var(--text-muted);">외 ${missedWeekdays.length - 6}일</span>` : ''}
+                    </div>` : ''}
+                </div>
+            </div>`;
+        }
+
+        function renderKpis(stats) {
+            const { byGroup, byArea, totalPeople, totalReg, totalOt, totalOff, totalMh } = stats;
+            const paintCommon = byGroup.mix.count + byGroup.operator.count + byGroup.paintInsp.count;
+            return `<div class="stat-cards" style="margin-bottom:0;">
+                <div class="stat-card blue">
+                    <div class="stat-card-value" id="mpKpiPeople">${totalPeople}명</div>
+                    <div class="stat-card-label">총 출근 인원</div>
+                    <div id="mpKpiPeopleSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">도장 ${byArea.paint.count} · 레이저 ${byArea.laser.count} · 기타 ${byArea.etc.count}</div>
+                </div>
+                <div class="stat-card green">
+                    <div class="stat-card-value" id="mpKpiTotalMh">${n1(totalMh)} MH</div>
+                    <div class="stat-card-label">총 투입 공수</div>
+                    <div id="mpKpiTotalSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">정규 ${n1(totalReg)}h · 잔업 +${n1(totalOt)}h · 제외 -${n1(totalOff)}h</div>
+                </div>
+                <div class="stat-card orange">
+                    <div class="stat-card-value" id="mpKpiPaintMh">${n1(byArea.paint.mh)} MH</div>
+                    <div class="stat-card-label">도장 공정 공수</div>
+                    <div id="mpKpiPaintSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${byArea.paint.count}명 (A ${byGroup.paintA.count} · B ${byGroup.paintB.count} · 공통 ${paintCommon})</div>
+                </div>
+                <div class="stat-card purple">
+                    <div class="stat-card-value" id="mpKpiLaserMh">${n1(byArea.laser.mh)} MH</div>
+                    <div class="stat-card-label">레이저 공정 공수</div>
+                    <div id="mpKpiLaserSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${byArea.laser.count}명 (작업 ${byGroup.laserWork.count} · 검사 ${byGroup.laserInsp.count})</div>
+                </div>
+            </div>`;
+        }
+
+        function renderLogSheet(saved, legacy, stats) {
+            const user = AuthModule.getCurrentUser() || {};
+            const writer = (saved && saved.updatedByName) || user.name || user.username || '-';
+            const savedAt = saved && saved.updatedAt ? String(saved.updatedAt).slice(0, 16).replace('T', ' ') : '미저장';
+
+            const bodyRows = AREAS.map(area => {
+                const areaGroups = area.keys.map(k => DailyReportCalc.MP_GROUPS.find(g => g.key === k)).filter(Boolean);
+                const areaDataRowCount = areaGroups.reduce((s, g) => s + Math.max(1, _rows[g.key].people.length), 0);
+
+                const groupHtml = areaGroups.map((g, gIdx) => {
+                    const r = _rows[g.key];
+                    const people = r.people;
+                    const rowSpan = Math.max(1, people.length);
+                    const gStat = stats.byGroup[g.key];
+                    const accent = GROUP_ACCENT[g.key] || area.color;
+
+                    const areaCell = gIdx === 0
+                        ? `<td class="mp-area-cell" rowspan="${areaDataRowCount}" style="background:${area.tint};color:${area.color};border-left:4px solid ${area.color};">${esc(area.label)}</td>`
+                        : '';
+                    const grpCell = `<td class="mp-grp-cell" rowspan="${rowSpan}" style="border-left:3px solid ${accent};">
+                        <div class="mp-grp-inner">
+                            <span class="mp-grp-name">${esc(g.label)}</span>
+                            ${canWrite() ? `<button type="button" class="btn btn-outline btn-sm" style="padding:2px 7px;font-size:0.74rem;" onclick="DailyManpowerModule.openPicker('${g.key}')">+ 추가</button>` : ''}
+                        </div>
+                    </td>`;
+                    const subCell = `<td class="mp-sub-cell" rowspan="${rowSpan}" id="mpSum_${g.key}">
+                        <b>${n1(gStat.mh)} MH</b><span>${gStat.count}명</span>
+                    </td>`;
+                    const noteCell = `<td class="mp-col-note" rowspan="${rowSpan}">
+                        <input type="text" class="form-input data-table-cell-input" placeholder="특이사항·지원 내용 등" value="${esc(r.note)}" ${attr()}
+                            oninput="DailyManpowerModule.setNote('${g.key}',this.value)">
+                    </td>`;
+
+                    if (!people.length) {
+                        return `<tr>
+                            ${areaCell}${grpCell}
+                            <td colspan="5" class="mp-empty-row">배치 인원이 없습니다.${canWrite() ? ` <button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:0.72rem;margin-left:4px;" onclick="DailyManpowerModule.openPicker('${g.key}')">인원 추가</button>` : ''}</td>
+                            ${subCell}${noteCell}
+                        </tr>`;
+                    }
+
+                    return people.map((p, i) => {
+                        const mh = DailyReportCalc.personHours(p);
+                        const mhCls = mh < 0 ? 'neg' : (mh > DailyReportCalc.REGULAR_HOURS ? 'over' : '');
+                        const dupTag = stats.nameCounts[p.name] > 1 ? '<span class="mp-dup-tag" title="두 개 이상의 구분에 배치됨 — 정규시간 합계가 8시간 이내여야 합니다.">겸임</span>' : '';
+                        const personCells = `
+                            <td class="mp-col-fit"><div class="mp-person-cell">
+                                <span class="mp-person-name">${esc(p.name)}</span>
+                                <span style="display:inline-flex;align-items:center;gap:2px;">${dupTag}${canWrite() ? `<button type="button" class="mp-del-btn" title="명단에서 빼기" onclick="DailyManpowerModule.removePerson('${g.key}',${i})">×</button>` : ''}</span>
+                            </div></td>
+                            <td class="mp-col-fit">${hoursInput(g.key, i, 'regular', p.regular, DailyReportCalc.REGULAR_HOURS)}</td>
+                            <td class="mp-col-fit">${hoursInput(g.key, i, 'ot', p.ot, '0')}</td>
+                            <td class="mp-col-fit">${hoursInput(g.key, i, 'off', p.off, '0')}</td>
+                            <td class="mp-mh-val ${mhCls}" id="mpPersonMh_${g.key}_${i}">${n1(mh)}</td>`;
+                        return i === 0
+                            ? `<tr>${areaCell}${grpCell}${personCells}${subCell}${noteCell}</tr>`
+                            : `<tr>${personCells}</tr>`;
+                    }).join('');
+                }).join('');
+
+                if (area.key === 'etc') return groupHtml;
+                const aStat = stats.byArea[area.key];
+                return groupHtml + `<tr class="mp-area-sum" style="background:${area.tint};color:${area.color};">
+                    <td colspan="2" style="text-align:center;border-left:4px solid ${area.color};">${esc(area.label)} 부문 소계</td>
+                    <td style="text-align:right;" id="mpAreaPeople_${area.key}">${aStat.count}명</td>
+                    <td style="text-align:right;" id="mpAreaReg_${area.key}">${n1(aStat.reg)}</td>
+                    <td style="text-align:right;" id="mpAreaOt_${area.key}">${aStat.ot ? '+' + n1(aStat.ot) : '-'}</td>
+                    <td style="text-align:right;" id="mpAreaOff_${area.key}">${aStat.off ? '-' + n1(aStat.off) : '-'}</td>
+                    <td style="text-align:right;" id="mpAreaMh_${area.key}">${n1(aStat.mh)} MH</td>
+                    <td></td><td></td>
+                </tr>`;
+            }).join('');
+
+            return `<div class="card">
+                <div class="mp-sheet-head">
+                    <div>
+                        <div class="mp-sheet-title">
+                            <span class="material-symbols-outlined" style="color:var(--accent-blue);">edit_note</span>
+                            일일 인원 · 공수 일지
+                        </div>
+                        <div class="mp-sheet-meta">근무일자 <strong>${esc(dateLabel(_date))}</strong> · 기준 정규시간 ${DailyReportCalc.REGULAR_HOURS}시간/일</div>
+                    </div>
+                    <div class="mp-meta-box">
+                        <div class="mp-meta-cell"><span>작성자</span><strong>${esc(writer)}</strong></div>
+                        <div class="mp-meta-cell"><span>최종 저장</span><strong>${esc(savedAt)}</strong></div>
+                        <div class="mp-meta-cell"><span>총 출근</span><strong id="mpHeadPeople">${stats.totalPeople}명</strong></div>
+                        <div class="mp-meta-cell"><span>총 투입 MH</span><strong id="mpHeadMh" style="color:var(--accent-blue);">${n1(stats.totalMh)}</strong></div>
+                    </div>
+                </div>
+                ${legacy ? '<div class="mp-warn-banner">이 날짜는 예전 인원 수 방식으로 저장돼 있습니다. 명단을 입력해 저장하면 명단 방식으로 바뀝니다.</div>' : ''}
+                <div id="mpRegularWarn" class="mp-warn-banner" style="display:${stats.overNames.length ? 'block' : 'none'};">
+                    ${stats.overNames.length ? `${esc(stats.overNames.join(', '))}: 정규 시간 합계가 ${DailyReportCalc.REGULAR_HOURS}시간을 넘습니다. 구분별로 나눠 입력하세요.` : ''}
+                </div>
+                <div class="data-table-wrapper" style="padding:12px 16px;">
+                    <table class="mp-log-table">
+                        <thead>
+                            <tr>
+                                <th>부문</th>
+                                <th>공정 · 구분</th>
+                                <th>성명</th>
+                                <th>정규(h)</th>
+                                <th>잔업(h)</th>
+                                <th>제외(h)</th>
+                                <th>개인 MH</th>
+                                <th>구분 소계</th>
+                                <th>특이사항 · 비고</th>
+                            </tr>
+                        </thead>
+                        <tbody>${bodyRows}</tbody>
+                        <tfoot>
+                            <tr>
+                                <td colspan="2" style="text-align:center;">일지 총 합계</td>
+                                <td style="text-align:right;" id="mpFootPeople">${stats.totalPeople}명</td>
+                                <td style="text-align:right;" id="mpFootReg">${n1(stats.totalReg)}</td>
+                                <td style="text-align:right;" id="mpFootOt">${stats.totalOt ? '+' + n1(stats.totalOt) : '-'}</td>
+                                <td style="text-align:right;" id="mpFootOff">${stats.totalOff ? '-' + n1(stats.totalOff) : '-'}</td>
+                                <td style="text-align:right;color:var(--accent-blue);" id="mpFootMh">${n1(stats.totalMh)} MH</td>
+                                <td colspan="2" style="text-align:left;font-weight:500;font-size:0.78rem;color:var(--text-secondary);">
+                                    정규(빈칸=${DailyReportCalc.REGULAR_HOURS}h) + 잔업 − 제외(조퇴·외출·지원)
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+                <div class="mp-sheet-foot">
+                    <span style="font-size:0.78rem;color:var(--text-muted);">
+                        그날 실제 출근한 인원만 등록하고, 두 공정에 걸친 인원은 정규 시간을 나눠 입력하세요. 일일 생산 보고서 공수(MH)에 바로 반영됩니다.
+                    </span>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        ${canWrite() ? '<button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.copyPrevious()">전일 명단 불러오기</button>' : ''}
+                        ${canWrite() ? '<button type="button" class="btn btn-primary btn-sm" onclick="UIUtils.guardClick(\'daily-manpower-save\', () => DailyManpowerModule.save(), event)">일지 저장</button>' : ''}
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function renderHistoryCard() {
+            const ym = _calMonth || _date.slice(0, 7);
+            const allRecs = records().slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+            const list = _historyScope === 'month'
+                ? allRecs.filter(r => String(r.date || '').startsWith(ym))
+                : allRecs.slice(0, 30);
+
+            const rowsHtml = list.length ? list.map(r => {
+                const mp = DailyReportCalc.manpowerSummary(r);
+                const dow = r.date ? WEEK[new Date(r.date + 'T00:00:00').getDay()] : '-';
+                const sumArea = keys => {
+                    const gs = mp.groups.filter(g => keys.includes(g.key));
+                    return { people: gs.reduce((s, g) => s + g.regular, 0), mh: gs.reduce((s, g) => s + g.mh, 0) };
+                };
+                const paint = sumArea(['paintA', 'paintB', 'mix', 'operator', 'paintInsp']);
+                const laser = sumArea(['laserWork', 'laserInsp']);
+                const etc = sumArea(['etc']);
+                const totalPeople = mp.groups.reduce((s, g) => s + g.regular, 0);
+                const totalOt = mp.groups.reduce((s, g) => s + g.otHours, 0);
+                const notes = mp.groups.filter(g => g.note).map(g => `${g.label}: ${g.note}`).join(' / ');
+                const active = r.date === _date ? ' active' : '';
+                return `<tr class="mp-hist-row${active}" onclick="DailyManpowerModule.jumpTo('${esc(r.date)}')">
+                    <td style="white-space:nowrap;font-weight:700;">${esc(r.date)}</td>
+                    <td style="white-space:nowrap;text-align:center;">${esc(dow)}</td>
+                    <td style="white-space:nowrap;text-align:right;">${paint.people}명 / ${n1(paint.mh)}</td>
+                    <td style="white-space:nowrap;text-align:right;">${laser.people}명 / ${n1(laser.mh)}</td>
+                    <td style="white-space:nowrap;text-align:right;">${etc.people ? etc.people + '명 / ' + n1(etc.mh) : '-'}</td>
+                    <td style="white-space:nowrap;text-align:right;font-weight:700;">${totalPeople}명</td>
+                    <td style="white-space:nowrap;text-align:right;">${totalOt ? '+' + n1(totalOt) : '-'}</td>
+                    <td style="white-space:nowrap;text-align:right;font-weight:800;color:var(--accent-blue);">${n1(mp.total)} MH</td>
+                    <td style="white-space:nowrap;">${esc(r.updatedByName || '-')}</td>
+                    <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(notes)}">${esc(notes || '-')}</td>
+                    <td style="white-space:nowrap;text-align:center;">
+                        <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:0.74rem;" onclick="event.stopPropagation();DailyManpowerModule.jumpTo('${esc(r.date)}')">${r.date === _date ? '작성중' : '열기'}</button>
+                    </td>
+                </tr>`;
+            }).join('')
+                : `<tr><td colspan="11" style="text-align:center;padding:28px;color:var(--text-muted);">저장된 일지 이력이 없습니다.</td></tr>`;
+
+            return `<div class="card">
+                <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+                    <h4 style="margin:0;">
+                        <span class="material-symbols-outlined" style="font-size:18px;color:var(--accent-blue);">assignment</span>
+                        일지 작성 이력 <span style="font-size:0.8rem;font-weight:500;color:var(--text-muted);">(${list.length}건)</span>
+                    </h4>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                        <button type="button" class="btn btn-sm ${_historyScope === 'month' ? 'btn-primary' : 'btn-outline'}" onclick="DailyManpowerModule.setHistoryScope('month')">${esc(ym)} 월</button>
+                        <button type="button" class="btn btn-sm ${_historyScope === 'recent' ? 'btn-primary' : 'btn-outline'}" onclick="DailyManpowerModule.setHistoryScope('recent')">최근 30건</button>
+                    </div>
+                </div>
+                <div class="card-body" style="padding:0;">
+                    <div class="data-table-wrapper">
+                        <table class="data-table data-table--compact">
+                            <thead>
+                                <tr>
+                                    <th>일자</th><th>요일</th><th style="text-align:right;">도장(명/MH)</th><th style="text-align:right;">레이저(명/MH)</th>
+                                    <th style="text-align:right;">기타(명/MH)</th><th style="text-align:right;">총 인원</th><th style="text-align:right;">잔업(h)</th>
+                                    <th style="text-align:right;">총 공수</th><th>작성자</th><th>비고 요약</th><th style="text-align:center;">작업</th>
+                                </tr>
+                            </thead>
+                            <tbody>${rowsHtml}</tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>`;
         }
 
         function paint() {
             if (!_container) return;
             const saved = records().find(r => r.date === _date);
             const legacy = saved && Object.values(saved.rows || {}).some(r => !r.people && Number(r.regular));
-            _container.innerHTML = `
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;">
-                    <input type="date" class="form-input" style="width:auto;" value="${esc(_date)}" onchange="DailyManpowerModule.open(this.value)">
-                    <span style="color:var(--text-muted);white-space:nowrap;">${saved ? '저장됨' + (saved.updatedByName ? ' · ' + esc(saved.updatedByName) : '') : '미입력'}</span>
-                    <strong id="mpTotal" style="white-space:nowrap;">${totalText()}</strong>
-                    <span style="flex:1;"></span>
-                    ${canWrite() ? '<button class="btn btn-outline" onclick="DailyManpowerModule.copyPrevious()">전일 명단 불러오기</button>' : ''}
-                    <button class="btn btn-secondary" onclick="Router.navigateTo('daily-report')">일일 생산 보고서</button>
-                    ${canWrite() ? '<button class="btn btn-primary" onclick="UIUtils.guardClick(\'daily-manpower-save\', () => DailyManpowerModule.save(), event)">저장</button>' : ''}
-                </div>
-                ${legacy ? '<p style="color:var(--accent-red);">이 날짜는 인원 수로 저장돼 있습니다. 명단을 입력해 저장하면 명단 방식으로 바뀝니다.</p>' : ''}
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px;align-items:start;">${DailyReportCalc.MP_GROUPS.map(card).join('')}</div>
-                <p style="color:var(--text-muted);font-size:0.82rem;margin:10px 0 0;">
-                    MH = 정규(비워 두면 ${DailyReportCalc.REGULAR_HOURS}시간) + 잔업 − 제외(조퇴·외출·지원 보냄). 그날 일한 사람만 넣고, 두 구분에서 일한 사람은 정규 시간을 나눠 적습니다.</p>`;
+            const stats = computeLiveStats();
+
+            let statusBadge = '';
+            if (_dirty) {
+                statusBadge = '<span id="mpStatusBadge" class="mp-badge mp-badge-warn">● 수정중 (미저장)</span>';
+            } else if (saved) {
+                statusBadge = `<span id="mpStatusBadge" class="mp-badge mp-badge-ok">✓ 작성완료${saved.updatedByName ? ' · ' + esc(saved.updatedByName) : ''}</span>`;
+            } else {
+                statusBadge = '<span id="mpStatusBadge" class="mp-badge mp-badge-miss">○ 미작성</span>';
+            }
+
+            _container.innerHTML = `<style>${MP_CSS}</style>
+                <div class="mp-wrap">
+                    <div class="card mp-topbar">
+                        <div class="mp-date-nav">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.move(-1)" title="전일">◀</button>
+                            <input type="date" class="form-input" style="width:auto;" value="${esc(_date)}" onchange="DailyManpowerModule.open(this.value)">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.move(1)" title="익일">▶</button>
+                            <button type="button" class="btn btn-outline btn-sm" onclick="DailyManpowerModule.goToday()">오늘</button>
+                            <span class="mp-date-title">${esc(dateLabel(_date))}</span>
+                            ${statusBadge}
+                        </div>
+                        <div class="mp-actions">
+                            ${canWrite() ? '<button type="button" class="btn btn-outline" onclick="DailyManpowerModule.copyPrevious()">전일 명단 불러오기</button>' : ''}
+                            <button type="button" class="btn btn-secondary" onclick="Router.navigateTo('daily-report')">일일 생산 보고서</button>
+                            ${canWrite() ? '<button type="button" class="btn btn-primary" onclick="UIUtils.guardClick(\'daily-manpower-save\', () => DailyManpowerModule.save(), event)">일지 저장</button>' : ''}
+                        </div>
+                    </div>
+                    ${renderCalendarCard()}
+                    ${renderKpis(stats)}
+                    ${renderLogSheet(saved, legacy, stats)}
+                    ${renderHistoryCard()}
+                </div>`;
         }
 
-        function refreshSums(key) {
-            const sum = document.getElementById('mpSum_' + key);
-            if (sum) sum.textContent = countText(key);
-            const all = document.getElementById('mpTotal');
-            if (all) all.textContent = totalText();
+        function markDirty() {
+            if (_dirty) return;
+            _dirty = true;
+            const badge = document.getElementById('mpStatusBadge');
+            if (badge) {
+                badge.className = 'mp-badge mp-badge-warn';
+                badge.textContent = '● 수정중 (미저장)';
+            }
+        }
+
+        function refreshSums(key, index) {
+            const stats = computeLiveStats();
+            const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+
+            if (key != null && index != null && _rows[key] && _rows[key].people[index]) {
+                const mh = DailyReportCalc.personHours(_rows[key].people[index]);
+                const pEl = document.getElementById(`mpPersonMh_${key}_${index}`);
+                if (pEl) {
+                    pEl.textContent = n1(mh);
+                    pEl.className = 'mp-mh-val' + (mh < 0 ? ' neg' : (mh > DailyReportCalc.REGULAR_HOURS ? ' over' : ''));
+                }
+            }
+
+            if (key && stats.byGroup[key]) {
+                const sumEl = document.getElementById('mpSum_' + key);
+                if (sumEl) {
+                    sumEl.innerHTML = `<b>${n1(stats.byGroup[key].mh)} MH</b><span>${stats.byGroup[key].count}명</span>`;
+                }
+            }
+
+            ['paint', 'laser'].forEach(ak => {
+                const a = stats.byArea[ak];
+                setText('mpAreaPeople_' + ak, a.count + '명');
+                setText('mpAreaReg_' + ak, n1(a.reg));
+                setText('mpAreaOt_' + ak, a.ot ? '+' + n1(a.ot) : '-');
+                setText('mpAreaOff_' + ak, a.off ? '-' + n1(a.off) : '-');
+                setText('mpAreaMh_' + ak, n1(a.mh) + ' MH');
+            });
+
+            setText('mpFootPeople', stats.totalPeople + '명');
+            setText('mpFootReg', n1(stats.totalReg));
+            setText('mpFootOt', stats.totalOt ? '+' + n1(stats.totalOt) : '-');
+            setText('mpFootOff', stats.totalOff ? '-' + n1(stats.totalOff) : '-');
+            setText('mpFootMh', n1(stats.totalMh) + ' MH');
+
+            setText('mpHeadPeople', stats.totalPeople + '명');
+            setText('mpHeadMh', n1(stats.totalMh));
+
+            const paintCommon = stats.byGroup.mix.count + stats.byGroup.operator.count + stats.byGroup.paintInsp.count;
+            setText('mpKpiPeople', stats.totalPeople + '명');
+            setText('mpKpiPeopleSub', `도장 ${stats.byArea.paint.count} · 레이저 ${stats.byArea.laser.count} · 기타 ${stats.byArea.etc.count}`);
+            setText('mpKpiTotalMh', n1(stats.totalMh) + ' MH');
+            setText('mpKpiTotalSub', `정규 ${n1(stats.totalReg)}h · 잔업 +${n1(stats.totalOt)}h · 제외 -${n1(stats.totalOff)}h`);
+            setText('mpKpiPaintMh', n1(stats.byArea.paint.mh) + ' MH');
+            setText('mpKpiPaintSub', `${stats.byArea.paint.count}명 (A ${stats.byGroup.paintA.count} · B ${stats.byGroup.paintB.count} · 공통 ${paintCommon})`);
+            setText('mpKpiLaserMh', n1(stats.byArea.laser.mh) + ' MH');
+            setText('mpKpiLaserSub', `${stats.byArea.laser.count}명 (작업 ${stats.byGroup.laserWork.count} · 검사 ${stats.byGroup.laserInsp.count})`);
+
+            const warn = document.getElementById('mpRegularWarn');
+            if (warn) {
+                if (stats.overNames.length) {
+                    warn.style.display = 'block';
+                    warn.textContent = `${stats.overNames.join(', ')}: 정규 시간 합계가 ${DailyReportCalc.REGULAR_HOURS}시간을 넘습니다. 구분별로 나눠 입력하세요.`;
+                } else {
+                    warn.style.display = 'none';
+                    warn.textContent = '';
+                }
+            }
         }
 
         function set(key, index, field, value) {
             _rows[key].people[index][field] = value;
-            refreshSums(key);
+            markDirty();
+            refreshSums(key, index);
         }
 
-        function setNote(key, value) { _rows[key].note = value; }
+        function setNote(key, value) {
+            _rows[key].note = value;
+            markDirty();
+        }
 
-        function removePerson(key, index) { _rows[key].people.splice(index, 1); paint(); }
+        function removePerson(key, index) {
+            _rows[key].people.splice(index, 1);
+            _dirty = true;
+            paint();
+        }
 
         function openPicker(key) {
             const group = DailyReportCalc.MP_GROUPS.find(g => g.key === key);
             const inGroup = new Set(_rows[key].people.map(p => p.name));
             const elsewhere = {};
             DailyReportCalc.MP_GROUPS.forEach(g => _rows[g.key].people.forEach(p => { elsewhere[p.name] = g.label; }));
-            const list = registered().filter(p => !inGroup.has(p.name)).map(p => `
-                <label style="display:flex;gap:6px;align-items:center;white-space:nowrap;">
-                    <input type="checkbox" class="mp-pick" value="${esc(p.name)}">${esc(p.name)}
-                    <span style="color:var(--text-muted);font-size:0.75rem;">${esc(elsewhere[p.name] || p.info)}</span></label>`).join('');
+            const list = registered().filter(p => !inGroup.has(p.name)).map(p => {
+                const hint = elsewhere[p.name] ? `${p.name} (현재: ${elsewhere[p.name]})` : p.name;
+                return `<label title="${esc(hint)}" style="display:flex;gap:8px;align-items:center;min-width:0;padding:7px 10px;border:1px solid var(--border-color);border-radius:8px;background:var(--bg-secondary);cursor:pointer;">
+                    <input type="checkbox" class="mp-pick" value="${esc(p.name)}" style="flex-shrink:0;margin:0;">
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;color:var(--text-primary);">${esc(p.name)}</span>
+                </label>`;
+            }).join('');
             UIUtils.showModal(group.label + ' 인원 추가', `
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;max-height:50vh;overflow:auto;">
-                    ${list || '<span style="color:var(--text-muted);">추가할 등록 인원이 없습니다.</span>'}</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px;max-height:50vh;overflow-y:auto;overflow-x:hidden;padding:2px;">
+                    ${list || '<span style="color:var(--text-muted);grid-column:1/-1;">추가할 등록 인원이 없습니다.</span>'}</div>
                 <div class="form-group" style="margin-top:12px;">
                     <label class="form-label">직접 입력 (지원·파견 등, 쉼표로 여러 명)</label>
                     <input type="text" class="form-input" id="mpCustom"></div>`,
@@ -454,10 +985,15 @@
             const names = Array.from(document.querySelectorAll('.mp-pick:checked')).map(el => el.value)
                 .concat(String((document.getElementById('mpCustom') || {}).value || '').split(','))
                 .map(n => n.trim()).filter(Boolean);
+            let added = false;
             names.forEach(name => {
-                if (!_rows[key].people.some(p => p.name === name)) _rows[key].people.push({ name, regular: '', ot: '', off: '' });
+                if (!_rows[key].people.some(p => p.name === name)) {
+                    _rows[key].people.push({ name, regular: '', ot: '', off: '' });
+                    added = true;
+                }
             });
             UIUtils.closeModal();
+            if (added) _dirty = true;
             paint();
         }
 
@@ -470,6 +1006,7 @@
                 r.note = '';
                 r.people = r.people.map(p => ({ name: p.name, regular: p.regular, ot: '', off: '' }));
             });
+            _dirty = true;
             paint();
             UIUtils.toast(prev.date + ' 명단을 불러왔습니다. 확인 후 저장하세요.', 'success');
         }
@@ -507,11 +1044,15 @@
                 UIUtils.toast('저장하지 못했습니다.', 'error');
                 return;
             }
+            _dirty = false;
             UIUtils.toast('저장했습니다.', 'success');
             paint();
         }
 
-        return { render, refreshInPlace, open, set, setNote, removePerson, openPicker, addPicked, copyPrevious, save };
+        return {
+            render, refreshInPlace, open, move, goToday, setCalMonth, shiftCalMonth,
+            setHistoryScope, jumpTo, set, setNote, removePerson, openPicker, addPicked, copyPrevious, save
+        };
     })();
 
     window.DailyReportModule = DailyReportModule;

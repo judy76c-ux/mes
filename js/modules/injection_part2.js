@@ -4405,7 +4405,7 @@ var InjectionWarehouseModule = (function() {
                     </button>
                     <button class="btn btn-sm btn-primary" style="font-size:0.78rem;"
                         onclick="UIUtils.closeModal();setTimeout(()=>InjectionWarehouseModule._openAddModalForPart('입고','${_cmJs}','${_pnJs}','${_clJs}'),80);">
-                        <span class="material-symbols-outlined" style="font-size:0.9rem;">login</span> 입고
+                        <span class="material-symbols-outlined" style="font-size:0.9rem;">login</span> ${_asOnlyView ? '재고 등록' : '입고'}
                     </button>
                 </div>
             </div>

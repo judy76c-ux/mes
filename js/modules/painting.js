@@ -16746,6 +16746,7 @@ const PaintingInspectionModule = (function() {
                 date         : inspectionDate,
                 source       : 'painting_inspection',
                 paintingWorkId: workId,
+                paintingInspectionId: (savedInspection && savedInspection.id) || '',
                 carModel     : work.carModel     || '',
                 partName     : work.partName     || '',
                 color        : _canonColor       || '',
@@ -16762,8 +16763,6 @@ const PaintingInspectionModule = (function() {
                 status       : '대기',
                 isPartialSource: isPartial // ✓ Case 1: 부분 검사에서 나온 출하검사임을 표시
             });
-            // 출하검사 바이패스(임시): 외관·신뢰성 자동 합격 → 완제품 입고 확인 대기
-            if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
         }
 
         // 모달 제거 후 도장 검사 페이지로 복귀
@@ -18057,6 +18056,14 @@ const PaintingInspectionModule = (function() {
             }
         }
 
+        // 출하 쪽 동기화: 양품수가 바뀌는데 이미 출하검사·입고된 건이면 저장하지 않는다
+        const src = { paintingInspection: inspection };
+        const qtyChanged = goodQty !== (Number(inspection.goodQty) || 0);
+        if (qtyChanged && typeof ShippingReceiptModule !== 'undefined') {
+            const blocked = ShippingReceiptModule.sourceBlockReason(src);
+            if (blocked) { UIUtils.toast(blocked, 'warning'); return false; }
+        }
+
         // 업데이트
         const updated = {
             ...inspection,
@@ -18080,6 +18087,9 @@ const PaintingInspectionModule = (function() {
         if (workId) {
             await _refreshWorkInspectionProgress(workId);
         }
+        if (typeof ShippingReceiptModule !== 'undefined' && (qtyChanged || updated.date !== inspection.date)) {
+            await ShippingReceiptModule.syncSource(src, { qty: goodQty, date: updated.date });
+        }
         UIUtils.toast('검사 실적이 수정되었습니다.', 'success');
         return true;
     }
@@ -18102,11 +18112,17 @@ const PaintingInspectionModule = (function() {
             return false;
         }
 
+        if (typeof ShippingReceiptModule !== 'undefined') {
+            const src = { paintingInspection: inspection };
+            const blocked = ShippingReceiptModule.sourceBlockReason(src);
+            if (blocked) { UIUtils.toast(blocked, 'warning'); return false; }
+            await ShippingReceiptModule.releaseSource(src);
+        }
         await Storage.remove(STORE, inspectionId);
 
         const workId = inspection.workId || inspection.productId;
         if (workId) {
-            await _refreshWorkInspectionProgress(workId, { inspectionDate: null });
+            await refreshAfterInspectionDelete(workId);
         }
 
         UIUtils.toast('검사 실적이 삭제되었습니다.', 'success');
@@ -18117,6 +18133,25 @@ const PaintingInspectionModule = (function() {
         }
 
         return true;
+    }
+
+    // 검사 삭제 후 작업 상태 재계산. 이력이 하나도 없으면 저장된 inspectedQty 가 되살아나지 않게 0으로 돌린다.
+    async function refreshAfterInspectionDelete(workId) {
+        const work = Storage.getById(PAINTING_WORK_STORE, workId);
+        if (!work) return null;
+        if (_listWorkInspections(work).length) {
+            return _refreshWorkInspectionProgress(workId, { inspectionDate: null });
+        }
+        return _refreshWorkInspectionProgress(workId, {
+            inspectionStatus: 'pending',
+            inspectedQty: 0,
+            remainingQty: Number(work.productionQty) || 0,
+            inspectionDate: null,
+            inspectionStartTime: null,
+            inspectionEndTime: null,
+            inspectors: null,
+            lastInspectionDate: null
+        });
     }
 
     // 일일 생산 보고서용 — 검사 화면과 같은 이력(중복 제거)으로 작업별 검사·불량을 돌려준다
@@ -18133,7 +18168,7 @@ const PaintingInspectionModule = (function() {
     }
 
     return {
-        getWorkInspectionSummary,
+        getWorkInspectionSummary, refreshAfterInspectionDelete,
         render,
         selectPlan,
         openInspectionModal,
@@ -18346,7 +18381,6 @@ const PaintingOutgoingModule = (function() {
             status: '대기',
             source: '도장품 출고'
         });
-        if (typeof ShippingBypassModule !== 'undefined') ShippingBypassModule.sweepSoon();
 
         await Storage.add(STORE, data);
         UIUtils.closeModal();
