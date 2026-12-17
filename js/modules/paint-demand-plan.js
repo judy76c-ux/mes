@@ -234,6 +234,50 @@ var PaintDemandPlanModule = (function () {
         return kg;
     }
 
+    // ─── 경화제·희석제 = 주제 소요량 × 배합 기준서 비율(주제 100% 기준) ───
+    const _normPaint = v => _normColor(v).replace(/자폐/g, '차폐');
+    const _AUX = [
+        { role: '경화제', idKey: 'hardId', nameKey: 'hardener', ratioKey: 'hardenerRatio' },
+        { role: '희석제', idKey: 'thinnerId', nameKey: 'thinner', ratioKey: 'thinnerRatio' }
+    ];
+
+    /** '15%' → 15, '50~60%' → 55(중간값), '표준'·빈 값 → null */
+    function _parseRatio(v) {
+        const n = (String(v || '').match(/\d+(\.\d+)?/g) || []).map(Number);
+        if (!n.length) return null;
+        return /~/.test(String(v)) && n.length > 1 ? (n[0] + n[1]) / 2 : n[0];
+    }
+
+    /**
+     * 도료명이 같은 배합 기준 행에서 비율을 찾는다. 같은 차종 기준이 있으면 그것만 쓰고,
+     * 값이 서로 다르면 임의로 고르지 않는다. (도료명이 비슷하기만 한 행은 쓰지 않는다)
+     */
+    function _stdRatio(stds, carModel, paintName, aux) {
+        const norm = v => _normColor(v).replace(/[^0-9A-Z가-힣]/g, '');
+        const want = _normPaint(paintName);
+        const hits = [];
+        stds.forEach(function (doc) {
+            [].concat(doc.primers || [], doc.colors || []).forEach(function (row) {
+                if (_normPaint(row.paint) !== want) return;
+                const ratio = _parseRatio(row[aux.ratioKey]);
+                if (ratio === null) return;
+                hits.push({ car: norm(doc.carModel), ratio, name: _text(row[aux.nameKey]), text: _text(row[aux.ratioKey]) });
+            });
+        });
+        const same = hits.filter(h => h.car === norm(carModel));
+        const use = same.length ? same : hits;
+        if (!use.length) return { ratio: null, reason: '배합 기준서 비율 미등록' };
+        if (new Set(use.map(h => h.ratio)).size > 1) return { ratio: null, reason: '배합 기준서 비율이 차종마다 다름' };
+        return { ratio: use[0].ratio, stdName: use[0].name, range: /~/.test(use[0].text) ? use[0].text : '' };
+    }
+
+    /** 'DH-230 경화제' 와 'DH-230' 처럼 품번이 같으면 같은 자재로 본다 */
+    function _codeMismatch(stdName, matName) {
+        const code = v => (String(v || '').toUpperCase().match(/[A-Z]+[- ]?\d{2,}/) || [''])[0].replace(/[- ]/g, '');
+        const a = code(stdName), b = code(matName);
+        return !!a && !!b && a !== b;
+    }
+
     /**
      * items: [{ productId, carModel, partName, color, qty }] (qty = 도장 부족분)
      * 반환: { paints: 도료별 소요·재고·부족, items: 품목별 산출 근거 }
@@ -258,8 +302,40 @@ var PaintDemandPlanModule = (function () {
             merged.set(key, row);
         });
 
+        const stds = Storage.getAll(DB.STORES.PAINT_MIX_STD) || [];
         const demand = new Map();
+        const aux = new Map();
         const detail = [];
+
+        // 주제 한 건(kg)에 딸린 경화제·희석제를 더한다. 어떤 자재를 쓰는지는 제품 정보의 도료 지정을 따른다.
+        function addAux(row, rate, mainKg, mainName) {
+            const has = x => (x.mainId || x.paintMaterialId) === rate.id;
+            const own = ((row.product && row.product.paintMaterials) || []).find(has);
+            const spec = own || products.reduce((f, p) => f || (p.paintMaterials || []).find(has), null);
+            if (!spec) return;
+            _AUX.forEach(function (kind) {
+                const id = spec[kind.idKey];
+                if (!id || id === '사용불필요') return;
+                const mat = materials.get(id);
+                let d = aux.get(id);
+                if (!d) {
+                    d = {
+                        id, matched: !!mat, role: kind.role,
+                        name: (mat && mat.name) || id,
+                        supplier: (mat && mat.supplier) || '',
+                        packKg: mat ? _num(mat.packUnit) : 0,
+                        needKg: 0, products: new Set(), missing: new Set(), notes: new Set()
+                    };
+                    aux.set(id, d);
+                }
+                d.products.add([row.carModel, row.partName, row.color].filter(Boolean).join(' / '));
+                const std = _stdRatio(stds, row.carModel, mainName, kind);
+                if (std.ratio === null) { d.missing.add(mainName + ': ' + std.reason); return; }
+                d.needKg += mainKg * std.ratio / 100;
+                d.notes.add(mainName + ' ' + std.ratio + '%' + (std.range ? ' (' + std.range + ' 중간값)' : ''));
+                if (_codeMismatch(std.stdName, d.name)) d.notes.add('기준서는 ' + std.stdName + ' — 확인 필요');
+            });
+        }
         merged.forEach(function (row) {
             const info = { carModel: row.carModel, partName: row.partName, color: row.color, qty: row.qty, perEa: null, needKg: null, note: '' };
             detail.push(info);
@@ -288,23 +364,32 @@ var PaintDemandPlanModule = (function () {
                 }
                 d.needKg += rate.perEa * row.qty * factor / 1000;
                 d.products.add([row.carModel, row.partName, row.color].filter(Boolean).join(' / '));
+                addAux(row, rate, rate.perEa * row.qty * factor / 1000, d.name);
             });
         });
 
         const stockCans = _paintStockByMaterial();
         const mixKg = _mixRoomKg();
-        const paints = [...demand.values()].map(function (d) {
+        const ROLE_ORDER = { '주제': 0, '경화제': 1, '희석제': 2 };
+        const all = [...demand.values()].map(d => Object.assign(d, { role: '주제', missing: new Set(), notes: new Set() }))
+            .concat([...aux.values()]);
+        const paints = all.map(function (d) {
             const cans = Math.max(0, _num(stockCans[d.id]));
             const warehouseKg = d.packKg ? cans * d.packKg : null;
             const roomKg = mixKg ? Math.max(0, _num(mixKg[d.id])) : null;
-            const known = d.matched && d.packKg > 0;
+            // 비율을 모르는 주제가 하나라도 있으면 합계가 모자라므로 부족 캔을 확정하지 않는다
+            const known = d.matched && d.packKg > 0 && !d.missing.size;
+            const noRatio = d.missing.size > 0 && !(d.needKg > 0);
             return Object.assign(d, {
-                needCans: d.packKg ? d.needKg / d.packKg : null,
+                needKg: noRatio ? null : d.needKg,
+                needCans: d.packKg && !noRatio ? d.needKg / d.packKg : null,
                 stockCans: cans, warehouseKg, roomKg,
                 shortCans: known ? Math.ceil(Math.max(0, d.needKg - warehouseKg - _num(roomKg)) / d.packKg - 1e-9) || 0 : null,
-                products: [...d.products]
+                products: [...d.products],
+                note: [...d.missing].concat([...d.notes]).join(' · '),
+                incomplete: d.missing.size > 0
             });
-        }).sort((a, b) => (b.shortCans || 0) - (a.shortCans || 0)
+        }).sort((a, b) => ROLE_ORDER[a.role] - ROLE_ORDER[b.role] || (b.shortCans || 0) - (a.shortCans || 0)
             || a.supplier.localeCompare(b.supplier, 'ko') || a.name.localeCompare(b.name, 'ko'));
         detail.sort((a, b) => (a.perEa === null ? 0 : 1) - (b.perEa === null ? 0 : 1) || b.qty - a.qty);
         return { paints, items: detail, mixRoomKnown: !!mixKg };
@@ -320,7 +405,7 @@ var PaintDemandPlanModule = (function () {
             await Router.ensureLazyLoaded('paint-mix'); // 배합실 잔량 계산 모듈
         } catch (e) { /* 배합실 잔량 없이 계산 */ }
         if (seq !== target._pdpSeq) return;
-        const needed = [PRODUCTS_STORE, PAINT_STORE, INV_STORE, DB.STORES.PROD_CONDITIONS];
+        const needed = [PRODUCTS_STORE, PAINT_STORE, INV_STORE, DB.STORES.PROD_CONDITIONS, DB.STORES.PAINT_MIX_STD];
         if (!Storage.areStoresReady(needed)) {
             target.innerHTML = message('도료 데이터를 아직 불러오는 중입니다. 잠시 후 [조회]를 다시 눌러 주세요.');
             return;
@@ -330,23 +415,25 @@ var PaintDemandPlanModule = (function () {
         const R = 'text-align:right;white-space:nowrap;';
         const L = 'white-space:nowrap;';
         // 열 제목은 값과 같은 쪽으로 정렬한다: 글자 열은 왼쪽, textCols 밖의 숫자 열은 오른쪽
-        const table = (head, textCols, body) => '<div class="data-table-wrapper" style="max-height:420px;overflow:auto;">' +
+        const table = (head, textCols, body) => '<div class="data-table-wrapper" style="max-height:640px;overflow:auto;">' +
             '<table class="data-table data-table--content" style="width:max-content;table-layout:auto;font-size:0.78rem;">' +
             '<thead><tr>' + head.map((h, i) => '<th style="white-space:nowrap;text-align:' + (textCols.indexOf(i) >= 0 ? 'left' : 'right') + ';">' + h + '</th>').join('') + '</tr></thead>' +
             '<tbody>' + body + '</tbody></table></div>';
 
         const paintBody = result.paints.map(function (p) {
             return '<tr>' +
+                '<td style="' + L + '">' + p.role + '</td>' +
                 '<td style="' + L + '">' + _esc(p.supplier || '-') + '</td>' +
                 '<td style="' + L + 'font-weight:800;">' + _esc(p.name) + '</td>' +
                 '<td style="' + R + '" title="' + _esc(p.products.join('\n')) + '">' + p.products.length + '</td>' +
-                '<td style="' + R + 'font-weight:800;">' + n1(p.needKg) + '</td>' +
+                '<td style="' + R + 'font-weight:800;">' + n1(p.needKg) + (p.incomplete && p.needKg !== null ? ' + α' : '') + '</td>' +
                 '<td style="' + R + '">' + n1(p.needCans) + '</td>' +
                 '<td style="' + R + '">' + n1(p.warehouseKg) + (p.warehouseKg === null ? '' : ' <span style="color:var(--text-muted);">(' + n1(p.stockCans) + '캔)</span>') + '</td>' +
                 '<td style="' + R + '">' + n1(p.roomKg) + '</td>' +
-                '<td style="' + R + 'font-weight:800;color:' + (p.shortCans > 0 ? 'var(--accent-red)' : 'var(--accent-green)') + ';">' + (p.shortCans === null ? '확인 필요' : _fmt(p.shortCans)) + '</td>' +
+                '<td style="' + R + 'font-weight:800;color:' + (p.shortCans === null ? '#b45309' : p.shortCans > 0 ? 'var(--accent-red)' : 'var(--accent-green)') + ';">' + (p.shortCans === null ? '확인 필요' : _fmt(p.shortCans)) + '</td>' +
+                '<td style="min-width:14em;font-size:0.72rem;color:' + (p.incomplete ? '#b45309' : 'var(--text-muted)') + ';">' + _esc(p.note) + '</td>' +
             '</tr>';
-        }).join('') || '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--text-muted);">계산할 도료 소요가 없습니다.</td></tr>';
+        }).join('') || '<tr><td colspan="10" style="text-align:center;padding:24px;color:var(--text-muted);">계산할 도료 소요가 없습니다.</td></tr>';
 
         const itemBody = result.items.map(function (i) {
             return '<tr>' +
@@ -365,21 +452,23 @@ var PaintDemandPlanModule = (function () {
         const warnings = [];
         if (excluded.length) warnings.push('계산에서 빠진 품목 ' + excluded.length + '건 (' + _fmt(excluded.reduce((s, i) => s + i.qty, 0)) + ' EA)');
         if (partial.length) warnings.push('일부 컬러만 반영된 품목 ' + partial.length + '건');
+        const noRatio = result.paints.filter(p => p.incomplete);
+        if (noRatio.length) warnings.push('배합비율이 없는 경화제·희석제 ' + noRatio.length + '종 (제조 관리 표준 → 배합 기준서에 입력)');
         if (!result.mixRoomKnown) warnings.push('배합실 잔량을 불러오지 못해 창고 재고만 차감');
 
         target.innerHTML =
             '<div class="card" style="margin-bottom:14px;">' +
                 '<div class="card-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
-                    '<h4><span class="material-symbols-outlined">palette</span> 도료 예상 소요량 (주제)</h4>' +
+                    '<h4><span class="material-symbols-outlined">palette</span> 도료 예상 소요량 (주제·경화제·희석제)</h4>' +
                     '<label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:0.8rem;">추가 손실률(%)' +
                         '<input type="number" class="form-input pdp-loss" min="0" step="1" value="' + Math.max(0, _num(lossPct)) + '" style="width:80px;"></label>' +
                 '</div>' +
                 '<div style="font-size:0.72rem;color:var(--text-muted);padding:6px 14px;">' +
-                    '소요량 = 도장 부족분 × 배합작업 실적의 개당 g (전체 이력, 이상치 제외) · 실적에는 작업 손실이 이미 포함 · 부족 = 필요 − 창고 재고 − 배합실 잔량 (캔 올림) · 경화제·희석제 제외' +
+                    '소요량 = 도장 부족분 × 배합작업 실적의 개당 g (전체 이력, 이상치 제외) · 실적에는 작업 손실이 이미 포함 · 부족 = 필요 − 창고 재고 − 배합실 잔량 (캔 올림) · 경화제·희석제 = 주제 필요 kg × 배합 기준서 비율' +
                     (warnings.length ? '<br><strong style="color:#b45309;">' + warnings.join(' · ') + ' — 아래 품목별 산출 근거를 확인하세요.</strong>' : '') +
                 '</div>' +
                 '<div class="card-body" style="padding:0;">' +
-                    table(['구매처', '도료명', '품목 수', '필요 (kg)', '필요 (캔)', '창고 재고 (kg)', '배합실 잔량 (kg)', '부족 (캔)'], [0, 1], paintBody) +
+                    table(['구분', '구매처', '도료명', '품목 수', '필요 (kg)', '필요 (캔)', '창고 재고 (kg)', '배합실 잔량 (kg)', '부족 (캔)', '비율·비고'], [0, 1, 2, 9], paintBody) +
                     '<details style="padding:8px 14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.8rem;">품목별 산출 근거 ' + result.items.length + '건</summary>' +
                         table(['차종', '품명', '컬러', '도장 부족분', '개당 (g)', '필요 (kg)', '비고'], [0, 1, 2, 6], itemBody) +
                     '</details>' +
