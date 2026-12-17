@@ -329,9 +329,10 @@ var PaintDemandPlanModule = (function () {
         const n1 = v => (v === null ? '-' : (Math.round(v * 10) / 10).toLocaleString('ko-KR'));
         const R = 'text-align:right;white-space:nowrap;';
         const L = 'white-space:nowrap;';
-        const table = (head, body) => '<div class="data-table-wrapper" style="max-height:420px;overflow:auto;">' +
-            '<table class="data-table" style="width:max-content;min-width:100%;table-layout:auto;font-size:0.78rem;">' +
-            '<thead><tr>' + head.map(h => '<th style="white-space:nowrap;">' + h + '</th>').join('') + '</tr></thead>' +
+        // 열 제목은 값과 같은 쪽으로 정렬한다: 글자 열은 왼쪽, textCols 밖의 숫자 열은 오른쪽
+        const table = (head, textCols, body) => '<div class="data-table-wrapper" style="max-height:420px;overflow:auto;">' +
+            '<table class="data-table data-table--content" style="width:max-content;table-layout:auto;font-size:0.78rem;">' +
+            '<thead><tr>' + head.map((h, i) => '<th style="white-space:nowrap;text-align:' + (textCols.indexOf(i) >= 0 ? 'left' : 'right') + ';">' + h + '</th>').join('') + '</tr></thead>' +
             '<tbody>' + body + '</tbody></table></div>';
 
         const paintBody = result.paints.map(function (p) {
@@ -378,9 +379,9 @@ var PaintDemandPlanModule = (function () {
                     (warnings.length ? '<br><strong style="color:#b45309;">' + warnings.join(' · ') + ' — 아래 품목별 산출 근거를 확인하세요.</strong>' : '') +
                 '</div>' +
                 '<div class="card-body" style="padding:0;">' +
-                    table(['구매처', '도료명', '품목 수', '필요 (kg)', '필요 (캔)', '창고 재고 (kg)', '배합실 잔량 (kg)', '부족 (캔)'], paintBody) +
+                    table(['구매처', '도료명', '품목 수', '필요 (kg)', '필요 (캔)', '창고 재고 (kg)', '배합실 잔량 (kg)', '부족 (캔)'], [0, 1], paintBody) +
                     '<details style="padding:8px 14px;"><summary style="cursor:pointer;font-weight:700;font-size:0.8rem;">품목별 산출 근거 ' + result.items.length + '건</summary>' +
-                        table(['차종', '품명', '컬러', '도장 부족분', '개당 (g)', '필요 (kg)', '비고'], itemBody) +
+                        table(['차종', '품명', '컬러', '도장 부족분', '개당 (g)', '필요 (kg)', '비고'], [0, 1, 2, 6], itemBody) +
                     '</details>' +
                 '</div>' +
             '</div>';
