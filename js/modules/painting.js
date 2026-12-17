@@ -14552,7 +14552,8 @@ const PaintingInspectionModule = (function() {
 
         // 모달 HTML 작성
             let modalContent = `
-            <div style="display:flex; flex-direction:column; gap:10px;">
+            <div class="pi-insp-body" style="display:flex; flex-direction:column; gap:10px;">
+                <div class="pi-insp-scroll" style="display:flex; flex-direction:column; gap:10px;">
                 ${partialBannerHtml}
                 <!-- 도장 정보 컴팩트 배너 -->
                 <div style="background:var(--bg-secondary); border-radius:8px; padding:8px 14px; display:flex; flex-wrap:wrap; gap:6px 20px; align-items:center; border-left:4px solid var(--accent-blue);">
@@ -14593,10 +14594,10 @@ const PaintingInspectionModule = (function() {
                 </div>
 
                 <!-- 2-컬럼 메인 레이아웃 -->
-                <div style="display:grid; grid-template-columns:260px 1fr; gap:10px; align-items:start;">
+                <div class="pi-insp-grid" style="display:grid; grid-template-columns:260px 1fr; gap:10px; align-items:start;">
 
                     <!-- 좌측: 검사 정보 + 수량 + 포장 -->
-                    <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div class="pi-insp-side" style="display:flex; flex-direction:column; gap:10px;">
 
                         <!-- 검사 시간 -->
                         <div class="card">
@@ -14762,10 +14763,11 @@ const PaintingInspectionModule = (function() {
                         </div>
                     </div>
                 </div>
+                </div>
 
                 <!-- 하단 액션바: 포장 | 검사자 | 저장 -->
-                    <div class="card" style="margin:0;">
-                    <div class="card-body" style="padding:10px 14px;display:flex;align-items:flex-end;gap:10px;flex-wrap:nowrap;overflow-x:auto;">
+                    <div class="card pi-insp-footer" style="margin:0;">
+                    <div class="card-body pi-insp-actions" style="padding:10px 14px;display:flex;align-items:flex-end;gap:10px;flex-wrap:nowrap;overflow-x:auto;">
                         <!-- ① 포장 단위 (제품 마스터 표시만) -->
                         <div style="display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:nowrap;">
                             <span style="font-size:0.78rem;font-weight:700;color:var(--text-primary);white-space:nowrap;display:flex;align-items:center;gap:3px;">
@@ -14779,9 +14781,9 @@ const PaintingInspectionModule = (function() {
                                 <input type="hidden" id="piPackUnit" value="${packUnitVal || 0}">
                             </div>
                         </div>
-                        <div style="width:1px;align-self:stretch;background:var(--border-color);flex:0 0 1px;min-height:36px;"></div>
+                        <div class="pi-insp-sep" style="width:1px;align-self:stretch;background:var(--border-color);flex:0 0 1px;min-height:36px;"></div>
                         <!-- ② 검사자 -->
-                        <div style="display:flex;align-items:flex-end;gap:6px;flex:0 1 auto;flex-wrap:nowrap;">
+                        <div class="pi-insp-inspectors" style="display:flex;align-items:flex-end;gap:6px;flex:0 1 auto;flex-wrap:nowrap;">
                             <span style="font-size:0.78rem;font-weight:700;color:var(--text-primary);white-space:nowrap;align-self:center;padding-bottom:6px;">
                                 검사자 <span style="color:var(--accent-red);">*</span>
                             </span>
@@ -14790,9 +14792,9 @@ const PaintingInspectionModule = (function() {
                                 <span class="material-symbols-outlined" style="font-size:14px;">add</span> 추가
                             </button>
                         </div>
-                        <div style="width:1px;align-self:stretch;background:var(--border-color);flex:0 0 1px;min-height:36px;"></div>
+                        <div class="pi-insp-sep" style="width:1px;align-self:stretch;background:var(--border-color);flex:0 0 1px;min-height:36px;"></div>
                         <!-- ③ 저장 버튼 -->
-                        <div style="display:flex;gap:6px;flex:0 0 auto;flex-wrap:nowrap;align-items:flex-end;">
+                        <div class="pi-insp-buttons" style="display:flex;gap:6px;flex:0 0 auto;flex-wrap:nowrap;align-items:flex-end;">
                             <button class="btn btn-outline btn-sm" onclick="PaintingInspectionModule._saveInspectionDraft('${workId}')" style="white-space:nowrap;color:var(--accent-orange);border-color:var(--accent-orange);" title="검사 도중 다른 작업으로 변경시 임시 저장">
                                 <span class="material-symbols-outlined" style="font-size:16px;">bookmark_add</span> 임시 저장
                             </button>
@@ -14828,8 +14830,29 @@ const PaintingInspectionModule = (function() {
                     .form-input { border: 1px solid #ccc !important; }
                     .form-select { border: 1px solid #ccc !important; }
                 }
+                /* 태블릿·작은 화면: 전체 화면 + 제목줄·하단 버튼줄 고정, 가운데만 스크롤 */
+                @media ${INSPECTION_COMPACT_QUERY} {
+                    html:has(.pi-insp-overlay), html:has(.pi-insp-overlay) body { overflow: hidden !important; overscroll-behavior: none; }
+                    .pi-insp-overlay { pointer-events: auto !important; }
+                    #${modalId} { top: 0 !important; left: 0 !important; transform: none !important; width: 100vw !important; max-width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-height: none !important; box-sizing: border-box; border-radius: 0 !important; padding: 8px 10px !important; display: flex; flex-direction: column; overflow: hidden !important; }
+                    #${modalHandleId} { flex: 0 0 auto; margin: 0 0 8px !important; padding: 2px 4px 6px !important; cursor: default !important; }
+                    #${modalHandleId} h2 > span { display: none; }
+                    #${modalId}Resize { display: none !important; }
+                    .pi-insp-body { flex: 1 1 auto; min-height: 0; gap: 8px !important; }
+                    .pi-insp-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+                    .pi-insp-scroll > * { flex-shrink: 0; }
+                    .pi-insp-footer { flex: 0 0 auto; max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; }
+                    .pi-insp-actions { flex-wrap: wrap !important; overflow-x: visible !important; padding: 8px 10px !important; }
+                    .pi-insp-inspectors, .pi-insp-inspectors > #inspectorContainer { flex-wrap: wrap !important; flex: 0 1 auto !important; min-width: 0; }
+                    .pi-insp-sep { display: none; }
+                    .pi-insp-buttons { margin-left: auto; }
+                }
+                @media screen and (max-width: 900px) {
+                    .pi-insp-grid { grid-template-columns: minmax(0, 1fr) !important; }
+                    .pi-insp-side { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: start; }
+                }
             </style>
-            <div style="position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.28); z-index:1000; pointer-events:none;">
+            <div class="pi-insp-overlay" style="position:fixed; top:0; left:0; right:0; bottom:0; background:rgba(0,0,0,0.28); z-index:1000; pointer-events:none;">
                 <div id="${modalId}" style="position:fixed; top:4vh; left:50%; transform:translateX(-50%); background:white; border-radius:12px; max-width:90vw; max-height:92vh; width:90vw; overflow:auto; padding:16px 20px; box-shadow:0 10px 40px rgba(0,0,0,0.28); pointer-events:auto;">
                     <div id="${modalHandleId}" title="드래그하여 창 이동" style="display:flex; justify-content:space-between; align-items:center; margin:-4px -8px 12px; padding:8px 8px 10px; border-bottom:1px solid var(--border-color); cursor:move; user-select:none; touch-action:none;">
                         <h2 style="margin:0; font-size:1.1rem; display:flex; align-items:center; gap:6px; pointer-events:none;">
@@ -14893,6 +14916,9 @@ const PaintingInspectionModule = (function() {
         }
     }
 
+    // 도장 검사 입력창을 전체 화면으로 여는 조건 (태블릿 터치 화면·작은 화면)
+    const INSPECTION_COMPACT_QUERY = 'screen and (pointer: coarse), screen and (max-width: 1366px), screen and (max-height: 800px)';
+
     function _makeInspectionModalDraggable(rootEl, modalId, handleId) {
         const modalBox = rootEl.querySelector('#' + modalId);
         const handle = rootEl.querySelector('#' + handleId);
@@ -14949,6 +14975,7 @@ const PaintingInspectionModule = (function() {
         handle.addEventListener('pointerdown', function(event) {
             if (event.button != null && event.button !== 0) return;
             if (event.target.closest('button')) return;
+            if (window.matchMedia(INSPECTION_COMPACT_QUERY).matches) return; // 전체 화면에서는 이동 없음
 
             const rect = modalBox.getBoundingClientRect();
             modalBox.style.left = rect.left + 'px';
