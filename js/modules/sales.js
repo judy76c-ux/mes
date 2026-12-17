@@ -4917,6 +4917,7 @@ var SalesPlanningMaterialsModule = (function() {
     ══════════════════════════════════════════════════════════ */
     // 레이져 재공 계산은 전체 이력을 훑는 무거운 연산이라 조회 1회당 한 번만 계산해 둔다.
     let _wipSnapshot = null;
+    let _paintItems = [];   // 도료 예상 소요량 입력 (품목별 도장 부족분)
     function _takeWipSnapshot() {
         _wipSnapshot = { wip: null, residual: null };
         if (typeof LaserWipModule === 'undefined') return;
@@ -4976,6 +4977,10 @@ var SalesPlanningMaterialsModule = (function() {
         _takeWipSnapshot();
         const calcs = list.map(_supplyRow);
         _wipSnapshot = null;
+        _paintItems = list.map((row, idx) => ({
+            productId: row.productId, carModel: row.carModel, partName: row.partName,
+            color: row.color, qty: Math.max(0, calcs[idx].paintShort)
+        }));
         const tot = calcs.reduce((acc, c) => {
             Object.keys(c).forEach(k => { acc[k] = (acc[k] || 0) + c[k]; });
             return acc;
@@ -5068,9 +5073,14 @@ var SalesPlanningMaterialsModule = (function() {
         const end = document.getElementById('spmEnd')?.value || _addDays(start, 30);
         const body = document.getElementById('spmBody');
         if (body) body.innerHTML = `<div style="padding:24px;color:var(--text-muted);">계산 중...</div>`;
+        const paintBox = document.getElementById('spmPaint');
+        if (paintBox) paintBox.innerHTML = '';
         _paintMapCache = null;   // 조회마다 도료 마스터 최신값 사용
         _rows = await SalesDeliveryPlanModule.getPlanningMaterialRows(start, end);
         if (body) body.innerHTML = _renderRows();
+        if (typeof PaintDemandPlanModule !== 'undefined') {
+            PaintDemandPlanModule.renderEstimate(document.getElementById('spmPaint'), _paintItems, 0);
+        }
     }
 
     function render(container) {
@@ -5095,6 +5105,7 @@ var SalesPlanningMaterialsModule = (function() {
                     </div>
                 </div>
                 <div id="spmBody"></div>
+                <div id="spmPaint"></div>
             </div>`;
         search();
     }
