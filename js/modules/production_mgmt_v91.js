@@ -16241,9 +16241,14 @@ var ProdConditionsModule = (function() {
     function _loadCsRecordIntoForm() {
         if ((document.getElementById('pcFormMode') || {}).value !== 'new') return;
         const body = document.getElementById('pcCheckItemsBody');
-        const type = (document.getElementById('pcCsType') || {}).value;
-        if (!body || !type) return;
+        const typeInput = document.getElementById('pcCsType');
+        if (!body || !typeInput) return;
         const record = _formCsRecord();
+        // 이어 쓰는 기록은 저장 당시 양식 그대로 (항목 ID 가 양식별이라 바꾸면 입력값이 안 보인다).
+        const sel = _currentPlanSelection();
+        const type = record ? _templateKey(record)
+            : _csTypeForProduct((document.getElementById('pcLine') || {}).value, sel.carModel, sel.partName);
+        typeInput.value = type;
         body.innerHTML = renderLineSpecificFields(type, { checkItems: _templateItems(type, record ? record.checkItems : []) });
         const operator = document.getElementById('pcOperator');
         if (operator) operator.value = (record && record.operator) || '';
@@ -16304,8 +16309,7 @@ var ProdConditionsModule = (function() {
 
     // titleHtml·actionHtml 은 등록 화면의 제목과 닫기 버튼으로, 입력부와 같은 줄에 놓는다.
     function fillForm(d = {}, { titleHtml = '', actionHtml = '' } = {}) {
-        const selectedType = _templateKey(d);
-        const selectedLine = _lineKey(d.line || (selectedType === 'B-LINE' ? 'B-LINE' : 'A-LINE'));
+        const selectedLine = _lineKey(d.line || (d.csType === 'B-LINE' ? 'B-LINE' : 'A-LINE'));
         const formDate = d.date || UIUtils.today();
         const planned = _plannedProducts(formDate, selectedLine);
         const planNotice = _planNoticeText(formDate, selectedLine, planned);
@@ -16319,6 +16323,9 @@ var ProdConditionsModule = (function() {
             ? _findCsRecord(Storage.getAll(STORE) || [], planned, { date: formDate, line: selectedLine, ...planSel })
             : null;
         if (record) d = { ...d, checkItems: record.checkItems, operator: record.operator };
+        const selectedType = !isNew ? _templateKey(d)
+            : record ? _templateKey(record)
+            : _csTypeForProduct(selectedLine, planSel.carModel, planSel.partName);
         const items = _templateItems(selectedType, d.checkItems || []);
         _csFormDirty = false;
         // 항목명과 입력칸을 한 줄에 둔다.
@@ -16364,7 +16371,7 @@ var ProdConditionsModule = (function() {
                 <div id="pcPlanNotice" style="font-size:10px;font-weight:700;color:var(--accent-red);margin:0 0 4px;${planNotice ? '' : 'display:none;'}">${_esc(planNotice)}</div>
 
                 <div id="pcCheckItemsBody">
-                    ${renderLineSpecificFields(selectedType, { ...d, checkItems: items })}
+                    ${renderLineSpecificFields(selectedType, { ...d, ...planSel, checkItems: items })}
                 </div>
             </div>
         `;
@@ -16674,9 +16681,43 @@ var ProdConditionsModule = (function() {
         }).join('');
 
         const lastBorderFix = `<div style="border:${BORDER};border-top:none;border-radius:0 0 6px 6px;height:0;"></div>`;
-        return `<div style="border-radius:6px;overflow:hidden;border:${BORDER};margin-bottom:4px;">
+        // fillForm 은 d 로 선택 품목을 넘긴다. 다시 그릴 때는 d 에 없으므로 화면의 선택값을 쓴다.
+        const presetBar = _csPresetStatusHtml(type, d.carModel ?? carModel, d.partName ?? partName);
+        return `${presetBar}<div style="border-radius:6px;overflow:hidden;border:${BORDER};margin-bottom:4px;">
             ${header}${rows}
         </div>`;
+    }
+
+    // 선택한 품목에 등록된 C/S 프리셋과 지금 화면에 적용된 양식을 나란히 보여준다.
+    // 다른 라인에 등록된 프리셋은 일치 판정에 쓰지 않는다 (A→B 처럼 두 라인을 거치는 품목).
+    function _csPresetStatusHtml(type, carModel, partName) {
+        if (!partName) return '';
+        const registered = [...new Set(_findPresetsByProduct(carModel, partName).map(p => p.csType))];
+        const sameLine = registered.filter(k => (k === 'B-LINE') === (type === 'B-LINE'));
+        const names = keys => keys.map(k => CS_PRESET_TABS[k] || k).join(', ');
+
+        let color, icon, message;
+        if (!registered.length) {
+            [color, icon, message] = ['#b45309', 'help', '이 품목에 등록된 프리셋이 없습니다'];
+        } else if (!sameLine.length) {
+            [color, icon, message] = ['#dc2626', 'error', '이 라인에 등록된 프리셋이 없습니다'];
+        } else if (!sameLine.includes(type)) {
+            [color, icon, message] = ['#dc2626', 'error', '등록 프리셋과 적용 양식이 다릅니다'];
+        } else if (sameLine.length > 1) {
+            [color, icon, message] = ['#b45309', 'warning', '프리셋이 중복 등록되어 있습니다'];
+        } else {
+            [color, icon, message] = ['#15803d', 'check_circle', '일치'];
+        }
+
+        return `
+            <div id="pcPresetStatus" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-bottom:6px;
+                        padding:6px 10px;border:1px solid ${color};border-radius:6px;font-size:12px;">
+                <span style="display:inline-flex;align-items:center;gap:4px;font-weight:700;color:${color};white-space:nowrap;">
+                    <span class="material-symbols-outlined" style="font-size:16px;">${icon}</span>${message}</span>
+                <span style="white-space:nowrap;">등록 프리셋 <strong>${_esc(registered.length ? names(registered) : '없음')}</strong></span>
+                <span style="white-space:nowrap;">적용 양식 <strong>${_esc(names([type]))}</strong></span>
+                <span style="white-space:nowrap;color:var(--text-muted);">${_esc([carModel, partName].filter(Boolean).join(' / '))}</span>
+            </div>`;
     }
 
     function _presetSelectorHtml(csType, carModel, partName) {
@@ -16947,6 +16988,14 @@ var ProdConditionsModule = (function() {
         );
     }
 
+    // 새 점검표의 양식: A라인은 등록 프리셋을 따른다. COVER 만 등록된 품목이 COVER,
+    // 미등록이거나 KNOB·COVER 가 함께 등록돼 있으면 KNOB.
+    function _csTypeForProduct(line, carModel, partName) {
+        if (_lineKey(line) === 'B-LINE') return 'B-LINE';
+        const types = _findPresetsByProduct(carModel, partName).map(p => p.csType);
+        return types.includes('A-COVER') && !types.includes('A-KNOB') ? 'A-COVER' : 'A-KNOB';
+    }
+
     function _autoApplyCsTypeFromProduct() {
         const carModel  = document.getElementById('pcCarModel')?.value?.trim() || '';
         const partName  = document.getElementById('pcPartName')?.value?.trim() || '';
@@ -16960,8 +17009,10 @@ var ProdConditionsModule = (function() {
             return false;
         }
 
+        // 저장된 기록을 수정할 때는 양식을 바꾸지 않는다 (양식이 바뀌면 입력값이 지워진다).
+        if (document.getElementById('pcFormMode')?.value === 'edit') return false;
         const selectedLine = _lineKey((document.getElementById('pcLine') || {}).value || 'A-LINE');
-        const csType = selectedLine === 'B-LINE' ? 'B-LINE' : 'A-KNOB';
+        const csType = _csTypeForProduct(selectedLine, carModel, partName);
         const changed = csTypeSel.value !== csType;
         if (changed) csTypeSel.value = csType;
         if (display) {
@@ -17078,7 +17129,9 @@ var ProdConditionsModule = (function() {
     function toggleLine(type) {
         const content = document.getElementById('pcCheckItemsBody');
         if (!content) return;
-        const normalizedType = type === 'A-LINE' ? 'A-KNOB' : type;
+        const normalizedType = type === 'A-LINE'
+            ? _csTypeForProduct(type, document.getElementById('pcCarModel')?.value, document.getElementById('pcPartName')?.value)
+            : type;
         const csTypeEl = document.getElementById('pcCsType');
         if (csTypeEl) csTypeEl.value = normalizedType;
         content.innerHTML = renderLineSpecificFields(normalizedType, { checkItems: _templateItems(normalizedType, []) });
