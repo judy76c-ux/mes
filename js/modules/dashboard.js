@@ -73,14 +73,25 @@ const DashboardModule = (function() {
             }
             _cacheWarmPending = true;
             if (_cacheWarmRefreshTimer) return;
-            _scheduleCacheWarmRefresh((meta && meta.phase === 'background') ? 4000 : 250);
+            _scheduleCacheWarmRefresh((meta && meta.phase === 'background') ? 12000 : 250);
         });
     }
 
     let _cacheWarmPending = false;
+    let _cacheWarmVisBound = false;
     function _scheduleCacheWarmRefresh(delay) {
         _cacheWarmRefreshTimer = setTimeout(function() {
             _cacheWarmRefreshTimer = null;
+            // 화면이 가려져 있으면(탭 전환·화면 꺼짐) 그리지 않고, 다시 보일 때 한 번만 반영한다.
+            if (document.hidden) {
+                if (!_cacheWarmVisBound) {
+                    _cacheWarmVisBound = true;
+                    document.addEventListener('visibilitychange', function() {
+                        if (!document.hidden && _cacheWarmPending && !_cacheWarmRefreshTimer) _scheduleCacheWarmRefresh(250);
+                    });
+                }
+                return;
+            }
             _cacheWarmPending = false;
             try { DashboardModule.refresh(true); } catch (e) {}
         }, delay);

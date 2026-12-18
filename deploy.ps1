@@ -89,6 +89,7 @@ $FrontendItems = @(
     "404.html",
     "assets/equipment",
     "assets/print-design",
+    "assets/vendor",
     "css",
     "js",
     "modules",
@@ -215,6 +216,10 @@ fi
 if [ -d "$PWD/assets/equipment" ]; then
   mkdir -p "$WEB_ROOT/assets/equipment"
   cp -a "$PWD/assets/equipment/." "$WEB_ROOT/assets/equipment/"
+fi
+if [ -d "$PWD/assets/vendor" ]; then
+  mkdir -p "$WEB_ROOT/assets/vendor"
+  cp -a "$PWD/assets/vendor/." "$WEB_ROOT/assets/vendor/"
 fi
 
 if [ -d "$PWD/api-server" ]; then
