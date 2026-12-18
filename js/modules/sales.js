@@ -4972,15 +4972,30 @@ var SalesPlanningMaterialsModule = (function() {
         return `<td style="text-align:right;font-weight:800;color:${color};">${text}</td>`;
     }
 
+    /** 도료 예상 소요량 입력 — 품목별 도장 부족분(양수만 의미 있음) */
+    function _toPaintItems(list, calcs) {
+        return list.map((row, idx) => ({
+            productId: row.productId, carModel: row.carModel, partName: row.partName,
+            color: row.color, qty: Math.max(0, calcs[idx].paintShort)
+        }));
+    }
+
+    /** 다른 화면(도료 창고 소요 계획)이 같은 도장 부족분을 쓰도록 기간별 계산 결과를 돌려준다 */
+    async function getPaintItems(start, end) {
+        const list = (await SalesDeliveryPlanModule.getPlanningMaterialRows(start, end))
+            .filter(r => _num(r.totalPlan) > 0 || _num(r.remaining) > 0);
+        _takeWipSnapshot();
+        const items = _toPaintItems(list, list.map(_supplyRow));
+        _wipSnapshot = null;
+        return items;
+    }
+
     function _supplyTable(rows) {
         const list = rows.filter(r => _num(r.totalPlan) > 0 || _num(r.remaining) > 0);
         _takeWipSnapshot();
         const calcs = list.map(_supplyRow);
         _wipSnapshot = null;
-        _paintItems = list.map((row, idx) => ({
-            productId: row.productId, carModel: row.carModel, partName: row.partName,
-            color: row.color, qty: Math.max(0, calcs[idx].paintShort)
-        }));
+        _paintItems = _toPaintItems(list, calcs);
         const tot = calcs.reduce((acc, c) => {
             Object.keys(c).forEach(k => { acc[k] = (acc[k] || 0) + c[k]; });
             return acc;
@@ -5110,7 +5125,7 @@ var SalesPlanningMaterialsModule = (function() {
         search();
     }
 
-    return { render, search };
+    return { render, search, getPaintItems };
 })();
 
 /**
