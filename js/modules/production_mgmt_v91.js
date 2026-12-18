@@ -15814,14 +15814,25 @@ var ProdConditionsModule = (function() {
         'B-LINE': { label: 'B라인', line: 'B-LINE', items: CSHEET_B }
     };
 
-    function _activeTemplateRows(key) {
-        const custom = _csTemplateOverrides[key];
+    // 양식 원본. 도장 A 는 KNOB·COVER 를 한 표(A-KNOB 키)로 관리한다.
+    function _masterTemplateRows(key) {
+        const master = key === 'A-COVER' ? 'A-KNOB' : key;
+        const custom = _csTemplateOverrides[master];
         const rows = Array.isArray(custom) && custom.length
             ? custom
-            : _defaultTemplateRows(key);
-        return key === 'A-KNOB' || key === 'A-COVER'
-            ? _syncRobotRowsOneToFive(rows)
-            : rows;
+            : _defaultTemplateRows(master);
+        return master === 'A-KNOB' ? _syncRobotRowsOneToFive(rows) : rows;
+    }
+
+    // 점검 화면에 나오는 행: 적용 대상만 원본 순서대로, COVER 는 COVER 기준이 있으면 그것을 쓴다.
+    function _activeTemplateRows(key) {
+        const rows = _masterTemplateRows(key);
+        if (key === 'A-KNOB') return rows.filter(row => row[8] !== 'COVER');
+        if (key === 'A-COVER') {
+            return rows.filter(row => row[8] !== 'KNOB')
+                .map(row => row[9] ? [row[0], row[1], row[2], row[9], ...row.slice(4)] : row);
+        }
+        return rows;
     }
 
     function _defaultTemplateRows(key) {
@@ -15867,7 +15878,7 @@ var ProdConditionsModule = (function() {
                 const src = oneByKey.get(key);
                 if (!src) return;
                 (presentKeys[robotNo] || (presentKeys[robotNo] = new Set())).add(key);
-                result.push([row[0], row[1], src[2], src[3], src[4], src[5], src[6]]);
+                result.push([row[0], row[1], src[2], src[3], src[4], src[5], src[6], src[7], src[8], src[9]]);
                 return;
             }
             result.push(row);
@@ -15879,7 +15890,7 @@ var ProdConditionsModule = (function() {
             const seen = {};
             robotOneRows.forEach(row => {
                 if (!have.has(itemKey(row, seen))) {
-                    missing.push([`Robot #${robotNo}`, `Robot #${robotNo}`, row[2], row[3], row[4], row[5], row[6]]);
+                    missing.push([`Robot #${robotNo}`, `Robot #${robotNo}`, row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9]]);
                 }
             });
             if (!missing.length) continue;
@@ -15909,11 +15920,33 @@ var ProdConditionsModule = (function() {
         return 'A-KNOB';
     }
 
+    // [공정명||관리항목#몇번째, 항목]
+    function _keyedCsItems(list) {
+        const seen = {};
+        return (list || []).map(item => {
+            const base = _templateItemKey(item.process, item.item);
+            seen[base] = (seen[base] || 0) + 1;
+            return [`${base}#${seen[base]}`, item];
+        });
+    }
+
+    // 지금 항목마다 저장된 값을 찾는다. 양식에 행을 넣거나 빼면 순번 ID 가 밀리므로 이름으로 먼저 맞추고,
+    // 이름을 고친 항목만 ID 로 맞춘다.
+    function _matchSavedCsItems(items, saved) {
+        const byKey = new Map(_keyedCsItems(saved));
+        const keys = _keyedCsItems(items).map(([key]) => key);
+        const used = new Set(keys.map(key => byKey.get(key)).filter(Boolean));
+        const byId = new Map((saved || []).filter(item => !used.has(item)).map(item => [item.id, item]));
+        return items.map((item, i) => byKey.get(keys[i]) || byId.get(item.id) || {});
+    }
+
     function _templateItems(key, saved = []) {
-        const byId = new Map((saved || []).map(item => [item.id, item]));
-        return _activeTemplateRows(key).map((row, idx) => {
+        const rows = _activeTemplateRows(key);
+        const matched = _matchSavedCsItems(
+            rows.map((row, idx) => ({ id: `${key}-${idx + 1}`, process: row[1], item: row[2] })), saved || []);
+        return rows.map((row, idx) => {
             const id = `${key}-${idx + 1}`;
-            const prev = byId.get(id) || {};
+            const prev = matched[idx];
             return {
                 id,
                 section:   row[0],
@@ -15923,6 +15956,9 @@ var ProdConditionsModule = (function() {
                 type:      row[4],
                 docs:      row[5],
                 photos:    row[6] || [],
+                common:    !!row[7],
+                inherited:  !!prev.inherited,
+                inherited2: !!prev.inherited2,
                 value:     prev.value     || '',
                 result:    prev.result    || '',
                 checkTime: prev.checkTime || '',
@@ -16052,6 +16088,40 @@ var ProdConditionsModule = (function() {
         if (runs.length <= 1) return compatible[0] || null;
         const isFirst = runs[0].startTime === target.planStartTime;
         return (isFirst && compatible.find(r => !r.planStartTime)) || null;
+    }
+
+    // 라인 공통 항목의 빈 칸을 같은 날·같은 라인의 앞선 작업 값으로 채운다.
+    // 점검시간은 실제 입력한 시각 그대로. NG 는 이어받지 않고 다시 확인하게 둔다.
+    function _inheritCommonItems(items, rows, target) {
+        const start = target.planStartTime || '';
+        if (!start) return items;
+        const earlier = rows
+            .filter(r => !r._docKind && r.date === target.date && _lineKey(r.line) === target.line &&
+                r.planStartTime && r.planStartTime < start)
+            .sort((a, b) => b.planStartTime.localeCompare(a.planStartTime));
+        const sources = earlier.map(r => new Map(_keyedCsItems(r.checkItems)));
+        return _keyedCsItems(items).map(([key, item]) => {
+            if (!item.common) return item;
+            const next = { ...item };
+            ['', '2'].forEach(s => {
+                if (next['value' + s] || next['result' + s]) return;
+                // 오후에 시작하는 작업의 시작 점검은 앞 작업의 오후 점검이 더 최근 값이다.
+                const rounds = s === '2' ? ['2'] : (start >= PC_AFTERNOON_START ? ['2', ''] : ['']);
+                for (const source of sources) {
+                    const prev = source.get(key);
+                    const r = prev && rounds.find(x => prev['value' + x] || prev['result' + x]);
+                    if (r === undefined || !prev) continue;
+                    if (prev['result' + r] !== 'NG') {
+                        next['value' + s] = prev['value' + r] || '';
+                        next['result' + s] = prev['result' + r] || '';
+                        next['checkTime' + s] = prev['checkTime' + r] || '';
+                        next['inherited' + s] = true;
+                    }
+                    return;
+                }
+            });
+            return next;
+        });
     }
 
     function _lineLabel(d = {}) {
@@ -16249,7 +16319,12 @@ var ProdConditionsModule = (function() {
         const type = record ? _templateKey(record)
             : _csTypeForProduct((document.getElementById('pcLine') || {}).value, sel.carModel, sel.partName);
         typeInput.value = type;
-        body.innerHTML = renderLineSpecificFields(type, { checkItems: _templateItems(type, record ? record.checkItems : []) });
+        const items = _inheritCommonItems(_templateItems(type, record ? record.checkItems : []), Storage.getAll(STORE) || [], {
+            date: document.getElementById('pcDate')?.value || '',
+            line: _lineKey(document.getElementById('pcLine')?.value),
+            planStartTime: sel.planStartTime
+        });
+        body.innerHTML = renderLineSpecificFields(type, { checkItems: items });
         const operator = document.getElementById('pcOperator');
         if (operator) operator.value = (record && record.operator) || '';
         _csFormDirty = false;
@@ -16326,7 +16401,9 @@ var ProdConditionsModule = (function() {
         const selectedType = !isNew ? _templateKey(d)
             : record ? _templateKey(record)
             : _csTypeForProduct(selectedLine, planSel.carModel, planSel.partName);
-        const items = _templateItems(selectedType, d.checkItems || []);
+        let items = _templateItems(selectedType, d.checkItems || []);
+        if (isNew) items = _inheritCommonItems(items, Storage.getAll(STORE) || [],
+            { date: formDate, line: selectedLine, planStartTime: planSel.planStartTime });
         _csFormDirty = false;
         // 항목명과 입력칸을 한 줄에 둔다.
         const field = 'margin:0;display:flex;align-items:center;gap:4px;min-width:0;';
@@ -16615,9 +16692,10 @@ var ProdConditionsModule = (function() {
                     const s = round === 2 ? '2' : '';
                     const result = item['result' + s] || '';
                     const time = item['checkTime' + s] || '';
+                    const inherited = !!item['inherited' + s];
                     const input = item.type === 'check'
                         ? `<div class="pc-check-group" data-id="${item.id}" data-round="${round}" data-result="${_esc(result)}"
-                                style="display:flex;gap:4px;align-items:center;">
+                                style="display:flex;gap:4px;align-items:center;${inherited ? 'opacity:.45;' : ''}">
                                ${['OK', 'NG'].map(v => `<button type="button"
                                        class="btn btn-sm ${result === v ? (v === 'OK' ? 'btn-success' : 'btn-danger') : 'btn-outline'}"
                                        onclick="ProdConditionsModule.setCheck('${item.id}','${v}',${round})"
@@ -16626,12 +16704,13 @@ var ProdConditionsModule = (function() {
                         : `<input type="text" class="form-input pc-value-input" data-id="${item.id}" data-round="${round}"
                                   value="${_esc(item['value' + s] || '')}"
                                   placeholder="입력"
-                                  style="font-size:10px;padding:3px 6px;height:26px;width:100%;"
+                                  style="font-size:10px;padding:3px 6px;height:26px;width:100%;${inherited ? 'color:var(--text-muted);background:var(--bg-secondary);' : ''}"
                                   oninput="ProdConditionsModule._onCsValueInput(this,'${item.id}',${round})">`;
                     return `<div style="flex:1;min-width:0;">${input}</div>
                             <div class="pc-checktime" data-id="${item.id}" data-round="${round}"
                                  style="font-size:10px;font-family:monospace;min-width:34px;text-align:right;
-                                        color:${time ? 'var(--accent-blue)' : 'var(--text-muted)'};">${_esc(time || '—')}</div>`;
+                                        color:${time && !inherited ? 'var(--accent-blue)' : 'var(--text-muted)'};">${_esc(time || '—')}${inherited
+                                ? '<div class="pc-inherited" style="font-family:inherit;white-space:nowrap;">이어받음</div>' : ''}</div>`;
                 };
 
                 return `
@@ -16644,9 +16723,13 @@ var ProdConditionsModule = (function() {
                          data-spec="${_esc(item.spec)}"
                          data-checktime="${_esc(item.checkTime || '')}"
                          data-checktime2="${_esc(item.checkTime2 || '')}"
+                         data-inherited="${item.inherited ? '1' : ''}"
+                         data-inherited2="${item.inherited2 ? '1' : ''}"
                          style="display:grid;${innerGrid};align-items:stretch;${topBorder}${ngBg}">
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;flex-direction:column;justify-content:center;">
-                            <div style="font-size:12px;font-weight:600;line-height:1.4;">${_esc(item.item)}${cpBadge}</div>
+                            <div style="font-size:12px;font-weight:600;line-height:1.4;">${_esc(item.item)}${cpBadge}${item.common
+                                ? '<span style="font-size:9px;background:var(--bg-secondary);color:var(--text-muted);border:1px solid var(--border-color);border-radius:3px;padding:1px 4px;margin-left:4px;white-space:nowrap;">공통</span>'
+                                : ''}</div>
                         </div>
                         <div style="padding:5px 8px;border-right:${BORDER};display:flex;align-items:center;">
                             <div style="font-size:12px;color:var(--text-secondary);line-height:1.4;">${_esc(specText)}</div>
@@ -17135,14 +17218,33 @@ var ProdConditionsModule = (function() {
             btn.className = `btn btn-sm ${btn.textContent.trim() === result ? (result === 'OK' ? 'btn-success' : 'btn-danger') : 'btn-outline'}`;
         });
         // 자동 점검시간 기록
+        _clearInherited(id, round);
         _stampCheckTime(id, round);
         _csFormDirty = true;
         updateProgress();
     }
 
+    function _clearInherited(id, round) {
+        const row = document.querySelector(`.pc-csheet-row[data-id="${id}"]`);
+        const key = round === 2 ? 'inherited2' : 'inherited';
+        if (!row || !row.dataset[key]) return false;
+        row.dataset[key] = '';
+        const field = row.querySelector(`[data-id="${id}"][data-round="${round}"]:is(.pc-check-group, .pc-value-input)`);
+        if (field) Object.assign(field.style, { opacity: '', color: '', background: '' });
+        row.querySelector(`.pc-checktime[data-round="${round}"] .pc-inherited`)?.remove();
+        return true;
+    }
+
     function _onCsValueInput(inputEl, id, round = 1) {
+        const wasInherited = _clearInherited(id, round);
         if (inputEl && inputEl.value.trim()) {
             _stampCheckTime(id, round);
+        } else if (wasInherited) {
+            // 이어받은 값을 지우면 그 시각도 함께 지운다.
+            const row = document.querySelector(`.pc-csheet-row[data-id="${id}"]`);
+            if (row) row.dataset[round === 2 ? 'checktime2' : 'checktime'] = '';
+            const cell = document.querySelector(`.pc-checktime[data-id="${id}"][data-round="${round}"]`);
+            if (cell) cell.textContent = '—';
         }
         _csFormDirty = true;
         updateProgress();
@@ -17188,7 +17290,9 @@ var ProdConditionsModule = (function() {
                 checkTime: row.dataset.checktime || '',
                 value2: value(2),
                 result2: result(2),
-                checkTime2: row.dataset.checktime2 || ''
+                checkTime2: row.dataset.checktime2 || '',
+                inherited: !!row.dataset.inherited,
+                inherited2: !!row.dataset.inherited2
             };
         });
     }
@@ -17287,13 +17391,13 @@ var ProdConditionsModule = (function() {
 
     // 이어 쓰기: 화면에서 비워 둔 값은 저장돼 있던 값을 지우지 않는다 (지우려면 상세/수정에서).
     function _mergeCsRecord(saved, data) {
-        const byId = new Map((saved.checkItems || []).map(item => [item.id, item]));
-        const checkItems = data.checkItems.map(item => {
-            const prev = byId.get(item.id) || {};
+        const matched = _matchSavedCsItems(data.checkItems, saved.checkItems || []);
+        const checkItems = data.checkItems.map((item, i) => {
+            const prev = matched[i];
             const merged = { ...item };
             ['', '2'].forEach(s => {
                 if (!item['value' + s] && !item['result' + s]) {
-                    ['value', 'result', 'checkTime'].forEach(k => { merged[k + s] = prev[k + s] || ''; });
+                    ['value', 'result', 'checkTime', 'inherited'].forEach(k => { merged[k + s] = prev[k + s] || ''; });
                 }
             });
             return merged;
@@ -17636,54 +17740,74 @@ var ProdConditionsModule = (function() {
 
     // ── C/S 프리셋 관리 뷰 ──────────────────────────────────────────
 
-    // 프리셋 화면 상태: 선택한 양식, 검색어, 펼친 차종, 등록 줄 표시 (다시 그려도 유지)
+    // 프리셋 화면 상태: 선택한 양식(라인은 양식에서 정해진다), 검색어, 등록 줄 표시 (다시 그려도 유지)
     let _presetTab = 'A-KNOB';
     let _presetSearch = '';
     let _presetAddOpen = false;
-    const _presetOpenCars = new Set();
     const CS_PRESET_TABS = { 'A-KNOB': '도장 A · KNOB', 'A-COVER': '도장 A · COVER', 'B-LINE': '도장 B' };
+    const CS_PRESET_LINES = [
+        { label: '도장 A', types: ['A-KNOB', 'A-COVER'] },
+        { label: '도장 B', types: ['B-LINE'] }
+    ];
 
-    function _presetCarHtml(group) {
-        const openKey = `${_presetTab}|${group.carModel}`;
-        return `
-            <details data-cs-car="${_esc(group.carModel)}" ${_presetOpenCars.has(openKey) ? 'open' : ''}
-                     style="border-top:1px solid var(--border-color);">
-                <summary style="cursor:pointer;padding:10px 6px;white-space:nowrap;">
-                    <strong style="display:inline-block;min-width:7em;font-size:0.88rem;">${_esc(group.carModel)}</strong>
-                    <span style="font-size:0.78rem;color:var(--text-muted);">${group.items.length}개</span>
-                </summary>
-                <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));column-gap:24px;padding:0 6px 10px 22px;">
-                    ${group.items.map(m => {
-                        const jsPid = String(m.presetId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-                        return `
-                        <div data-cs-part-row="${_esc(m.partName)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;">
-                            <span style="font-size:0.82rem;white-space:nowrap;">${_esc(m.partName)}</span>
-                            <button type="button" title="연결 삭제"
-                                    data-cs-remove-preset="${_esc(jsPid)}" data-cs-remove-idx="${m.productIdx}"
-                                    onclick="ProdConditionsModule.removeCsMapping('${jsPid}',${m.productIdx})"
-                                    style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:16px;line-height:1;padding:0 4px;">×</button>
-                        </div>`;
-                    }).join('')}
-                </div>
-            </details>`;
+    // 라인 아래를 프리셋(양식)별로 나누고, 그 프리셋을 쓰는 차종과 품명을 나열한다.
+    function _presetSectionsHtml(line) {
+        const cell = 'border:1px solid var(--border-color);padding:6px 10px;vertical-align:top;';
+        const chip = m => `<span data-cs-part-row="${_esc(m.partName)}" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;
+                        border:1px solid var(--border-color);border-radius:12px;padding:2px 4px 2px 10px;font-size:0.8rem;">
+                        ${_esc(m.partName)}
+                        <button type="button" title="연결 삭제" data-cs-remove-preset="${_esc(m.presetId)}" data-cs-remove-idx="${m.productIdx}"
+                                style="background:none;border:none;cursor:pointer;color:var(--text-muted);font-size:15px;line-height:1;padding:0 4px;">×</button>
+                    </span>`;
+        return line.types.map(type => {
+            const mappings = _getMappingsForCsType(type);
+            const cars = _groupCsMappingsByCar(mappings);
+            return `
+                <section data-cs-section style="margin-bottom:18px;">
+                    <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;flex-wrap:wrap;">
+                        <strong style="font-size:1rem;color:var(--accent-blue);white-space:nowrap;">${CS_PRESET_TABS[type]}</strong>
+                        <span style="font-size:0.78rem;color:var(--text-muted);white-space:nowrap;">차종 ${cars.length} · 품명 ${mappings.length}</span>
+                        ${_isAdmin() ? `<button type="button" class="btn btn-outline btn-sm" onclick="ProdConditionsModule.openTemplateItemsModal('${type}')" style="margin-left:auto;white-space:nowrap;">
+                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">edit_note</span> 양식 항목 수정
+                        </button>` : ''}
+                    </div>
+                    ${cars.length ? `
+                    <table style="width:100%;border-collapse:collapse;">
+                        <thead><tr style="background:var(--bg-secondary);font-size:0.8rem;color:var(--text-muted);">
+                            <th style="${cell}width:1%;min-width:90px;white-space:nowrap;text-align:left;">차종</th>
+                            <th style="${cell}text-align:left;">품명</th>
+                        </tr></thead>
+                        <tbody>
+                            ${cars.map(group => `
+                                <tr data-cs-car="${_esc(group.carModel)}">
+                                    <td style="${cell}white-space:nowrap;font-weight:800;font-size:0.86rem;">${_esc(group.carModel)}</td>
+                                    <td style="${cell}"><div style="display:flex;flex-wrap:wrap;gap:6px;">${group.items.map(chip).join('')}</div></td>
+                                </tr>`).join('')}
+                        </tbody>
+                    </table>`
+                    : '<div style="padding:12px;text-align:center;color:var(--text-muted);font-size:0.86rem;border:1px dashed var(--border-color);">등록된 품명이 없습니다. 「품명 등록」으로 추가하세요.</div>'}
+                </section>`;
+        }).join('');
     }
 
     // 검색은 다시 그리지 않고 행을 숨긴다 (입력 중 커서 유지)
     function _filterPresetList(content) {
         const q = _presetSearch.trim().toLowerCase();
         let shown = 0;
-        content.querySelectorAll('details[data-cs-car]').forEach(box => {
-            const car = box.getAttribute('data-cs-car') || '';
-            const carHit = car.toLowerCase().includes(q);
+        content.querySelectorAll('tr[data-cs-car]').forEach(tr => {
+            const carHit = (tr.getAttribute('data-cs-car') || '').toLowerCase().includes(q);
             let hit = 0;
-            box.querySelectorAll('[data-cs-part-row]').forEach(row => {
-                const ok = !q || carHit || (row.getAttribute('data-cs-part-row') || '').toLowerCase().includes(q);
-                row.style.display = ok ? 'flex' : 'none';
+            tr.querySelectorAll('[data-cs-part-row]').forEach(part => {
+                const ok = !q || carHit || (part.getAttribute('data-cs-part-row') || '').toLowerCase().includes(q);
+                part.style.display = ok ? 'inline-flex' : 'none';
                 if (ok) hit++;
             });
-            box.style.display = hit ? '' : 'none';
-            box.open = q ? hit > 0 : _presetOpenCars.has(`${_presetTab}|${car}`);
+            tr.style.display = hit ? '' : 'none';
             shown += hit;
+        });
+        content.querySelectorAll('[data-cs-section]').forEach(section => {
+            const visible = [...section.querySelectorAll('tr[data-cs-car]')].some(tr => tr.style.display !== 'none');
+            section.style.display = q && !visible ? 'none' : '';
         });
         const none = content.querySelector('#cpNoResult');
         if (none) none.style.display = q && !shown ? '' : 'none';
@@ -17696,8 +17820,7 @@ var ProdConditionsModule = (function() {
             const key = _presetTab;
             const jsKey = String(key);
             const carModels = _getMasterCarModels();
-            const mappings = _getMappingsForCsType(key);
-            const cars = _groupCsMappingsByCar(mappings);
+            const line = CS_PRESET_LINES.find(l => l.types.includes(key));
             content.innerHTML = `
             <div class="card">
                 <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
@@ -17708,14 +17831,14 @@ var ProdConditionsModule = (function() {
                 </div>
                 <div class="card-body">
                     <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-                        ${Object.entries(CS_PRESET_TABS).map(([k, label]) => {
-                            const n = _getMappingsForCsType(k).length;
-                            const on = k === key;
-                            return `<button type="button" data-cs-tab="${k}" aria-pressed="${on}"
+                        ${CS_PRESET_LINES.map(l => {
+                            const n = l.types.reduce((sum, type) => sum + _getMappingsForCsType(type).length, 0);
+                            const on = l === line;
+                            return `<button type="button" data-cs-tab="${l.types[0]}" aria-pressed="${on}"
                                 style="flex:1;min-width:170px;text-align:left;cursor:pointer;padding:10px 14px;border-radius:10px;white-space:nowrap;
                                        border:2px solid ${on ? 'var(--accent-blue)' : 'var(--border-color)'};
                                        background:${on ? 'rgba(37,99,235,0.08)' : 'var(--bg-primary)'};color:var(--text-primary);">
-                                <span style="display:block;font-size:0.98rem;font-weight:800;${on ? 'color:var(--accent-blue);' : ''}">${label}</span>
+                                <span style="display:block;font-size:0.98rem;font-weight:800;${on ? 'color:var(--accent-blue);' : ''}">${l.label}</span>
                                 <span style="font-size:0.76rem;color:var(--text-muted);">${n ? n + '개 품명' : '등록 없음'}</span>
                             </button>`;
                         }).join('')}
@@ -17726,14 +17849,14 @@ var ProdConditionsModule = (function() {
                         <button type="button" class="btn btn-sm ${_presetAddOpen ? 'btn-outline' : 'btn-primary'}" data-cs-toggle-add style="white-space:nowrap;">
                             <span class="material-symbols-outlined" style="font-size:16px;vertical-align:middle;">${_presetAddOpen ? 'close' : 'add'}</span> ${_presetAddOpen ? '등록 닫기' : '품명 등록'}
                         </button>
-                        ${_isAdmin() ? `<button type="button" class="btn btn-outline btn-sm" onclick="ProdConditionsModule.openTemplateItemsModal('${jsKey}')" style="white-space:nowrap;">
-                            <span class="material-symbols-outlined" style="font-size:15px;vertical-align:middle;">edit_note</span> 양식 항목 수정
-                        </button>` : ''}
                     </div>
 
                     <div style="display:${_presetAddOpen ? 'flex' : 'none'};align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;
                                 padding:12px;border-radius:8px;border:1px dashed var(--accent-blue);">
-                        <span style="font-size:0.8rem;font-weight:700;color:var(--accent-blue);white-space:nowrap;">${CS_PRESET_TABS[key]}에 등록</span>
+                        <span style="font-size:0.8rem;font-weight:700;color:var(--accent-blue);white-space:nowrap;">${line.label}에 등록</span>
+                        ${line.types.length > 1 ? `<select class="form-select" data-cs-reg-type style="width:110px;height:40px;">
+                            ${line.types.map(type => `<option value="${type}" ${type === key ? 'selected' : ''}>${type.slice(2)}</option>`).join('')}
+                        </select>` : ''}
                         <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:180px;max-width:220px;${_partSelectShellStyle()}">
                             <span class="material-symbols-outlined" style="font-size:18px;color:#2563eb;">directions_car</span>
                             <select id="cpInlineCar_${key}" class="form-select" data-cs-inline-car="${_esc(jsKey)}"
@@ -17751,9 +17874,7 @@ var ProdConditionsModule = (function() {
                         </button>
                     </div>
 
-                    ${cars.length
-                        ? cars.map(_presetCarHtml).join('')
-                        : '<div style="padding:28px 10px;text-align:center;color:var(--text-muted);font-size:0.86rem;border-top:1px solid var(--border-color);">등록된 품명이 없습니다. 「품명 등록」으로 추가하세요.</div>'}
+                    <div style="overflow-x:auto;">${_presetSectionsHtml(line)}</div>
                     <div id="cpNoResult" style="display:none;padding:20px;text-align:center;color:var(--text-muted);font-size:0.86rem;">검색 결과가 없습니다.</div>
 
                     <details style="margin-top:14px;border-top:1px solid var(--border-color);padding-top:10px;">
@@ -17788,13 +17909,8 @@ var ProdConditionsModule = (function() {
         content.querySelectorAll('[data-cs-toggle-add]').forEach(button => {
             button.onclick = () => { _presetAddOpen = !_presetAddOpen; _renderPresetsView(content); };
         });
-        content.querySelectorAll('details[data-cs-car] > summary').forEach(summary => {
-            summary.onclick = () => {
-                if (_presetSearch.trim()) return;
-                const box = summary.parentElement;
-                const openKey = `${_presetTab}|${box.getAttribute('data-cs-car')}`;
-                if (box.open) _presetOpenCars.delete(openKey); else _presetOpenCars.add(openKey);
-            };
+        content.querySelectorAll('[data-cs-reg-type]').forEach(select => {
+            select.onchange = () => { _presetTab = select.value; _renderPresetsView(content); };
         });
         const search = content.querySelector('#cpListSearch');
         if (search) search.oninput = () => { _presetSearch = search.value; _filterPresetList(content); };
@@ -17821,11 +17937,49 @@ var ProdConditionsModule = (function() {
         }
     }
 
-    function _templateEditorRowHtml(row = ['', '', '', '', 'text']) {
+    // 점검표처럼 이어지는 같은 공정명을 한 칸으로 병합한다. 병합 칸의 이름을 고치면 묶음 전체가 바뀐다.
+    function _regroupTemplateRows() {
+        let head = null;
+        let name = null;
+        document.querySelectorAll('#csTemplateEditorRows .cs-template-edit-row').forEach(row => {
+            const cell = row.querySelector('.cs-tpl-process-cell');
+            const value = row.querySelector('.cs-tpl-process').value.trim();
+            if (head && value && value === name) {
+                cell.style.display = 'none';
+                head.rowSpan += 1;
+                return;
+            }
+            cell.style.display = '';
+            cell.rowSpan = 1;
+            head = cell;
+            name = value;
+        });
+    }
+
+    function renameTemplateProcess(input) {
+        const cell = input.closest('td');
+        let row = input.closest('tr');
+        for (let i = 0; i < cell.rowSpan; i++, row = row.nextElementSibling) {
+            row.querySelector('.cs-tpl-process').value = input.value;
+            refreshTemplateDocOptions(row);
+        }
+        _regroupTemplateRows();
+    }
+
+    function onTemplateApplyChange(select) {
+        const spec = select.closest('tr').querySelector('.cs-tpl-cover-spec');
+        if (spec) spec.disabled = select.value === 'KNOB';
+    }
+
+    function _templateEditorRowHtml(row = ['', '', '', '', 'text'], isALine = false) {
         const type = row[4] === 'check' ? 'check' : 'text';
         const linked = _csRowStdDocKeys(row[5], row[2], row[3]);
         return `
             <tr class="cs-template-edit-row" onpaste="ProdConditionsModule.pasteTemplatePhoto(event,this)" data-section="${_esc(row[0] || '')}">
+                <td class="cs-tpl-process-cell" style="text-align:center;vertical-align:middle;background:rgba(37,99,235,0.04);">
+                    <input class="data-table-cell-input cs-tpl-process" value="${_esc(row[1] || '')}" placeholder="공정명"
+                        style="text-align:center;font-weight:700;color:var(--accent-blue);"
+                        onchange="ProdConditionsModule.renameTemplateProcess(this)"></td>
                 <td style="text-align:center;white-space:nowrap;">
                     <div style="display:flex;align-items:center;justify-content:center;gap:2px;">
                         <span class="material-symbols-outlined cs-tpl-drag" draggable="true" title="끌어서 순서 이동"
@@ -17841,10 +17995,13 @@ var ProdConditionsModule = (function() {
                         </div>
                     </div>
                 </td>
-                <td><input class="data-table-cell-input cs-tpl-process" value="${_esc(row[1] || '')}" placeholder="공정명"
-                    onchange="ProdConditionsModule.refreshTemplateDocOptions(this.closest('tr'))"></td>
-                <td><input class="data-table-cell-input cs-tpl-item" value="${_esc(row[2] || '')}" placeholder="관리항목"></td>
-                <td><input class="data-table-cell-input cs-tpl-spec" value="${_esc(row[3] || '')}" placeholder="점검사항 또는 기준"></td>
+                <td><input class="data-table-cell-input cs-tpl-item" style="min-width:180px;" value="${_esc(row[2] || '')}" placeholder="관리항목"></td>
+                <td><input class="data-table-cell-input cs-tpl-spec" style="min-width:240px;" value="${_esc(row[3] || '')}" placeholder="점검사항 또는 기준"></td>
+                <td>
+                    <div class="cs-tpl-doc-list" style="display:flex;flex-wrap:wrap;gap:4px;">${linked.map(_csDocChipHtml).join('')}</div>
+                    <select class="data-table-cell-input cs-tpl-doc-select" style="margin-top:3px;"
+                        onchange="ProdConditionsModule.addTemplateDoc(this)">${_csStdDocOptionsHtml(_csStdCatalog, row[1])}</select>
+                </td>
                 <td>
                     <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
                         <div class="cs-tpl-photo-list" style="display:flex;flex-wrap:wrap;gap:8px;">${(row[6] || []).map(_csTplPhotoHtml).join('')}</div>
@@ -17857,10 +18014,19 @@ var ProdConditionsModule = (function() {
                             style="white-space:nowrap;padding:4px 7px;border-style:dashed;">붙여넣기</button>
                     </div>
                 </td>
+                ${isALine ? `<td>
+                    <select class="data-table-cell-input cs-tpl-apply" onchange="ProdConditionsModule.onTemplateApplyChange(this)">
+                        <option value="">전체</option>
+                        <option value="KNOB" ${row[8] === 'KNOB' ? 'selected' : ''}>KNOB만</option>
+                        <option value="COVER" ${row[8] === 'COVER' ? 'selected' : ''}>COVER만</option>
+                    </select>
+                </td>
+                <td><input class="data-table-cell-input cs-tpl-cover-spec" value="${_esc(row[9] || '')}" placeholder="다를 때만 입력" ${row[8] === 'KNOB' ? 'disabled' : ''}></td>` : ''}
                 <td>
-                    <div class="cs-tpl-doc-list" style="display:flex;flex-wrap:wrap;gap:4px;">${linked.map(_csDocChipHtml).join('')}</div>
-                    <select class="data-table-cell-input cs-tpl-doc-select" style="margin-top:3px;"
-                        onchange="ProdConditionsModule.addTemplateDoc(this)">${_csStdDocOptionsHtml(_csStdCatalog, row[1])}</select>
+                    <select class="data-table-cell-input cs-tpl-common">
+                        <option value="">품목별</option>
+                        <option value="1" ${row[7] ? 'selected' : ''}>라인 공통</option>
+                    </select>
                 </td>
                 <td>
                     <select class="data-table-cell-input cs-tpl-type">
@@ -17887,17 +18053,20 @@ var ProdConditionsModule = (function() {
             return;
         }
         if (!CSHEET_TEMPLATES[csType]) return;
-        const rows = _activeTemplateRows(csType);
+        if (csType === 'A-COVER') csType = 'A-KNOB';
+        const isALine = csType === 'A-KNOB';
+        const rows = _masterTemplateRows(csType);
         const importOptions = Object.entries(CS_TPL_LABELS)
-            .filter(([key]) => key !== csType)
+            .filter(([key]) => key !== csType && key !== 'A-COVER')
             .map(([key, label]) => `<option value="${_esc(key)}">${_esc(label)} 기본 양식</option>`)
             .join('');
         UIUtils.showModal(
-            `${CS_TPL_LABELS[csType]} 양식 항목 수정`,
+            `${isALine ? '도장 A (KNOB · COVER)' : '도장 B'} 양식 항목 수정`,
             `<div style="max-height:65vh;overflow:auto;">
                 <p style="margin:0 0 12px;color:var(--text-muted);font-size:0.82rem;">
                     공정 조건 C/S에 표시할 항목과 입력방식을 수정합니다. 위에서부터 입력 순서대로 표시됩니다.
                     순서는 행 왼쪽의 ▲▼ 버튼이나 끌기(⋮⋮) 손잡이로 바꿉니다.
+                    「라인 공통」 항목은 같은 날 앞 작업에서 입력한 값을 이어받습니다(NG 제외).
                     점검 위치 사진은 파일 선택 또는 캡처 후 해당 행에서 Ctrl+V 로 붙여넣습니다.
                 </p>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;
@@ -17922,19 +18091,21 @@ var ProdConditionsModule = (function() {
                     .cs-template-edit-row.cs-drop-after > td { box-shadow: inset 0 -3px 0 var(--accent-blue); }
                     .cs-template-edit-row.cs-row-moved > td { background: rgba(37,99,235,0.12); }
                 </style>
-                <table class="data-table" style="min-width:1260px;">
+                <table class="data-table" style="min-width:${isALine ? 1860 : 1530}px;">
                     <thead><tr>
+                        <th style="width:110px;text-align:center;">공정명</th>
                         <th style="width:5%;">순서</th>
-                        <th style="width:9%;">공정명</th>
-                        <th style="width:16%;">관리항목</th>
-                        <th style="width:19%;">점검사항(기준)</th>
-                        <th style="width:14%;">점검 위치 사진</th>
-                        <th style="width:18%;">기준서</th>
-                        <th style="width:8%;">입력 방식</th>
-                        <th style="width:11%;">행 작업</th>
+                        <th style="min-width:200px;width:200px;">관리항목</th>
+                        <th style="min-width:260px;width:260px;">관리기준</th>
+                        <th style="width:220px;">기준서</th>
+                        <th style="width:140px;">점검 위치 사진</th>
+                        ${isALine ? '<th style="width:110px;">적용</th><th style="width:220px;">COVER만 다른 기준</th>' : ''}
+                        <th style="width:7%;">구분</th>
+                        <th style="width:7%;">입력 방식</th>
+                        <th style="width:8%;">행 작업</th>
                     </tr></thead>
-                    <tbody id="csTemplateEditorRows">
-                        ${rows.map(_templateEditorRowHtml).join('')}
+                    <tbody id="csTemplateEditorRows" data-a-line="${isALine ? '1' : ''}">
+                        ${rows.map(row => _templateEditorRowHtml(row, isALine)).join('')}
                     </tbody>
                 </table>
                 <button type="button" class="btn btn-outline btn-sm" onclick="ProdConditionsModule.addTemplateItemRow()"
@@ -17950,6 +18121,10 @@ var ProdConditionsModule = (function() {
         );
         _loadTemplateDocOptions(csType);
         _bindTemplateRowDrag();
+        // 행 추가·삭제·이동 뒤에도 공정명 병합을 다시 맞춘다.
+        new MutationObserver(_regroupTemplateRows)
+            .observe(document.getElementById('csTemplateEditorRows'), { childList: true });
+        _regroupTemplateRows();
     }
 
     // ── 행 순서 이동 (버튼 / 끌어서 놓기) ──────────────────────────
@@ -18031,7 +18206,7 @@ var ProdConditionsModule = (function() {
             return;
         }
         const tbody = document.getElementById('csTemplateEditorRows');
-        if (tbody) tbody.insertAdjacentHTML('beforeend', _templateEditorRowHtml());
+        if (tbody) tbody.insertAdjacentHTML('beforeend', _templateEditorRowHtml(undefined, !!tbody.dataset.aLine));
     }
 
     function insertTemplateItemRowAfter(button) {
@@ -18045,7 +18220,7 @@ var ProdConditionsModule = (function() {
         const section = currentRow.dataset.section || process;
         currentRow.insertAdjacentHTML(
             'afterend',
-            _templateEditorRowHtml([section, process, '', '', 'text'])
+            _templateEditorRowHtml([section, process, '', '', 'text'], !!currentRow.parentElement.dataset.aLine)
         );
         const newRow = currentRow.nextElementSibling;
         newRow?.querySelector('.cs-tpl-item')?.focus();
@@ -18113,7 +18288,10 @@ var ProdConditionsModule = (function() {
                 row.querySelector('.cs-tpl-spec')?.value.trim() || '',
                 row.querySelector('.cs-tpl-type')?.value === 'check' ? 'check' : 'text',
                 [...row.querySelectorAll('.cs-tpl-doc')].map(el => el.dataset.doc),
-                [...row.querySelectorAll('.cs-tpl-photo')].map(el => ({ url: el.dataset.url, thumb: el.dataset.thumb }))
+                [...row.querySelectorAll('.cs-tpl-photo')].map(el => ({ url: el.dataset.url, thumb: el.dataset.thumb })),
+                row.querySelector('.cs-tpl-common')?.value === '1',
+                row.querySelector('.cs-tpl-apply')?.value || '',
+                row.querySelector('.cs-tpl-cover-spec')?.value.trim() || ''
             ])
             .filter(row => row[2]);
     }
@@ -18524,6 +18702,8 @@ var ProdConditionsModule = (function() {
         addTemplatePhoto,
         pasteTemplatePhoto,
         addTemplateDoc,
+        renameTemplateProcess,
+        onTemplateApplyChange,
         refreshTemplateDocOptions,
         onPcPartChange,
         setCheck,
@@ -32021,7 +32201,7 @@ var ProdQualityModule = (function() {
                 <table class="data-table" style="font-size:0.82rem;">
                     <thead><tr>
                         <th style="width:60px;">사용</th><th style="width:74px;">순서</th>
-                        <th>관리항목</th><th>기준</th><th>측정방법</th><th>단위</th>
+                        <th style="min-width:200px;width:200px;">관리항목</th><th>기준</th><th>측정방법</th><th>단위</th>
                         <th style="width:60px;">삭제</th>
                     </tr></thead>
                     <tbody id="pqTemplateItemsBody">
@@ -32779,7 +32959,7 @@ var ProdQualityModule = (function() {
                     </div>
                     <div class="data-table-wrapper" style="max-height:52vh;overflow:auto;">
                         <table class="data-table" style="font-size:0.8rem;">
-                            <thead><tr><th style="width:56px;">사용</th><th>관리항목</th><th>기준</th><th>측정방법</th><th style="width:90px;">단위</th></tr></thead>
+                            <thead><tr><th style="width:56px;">사용</th><th style="min-width:200px;width:200px;">관리항목</th><th>기준</th><th>측정방법</th><th style="width:90px;">단위</th></tr></thead>
                             <tbody id="pqBulkItemsBody">${items.map(item => _bulkItemRowHtml(item)).join('')}</tbody>
                         </table>
                     </div>
