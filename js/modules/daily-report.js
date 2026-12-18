@@ -540,14 +540,17 @@
         let _osReturnGroup = '';
         let _container = null;
 
+        // 입력 그룹은 DailyReportCalc.MP_GROUPS 가 원천이다 (그룹을 바꿔도 이 화면이 깨지지 않게 키를 직접 쓰지 않는다)
+        const groupKeys = pred => DailyReportCalc.MP_GROUPS.filter(pred).map(g => g.key);
         const AREAS = [
-            { key: 'paint', label: '도장', color: '#1d4ed8', tint: '#eff6ff', keys: ['paintA', 'paintB', 'mix', 'operator', 'paintInsp'] },
-            { key: 'laser', label: '레이저', color: '#047857', tint: '#ecfdf5', keys: ['laserWork', 'laserInsp'] },
+            { key: 'paint', label: '도장', color: '#1d4ed8', tint: '#eff6ff', keys: groupKeys(g => g.area === 'paint') },
+            { key: 'laser', label: '레이저', color: '#047857', tint: '#ecfdf5', keys: groupKeys(g => g.area === 'laser') },
             { key: 'etc', label: '기타', color: '#475569', tint: '#f8fafc', keys: ['etc'] }
         ];
         const GROUP_ACCENT = {
-            paintA: '#1d4ed8', paintB: '#c2410c', mix: '#2563eb', operator: '#3b82f6', paintInsp: '#0284c7',
-            laserWork: '#047857', laserInsp: '#0d9488', etc: '#475569'
+            paintA: '#1d4ed8', paintAOpMix: '#2563eb', paintAInsp: '#0284c7',
+            paintB: '#c2410c', paintBOpMix: '#ea580c', paintBInsp: '#f59e0b',
+            laserWork: '#047857', etc: '#475569'
         };
 
         const records = () => Storage.getAll(DB.STORES.DAILY_MANPOWER) || [];
@@ -882,6 +885,11 @@
             </div>`;
         }
 
+        // 라인(A/B)에 속한 모든 그룹(라인 작업·운전/배합·검사자)의 인원 합
+        function lineCount(byGroup, line) {
+            return DailyReportCalc.MP_GROUPS.filter(g => g.line === line).reduce((n, g) => n + ((byGroup[g.key] && byGroup[g.key].count) || 0), 0);
+        }
+
         function peopleSubText(stats) {
             const base = `도장 ${stats.byArea.paint.count} · 레이저 ${stats.byArea.laser.count} · 기타 ${stats.byArea.etc.count}`;
             return stats.osPeople > 0 ? `${base} (외주 ${stats.osPeople}명 · ${n1(stats.osMh)} MH)` : base;
@@ -889,7 +897,6 @@
 
         function renderKpis(stats) {
             const { byGroup, byArea, totalPeople, totalReg, totalOt, totalOff, totalMh } = stats;
-            const paintCommon = byGroup.mix.count + byGroup.operator.count + byGroup.paintInsp.count;
             return `<div class="stat-cards" style="margin-bottom:0;">
                 <div class="stat-card blue">
                     <div class="stat-card-value" id="mpKpiPeople">${totalPeople}명</div>
@@ -904,12 +911,12 @@
                 <div class="stat-card orange">
                     <div class="stat-card-value" id="mpKpiPaintMh">${n1(byArea.paint.mh)} MH</div>
                     <div class="stat-card-label">도장 공정 공수</div>
-                    <div id="mpKpiPaintSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${byArea.paint.count}명 (A ${byGroup.paintA.count} · B ${byGroup.paintB.count} · 공통 ${paintCommon})</div>
+                    <div id="mpKpiPaintSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${byArea.paint.count}명 (A ${lineCount(byGroup, 'A')} · B ${lineCount(byGroup, 'B')})</div>
                 </div>
                 <div class="stat-card purple">
                     <div class="stat-card-value" id="mpKpiLaserMh">${n1(byArea.laser.mh)} MH</div>
                     <div class="stat-card-label">레이저 공정 공수</div>
-                    <div id="mpKpiLaserSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${byArea.laser.count}명 (작업 ${byGroup.laserWork.count} · 검사 ${byGroup.laserInsp.count})</div>
+                    <div id="mpKpiLaserSub" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">${byArea.laser.count}명</div>
                 </div>
             </div>`;
         }
@@ -1068,8 +1075,8 @@
                     const gs = mp.groups.filter(g => keys.includes(g.key));
                     return { people: gs.reduce((s, g) => s + g.regular, 0), mh: gs.reduce((s, g) => s + g.mh, 0) };
                 };
-                const paint = sumArea(['paintA', 'paintB', 'mix', 'operator', 'paintInsp']);
-                const laser = sumArea(['laserWork', 'laserInsp']);
+                const paint = sumArea(groupKeys(g => g.area === 'paint'));
+                const laser = sumArea(groupKeys(g => g.area === 'laser'));
                 const etc = sumArea(['etc']);
                 const totalPeople = mp.groups.reduce((s, g) => s + g.regular, 0);
                 const totalOt = mp.groups.reduce((s, g) => s + g.otHours, 0);
@@ -1209,15 +1216,14 @@
             setText('mpHeadPeople', stats.totalPeople + '명');
             setText('mpHeadMh', n1(stats.totalMh));
 
-            const paintCommon = stats.byGroup.mix.count + stats.byGroup.operator.count + stats.byGroup.paintInsp.count;
             setText('mpKpiPeople', stats.totalPeople + '명');
             setText('mpKpiPeopleSub', peopleSubText(stats));
             setText('mpKpiTotalMh', n1(stats.totalMh) + ' MH');
             setText('mpKpiTotalSub', `정규 ${n1(stats.totalReg)}h · 잔업 +${n1(stats.totalOt)}h · 제외 -${n1(stats.totalOff)}h`);
             setText('mpKpiPaintMh', n1(stats.byArea.paint.mh) + ' MH');
-            setText('mpKpiPaintSub', `${stats.byArea.paint.count}명 (A ${stats.byGroup.paintA.count} · B ${stats.byGroup.paintB.count} · 공통 ${paintCommon})`);
+            setText('mpKpiPaintSub', `${stats.byArea.paint.count}명 (A ${lineCount(stats.byGroup, 'A')} · B ${lineCount(stats.byGroup, 'B')})`);
             setText('mpKpiLaserMh', n1(stats.byArea.laser.mh) + ' MH');
-            setText('mpKpiLaserSub', `${stats.byArea.laser.count}명 (작업 ${stats.byGroup.laserWork.count} · 검사 ${stats.byGroup.laserInsp.count})`);
+            setText('mpKpiLaserSub', `${stats.byArea.laser.count}명`);
 
             const warn = document.getElementById('mpRegularWarn');
             if (warn) {
