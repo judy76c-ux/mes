@@ -16688,35 +16688,19 @@ var ProdConditionsModule = (function() {
         </div>`;
     }
 
-    // 선택한 품목에 등록된 C/S 프리셋과 지금 화면에 적용된 양식을 나란히 보여준다.
-    // 다른 라인에 등록된 프리셋은 일치 판정에 쓰지 않는다 (A→B 처럼 두 라인을 거치는 품목).
+    // 지금 화면에 적용된 프리셋 양식의 이름. 등록 내용과 다를 때만 덧붙여 알린다.
     function _csPresetStatusHtml(type, carModel, partName) {
         if (!partName) return '';
-        const registered = [...new Set(_findPresetsByProduct(carModel, partName).map(p => p.csType))];
-        const sameLine = registered.filter(k => (k === 'B-LINE') === (type === 'B-LINE'));
-        const names = keys => keys.map(k => CS_PRESET_TABS[k] || k).join(', ');
-
-        let color, icon, message;
-        if (!registered.length) {
-            [color, icon, message] = ['#b45309', 'help', '이 품목에 등록된 프리셋이 없습니다'];
-        } else if (!sameLine.length) {
-            [color, icon, message] = ['#dc2626', 'error', '이 라인에 등록된 프리셋이 없습니다'];
-        } else if (!sameLine.includes(type)) {
-            [color, icon, message] = ['#dc2626', 'error', '등록 프리셋과 적용 양식이 다릅니다'];
-        } else if (sameLine.length > 1) {
-            [color, icon, message] = ['#b45309', 'warning', '프리셋이 중복 등록되어 있습니다'];
-        } else {
-            [color, icon, message] = ['#15803d', 'check_circle', '일치'];
-        }
-
+        const name = k => CS_PRESET_TABS[k] || k;
+        const registered = [...new Set(_findPresetsByProduct(carModel, partName).map(p => p.csType))]
+            .filter(k => (k === 'B-LINE') === (type === 'B-LINE'));
+        const note = !registered.length ? '프리셋 미등록 · 기본 양식'
+            : (registered.length > 1 || registered[0] !== type) ? `현재 등록: ${registered.map(name).join(', ')}`
+            : '';
         return `
-            <div id="pcPresetStatus" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin-bottom:6px;
-                        padding:6px 10px;border:1px solid ${color};border-radius:6px;font-size:12px;">
-                <span style="display:inline-flex;align-items:center;gap:4px;font-weight:700;color:${color};white-space:nowrap;">
-                    <span class="material-symbols-outlined" style="font-size:16px;">${icon}</span>${message}</span>
-                <span style="white-space:nowrap;">등록 프리셋 <strong>${_esc(registered.length ? names(registered) : '없음')}</strong></span>
-                <span style="white-space:nowrap;">적용 양식 <strong>${_esc(names([type]))}</strong></span>
-                <span style="white-space:nowrap;color:var(--text-muted);">${_esc([carModel, partName].filter(Boolean).join(' / '))}</span>
+            <div id="pcPresetStatus" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-bottom:6px;font-size:13px;">
+                <span style="white-space:nowrap;">프리셋 양식 <strong style="color:var(--accent-blue);">${_esc(name(type))}</strong></span>
+                ${note ? `<span style="white-space:nowrap;font-size:11px;font-weight:700;color:#b45309;">(${_esc(note)})</span>` : ''}
             </div>`;
     }
 
