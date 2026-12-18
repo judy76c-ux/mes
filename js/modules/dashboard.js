@@ -56,6 +56,12 @@ const DashboardModule = (function() {
             STORE.INSPECTORS
         ].filter(Boolean));
 
+        // 화면 모듈 번들이 늦게 올라오면 그 모듈에서 계산하는 경보(지그 수명·FIFO·공정 위반 등)가 비어 있었으므로 한 번 다시 채운다.
+        window.addEventListener('mes:bundle-loaded', function() {
+            if (!document.getElementById('dashLineProgress') && !document.getElementById('dashMonitorTiles')) return;
+            if (!_cacheWarmRefreshTimer) _scheduleCacheWarmRefresh(250);
+        });
+
         _cacheWarmUnsub = Storage.onCacheWarm(function(storeName, meta) {
             // 현재 화면이 대시보드일 때만 (컨테이너 존재로 판단)
             if (!document.getElementById('dashLineProgress') && !document.getElementById('dashMonitorTiles')) return;
@@ -2195,7 +2201,7 @@ const DashboardModule = (function() {
                     '<span class="material-symbols-outlined" style="font-size:12px;">' + t.icon + '</span>' + t.label + '</span>';
             }).join('');
             const detail = item.types.map(function(t){ return t.detail; }).join(' / ');
-            return '<tr style="cursor:pointer;" onclick="PaintingWorkModule&&PaintingWorkModule.openWorkViewPage(\'' + d.id + '\')">' +
+            return '<tr style="cursor:pointer;" onclick="Router.ensureLazyLoaded(\'painting-work\').then(function(){PaintingWorkModule.openWorkViewPage(\'' + d.id + '\');})">' +
                 '<td style="white-space:nowrap;font-size:0.82rem;color:var(--text-muted);">' + dateStr + '</td>' +
                 '<td style="font-size:0.83rem;font-weight:600;">' + (d.carModel || '-') + '</td>' +
                 '<td style="font-size:0.83rem;">' + (d.partName || '-') + '</td>' +

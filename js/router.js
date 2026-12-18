@@ -71,21 +71,46 @@ const Router = (function() {
     }
 
     function registerLazy(pageIds, src, onLoadFn) {
-        if (!_lazyBundles[src]) {
-            _lazyBundles[src] = { src: src, loaded: false, loading: false, onLoad: onLoadFn, pending: null };
+        var key = Array.isArray(src) ? src.join('|') : src;
+        if (!_lazyBundles[key]) {
+            _lazyBundles[key] = { src: src, loaded: false, loading: false, onLoad: onLoadFn, pending: null };
         }
-        var bundle = _lazyBundles[src];
+        var bundle = _lazyBundles[key];
         pageIds.forEach(function(id) { _lazyPageMap[id] = bundle; });
     }
 
+    // 폴백 번들: 아직 등록되지 않은 모든 페이지는 이 번들을 먼저 로드한 뒤 연다.
+    // (페이지 id 목록을 따로 관리하지 않아도 되도록 — 번들 안에서 registerModule 한 페이지가 대상이다)
+    var _fallbackBundle = null;
+    function registerLazyFallback(src, onLoadFn) {
+        var key = Array.isArray(src) ? src.join('|') : src;
+        _fallbackBundle = { src: src, loaded: false, loading: false, onLoad: onLoadFn, pending: null };
+        _lazyBundles[key] = _fallbackBundle;
+    }
+
+    // 이 페이지를 열기 전에 로드해야 하는 번들 (없으면 null)
+    function _bundleFor(pageName) {
+        if (modules[pageName]) return null;
+        if (_lazyPageMap[pageName]) return _lazyPageMap[pageName];
+        if (_fallbackBundle && !_fallbackBundle.loaded) return _fallbackBundle;
+        return null;
+    }
+
+    var _loadedSrcs = {};
     function _loadScriptOnce(src) {
-        return new Promise(function(resolve, reject) {
-            var s = document.createElement('script');
-            s.src = src;
-            s.onload = resolve;
-            s.onerror = function() { reject(new Error('모듈 로드 실패: ' + src)); };
-            document.head.appendChild(s);
-        });
+        // 배열이면 동시에 내려받되 목록 순서대로 실행한다 (async=false → 삽입 순서 보장)
+        var list = Array.isArray(src) ? src : [src];
+        return Promise.all(list.map(function(one) {
+            if (_loadedSrcs[one]) return Promise.resolve();   // 재시도 때 이미 실행된 파일을 다시 넣으면 const 재선언 오류
+            return new Promise(function(resolve, reject) {
+                var s = document.createElement('script');
+                s.src = one;
+                s.async = false;
+                s.onload = function() { _loadedSrcs[one] = true; resolve(); };
+                s.onerror = function() { reject(new Error('모듈 로드 실패: ' + one)); };
+                document.head.appendChild(s);
+            });
+        }));
     }
 
     function _ensureBundleLoaded(bundle) {
@@ -96,10 +121,12 @@ const Router = (function() {
         bundle.loadPromise = _loadScriptOnce(bundle.src).then(function() {
             bundle.loaded = true;
             bundle.loading = false;
-            if (typeof bundle.onLoad === 'function') bundle.onLoad();
+            // onLoad 가 Promise 를 돌려주면 끝날 때까지 기다린다 (등록 후 초기 작업 순서 보장)
+            if (typeof bundle.onLoad === 'function') return bundle.onLoad();
         }).catch(function(err) {
             bundle.loading = false;
-            bundle.loadPromise = null;
+            // onLoad 단계에서 실패했어도 스크립트 자체는 이미 실행됐으므로 다시 받지 않는다.
+            if (!bundle.loaded) bundle.loadPromise = null;
             throw err;
         });
         return bundle.loadPromise;
@@ -107,8 +134,7 @@ const Router = (function() {
 
     /** 페이지 이동 없이 lazy 번들만 로드 (백그라운드 동기화용) */
     function ensureLazyLoaded(pageName) {
-        if (modules[pageName]) return Promise.resolve();
-        var bundle = _lazyPageMap[pageName];
+        var bundle = _bundleFor(pageName);
         if (!bundle) return Promise.resolve();
         return _ensureBundleLoaded(bundle);
     }
@@ -473,8 +499,9 @@ const Router = (function() {
 
     function navigate(pageName) {
         // ── Lazy 번들: 아직 로드 안 된 모듈 ─────────────────────────────
-        if (!modules[pageName] && _lazyPageMap[pageName]) {
-            var bundle = _lazyPageMap[pageName];
+        var _lazyNeeded = _bundleFor(pageName);
+        if (_lazyNeeded) {
+            var bundle = _lazyNeeded;
             bundle.pending = pageName;
             if (!bundle.loaded) {
                 _showLazySpinner(pageName);
@@ -653,7 +680,7 @@ const Router = (function() {
     // 표시해야 하는 화면에서 사용하는 렌더러.
     async function renderPageInto(pageName, target) {
         if (!target) return false;
-        if (_lazyPageMap[pageName]) await _ensureBundleLoaded(_lazyPageMap[pageName]);
+        await _ensureBundleLoaded(_bundleFor(pageName));
         if (!modules[pageName] || typeof modules[pageName].render !== 'function') {
             target.innerHTML = '<div class="empty-state"><h4>페이지를 불러올 수 없습니다.</h4><p>' + (PAGE_TITLES[pageName] || pageName) + '</p></div>';
             return false;
@@ -1045,7 +1072,8 @@ const Router = (function() {
     }
 
     function hasModule(pageName) {
-        return !!modules[pageName];
+        // 폴백 번들이 아직 안 올라왔으면 번들 안의 페이지일 수 있으므로 "있다"고 본다
+        return !!modules[pageName] || !!_bundleFor(pageName);
     }
 
     function setPageTitle(html) {
@@ -1072,6 +1100,7 @@ const Router = (function() {
         registerModule: registerModule,
         renderPageInto: renderPageInto,
         registerLazy: registerLazy,
+        registerLazyFallback: registerLazyFallback,
         ensureLazyLoaded: ensureLazyLoaded,
         navigate: navigate,
         openInNewWindow: openInNewWindow,

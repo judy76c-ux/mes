@@ -40,7 +40,8 @@ node scripts/verify-as-labels.js   # A/S 표기 회귀 검사 (위반 시 종료
 - 페이지 모듈 계약은 **`render(container)`** 이다. 다른 창의 저장을 반영할 때 탭 상태를 유지해야 하면 `refreshInPlace(container)`도 구현한다.
 - `production_mgmt_v91.js`는 `Router.registerLazy`로 지연 로드한다. `production_mgmt.js`, `injection.js` 등 `index.html`/`app.js`에서 참조되지 않는 파일은 **죽은 코드**이므로, 수정 전에 실제 로드되는 파일인지 확인한다.
 - 한 영역이 여러 파일로 나뉘어 있다 (예: 사출은 `injection_part1~3.js`, `injection_work.js` 등). 파일 대부분이 수천~수만 줄이므로 검색으로 위치를 찾고 부분만 읽는다.
-- 새 페이지: `js/modules/`에 파일 → `index.html`에 `<script ...?v=1>`와 사이드바 `data-page` → `registerModules()`에 등록.
+- **화면 모듈은 대시보드를 띄운 뒤 로드한다.** `index.html`에는 코어(라이브러리·`auth`·`router`·`dashboard`·`status-monitor`·`board` 등)만 `<script>`로 두고, 나머지 화면 모듈은 `app.js`의 `BUNDLE_SCRIPTS`(원래 `<script>` 순서 그대로)를 `Router.registerLazyFallback`으로 로드한다. 등록되지 않은 페이지를 열면 라우터가 번들을 먼저 받고, 부팅 후 한가할 때 미리 받아 둔다. 번들 로드 직후 `_onBundleLoaded`가 모듈 등록과 시작 작업(품질 이슈 감시·재고 스냅샷·임시계획 해제)을 한다. 코어(대시보드 등)에서 번들 모듈을 부를 때는 `typeof X !== 'undefined'` 가드를 두고 `Router.ensureLazyLoaded('<페이지id>')`로 먼저 받는다.
+- 새 페이지: `js/modules/`에 파일 → `app.js`의 `BUNDLE_SCRIPTS`에 `'js/modules/x.js?v=1'`(의존하는 파일 뒤에)와 사이드바 `data-page` → `registerBundleModules()`에 등록. 코어에 넣어야 하는 경우에만 `index.html`에 `<script>`.
 
 ### 데이터 레이어
 

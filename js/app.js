@@ -162,28 +162,22 @@ const App = (function() {
             // 2-4. 품목구분 A/S 표기 통일 — 'A/S', 'A/S용', 'AS' 등 저장값을 'A/S품'으로 한 번만 교정
             await _runOnceMigration(MIGRATION_FLAGS.ITEM_TYPE_AS_UNIFY, _migrateItemTypeAs);
 
-            // 3. 임시 생산계획(재고 검증 없이 등록) — 생산일이 지난 건은 정식 계획으로 자동 전환
-            try {
-                if (typeof ProductionPlanModule !== 'undefined' && ProductionPlanModule.releasePastTemporaryPlans) {
-                    await ProductionPlanModule.releasePastTemporaryPlans();
-                }
-            } catch (e) { console.warn('임시 계획 자동 해제 실패:', e); }
-
+            // 3. (임시 생산계획 자동 해제·품질 이슈 감시·재고 스냅샷·LOT 오류 감지는
+            //    번들 로드 직후 _onBundleLoaded 에서 한다)
             Router.init();
             console.log('✅ 모듈·라우터 초기화 완료');
             if (typeof MesZoomFit !== 'undefined' && MesZoomFit.install) MesZoomFit.install();
-            if (typeof PaintingWorkModule !== 'undefined' && PaintingWorkModule.startQualityIssueWatch) {
-                PaintingWorkModule.startQualityIssueWatch();
-            }
-
-            // 엑셀 재고현황 연동용 재고 스냅샷 (1시간마다 서버 config 에 업로드)
-            if (typeof StockSnapshotSync !== 'undefined') StockSnapshotSync.start();
 
             // 5. 첫 방문 체크
             checkFirstVisit();
 
-            // 5. 사출 LOT 번호 형식 오류 자동 감지 (백그라운드)
-            setTimeout(() => _checkLotErrors(), 1500);
+            // 6. 나머지 화면 모듈 번들을 한가할 때 미리 받아 둔다 (이동 시 대기 없도록).
+            //    복원할 페이지가 번들 안에 있으면 Router.init 이 이미 로드를 시작했다.
+            const _prefetchBundle = () => {
+                Router.ensureLazyLoaded('__bundle__').catch(e => console.warn('[Bundle] 미리 로드 실패:', e));
+            };
+            if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(_prefetchBundle, { timeout: 3000 });
+            else setTimeout(_prefetchBundle, 1500);
 
         } catch (error) {
             console.error('❌ 초기화 실패:', error);
@@ -302,13 +296,103 @@ const App = (function() {
         } catch (_) {}
     }
 
-    // 모든 모듈을 라우터에 등록
+    // 대시보드를 먼저 띄운 뒤 로드하는 화면 모듈 묶음 (원래 index.html 의 <script> 순서 그대로 — 순서가 의존 관계다).
+    // deploy.ps1 이 ?v= 를 파일 해시로 덮어쓴다.
+    const BUNDLE_SCRIPTS = [
+        'js/modules/production-plan.js?v=73',
+        'js/modules/equipment-oee.js?v=1',
+        'js/modules/daily-report-calc.js?v=1',
+        'js/modules/daily-report.js?v=5',
+        'js/modules/injection_part1.js?v=41',
+        'js/modules/injection_part2.js?v=143',
+        'js/modules/injection-process.js?v=5',
+        'js/modules/injection_work.js?v=5',
+        'js/modules/raw-material-inventory.js?v=3',
+        'js/modules/injection_part3.js?v=34',
+        'js/modules/paint-inventory.js?v=64',
+        'js/modules/paint-demand-plan.js?v=3',
+        'js/modules/paint-usage-analysis.js?v=8',
+        'js/modules/paint-layout.js?v=14',
+        'js/modules/injection-layout.js?v=13',
+        'js/modules/as-layout.js?v=1',
+        'js/modules/as-warehouse.js?v=1',
+        'js/modules/injection-wip.js?v=3',
+        'js/modules/injection-room-layout.js?v=5',
+        'js/modules/painting-input.js?v=59',
+        'js/modules/painting.js?v=267',
+        'js/modules/rework-wip.js?v=21',
+        'js/modules/laser.js?v=236',
+        'js/modules/laser-wip.js?v=105',
+        'js/modules/laser-hub.js?v=20',
+        'js/modules/laser-layout.js?v=5',
+        'js/modules/sales.js?v=63',
+        'js/stock-snapshot-sync.js?v=1',
+        'js/modules/improvement.js?v=20',
+        'js/modules/shipping.js?v=122',
+        'js/modules/shipping-hub.js?v=15',
+        'js/modules/jig.js?v=89',
+        'js/modules/jig-layout.js?v=6',
+        'js/modules/5s-management.js?v=7',
+        'js/modules/certification-hub.js?v=4',
+        'js/modules/work-training.js?v=1',
+        'js/modules/safety-mgmt.js?v=12',
+        'js/modules/fire-safety.js?v=7',
+        'js/modules/settings.js?v=127',
+        'js/modules/settings-backup-extension.js?v=5',
+        'js/modules/incoming-overview.js?v=23',
+        'js/modules/inj-incoming-std.js?v=15',
+        'js/modules/paint-incoming-std.js?v=1',
+        'js/modules/inj-insp-std-photo.js?v=1',
+        'js/modules/sampling-table-page.js?v=1',
+        'js/modules/warehouse-overview.js?v=28',
+        'js/modules/work-standard.js?v=5',
+        'js/modules/robot-pg-std.js?v=9',
+        'js/jbi-diff.js?v=1',
+        'js/modules/robot-pg-files.js?v=1',
+        'js/modules/paint-robot.js?v=1',
+        'js/modules/paint-controller.js?v=1',
+        'js/modules/drying-std.js?v=1',
+        'js/modules/customer-return-nc-std.js?v=3'
+    ];
+
+    // 모듈을 라우터에 등록 — 대시보드와 번들 밖 화면은 바로 등록하고, 나머지는 번들 로드 후 등록한다.
     function registerModules() {
         Router.registerModule('dashboard', DashboardModule);
         Router.registerModule('status-monitor', StatusMonitorModule);
         Router.registerModule('status-monitor-config', StatusMonitorConfigModule);
         Router.registerModule('document-library', DocumentLibraryModule);
         Router.registerModule('board', BoardModule);
+        // 나머지 화면은 BUNDLE_SCRIPTS 에 있다. 등록되지 않은 페이지를 열면 라우터가 번들을 먼저 로드한다.
+        Router.registerLazyFallback(BUNDLE_SCRIPTS, _onBundleLoaded);
+    }
+
+    // 번들 로드 직후: 모듈 등록 → 번들 모듈이 필요한 시작 작업 → 대시보드에 알림.
+    // (예전에는 부팅 중 순서대로 하던 일이다. 라우터는 이 함수가 끝난 뒤 요청된 페이지를 연다.)
+    function _onBundleLoaded() {
+        registerBundleModules();
+        try {
+            if (typeof PaintingWorkModule !== 'undefined' && PaintingWorkModule.startQualityIssueWatch) {
+                PaintingWorkModule.startQualityIssueWatch();
+            }
+        } catch (e) { console.warn('품질 이슈 감시 시작 실패:', e); }
+        // 엑셀 재고현황 연동용 재고 스냅샷 (1시간마다 서버 config 에 업로드)
+        try { if (typeof StockSnapshotSync !== 'undefined') StockSnapshotSync.start(); } catch (e) { console.warn(e); }
+        // 사출 LOT 번호 형식 오류 자동 감지 (백그라운드)
+        setTimeout(() => _checkLotErrors(), 1500);
+        try { window.dispatchEvent(new CustomEvent('mes:bundle-loaded')); } catch (e) {}
+
+        // 임시 생산계획(재고 검증 없이 등록) — 생산일이 지난 건은 정식 계획으로 자동 전환.
+        // 데이터가 다 들어온 뒤여야 하므로 기다리되, 화면이 멈추지 않게 15초까지만 기다린다.
+        const release = (async () => {
+            if (Storage.waitForInitialData) await Storage.waitForInitialData();
+            if (typeof ProductionPlanModule !== 'undefined' && ProductionPlanModule.releasePastTemporaryPlans) {
+                await ProductionPlanModule.releasePastTemporaryPlans();
+            }
+        })().catch(e => console.warn('임시 계획 자동 해제 실패:', e));
+        return Promise.race([release, new Promise(resolve => setTimeout(resolve, 15000))]);
+    }
+
+    function registerBundleModules() {
         Router.registerModule('production-plan', ProductionPlanModule);
         Router.registerModule('equipment-oee', EquipmentOeeModule);
         Router.registerModule('daily-report', DailyReportModule);
@@ -1005,7 +1089,8 @@ const App = (function() {
     // ── 사출 LOT 번호 형식 오류 자동 감지 ──────────────────────────
     // 설정 화면(system 탭)의 LOT 수정 카드로 이동 + 스캔 결과가 보이도록 스크롤.
     // 대시보드의 오류 카드도 같은 목적지로 가야 하므로 공용 함수로 분리했다.
-    function goToLotRepairTab() {
+    async function goToLotRepairTab() {
+        try { await Router.ensureLazyLoaded('settings'); } catch (e) { /* navigate 가 오류 화면을 보여 준다 */ }
         // Router.navigate('settings')가 내부적으로 AuthModule.checkSettingsAuth로 로그인/권한을
         // 확인한 뒤(비로그인 시 로그인 모달 완료까지 비동기 대기) 페이지를 그린다. 그 결과를
         // 기다리지 않고 고정 300ms 뒤에 탭 전환을 하면, 로그인 모달이 뜬 경우 탭 전환이 아무
@@ -1027,7 +1112,8 @@ const App = (function() {
 
     // 대시보드 "사출 LOT 형식 오류" 카드의 개별 항목(또는 오류가 1건뿐일 때 헤더 바로가기)에서
     // 스캐너(설정 화면)가 아니라 문제가 실제로 발생한 원본 기록으로 바로 이동시킨다.
-    function goToLotErrorSource(src, id) {
+    async function goToLotErrorSource(src, id) {
+        try { await Router.ensureLazyLoaded('settings'); } catch (e) { /* navigate 가 오류 화면을 보여 준다 */ }
         const s = String(src || '');
         const recordId = String(id || '').trim();
         if (!recordId) { goToLotRepairTab(); return; }
