@@ -80,7 +80,7 @@ const AuthModule = (function () {
         { id:'paint-incoming-inspection', label:'도료 입고',          group:'수입검사' },
         { id:'inj-incoming-std',          label:'사출 수입검사 기준서', group:'수입검사' },
         { id:'paint-incoming-std',        label:'도료 수입검사 기준서', group:'수입검사' },
-        { id:'inj-insp-std-photo',        label:'수입검사 사진 기준',   group:'수입검사' },
+        { id:'inj-insp-std-photo',        label:'수입검사 표준서',     group:'수입검사' },
         { id:'sampling-table',            label:'샘플링 테이블',        group:'수입검사' },
         { id:'incoming-delete-log',       label:'수입검사 이력변경 관리', group:'수입검사' },
         { id:'warehouse-overview',        label:'자재 창고 현황',     group:'창고' },
@@ -88,6 +88,7 @@ const AuthModule = (function () {
         { id:'injection-warehouse',       label:'사출 창고',          group:'창고' },
         { id:'paint-inventory',           label:'도료 창고',          group:'창고' },
         { id:'paint-demand-plan',         label:'도료 소요 계획',     group:'창고' },
+        { id:'paint-layout',              label:'도료 창고 레이아웃', group:'창고' },
         { id:'raw-material-inventory',    label:'원재료입출고',       group:'사출공정' },
         { id:'injection-process',         label:'사출 공정',          group:'사출공정' },
         { id:'injection-work',            label:'사출 작업일지',      group:'사출공정' },
@@ -105,12 +106,12 @@ const AuthModule = (function () {
         { id:'laser-standby',             label:'레이져 대기품',      group:'레이져공정' },
         { id:'laser-wip',                 label:'재공품 현황',       group:'레이져공정' },
         { id:'laser-work',                label:'레이져 작업일지',    group:'레이져공정' },
-        { id:'laser-inspection',          label:'레이져 검사일지',    group:'레이져공정' },
+        { id:'laser-inspection',          label:'외관 검사 일지',     group:'레이져공정' },
         { id:'laser-layout',              label:'레이저 레이아웃',    group:'레이져공정' },
         { id:'laser-jig-master',          label:'레이져 지그대장',    group:'레이져공정' },
         { id:'laser-jig-disposal',        label:'폐기 대장',          group:'레이져공정' },
         { id:'laser-jig-cleaning',        label:'지그 세척일지',      group:'레이져공정' },
-        { id:'laser-equipment-history',   label:'레이저 설비 이력',   group:'레이져공정' },
+        { id:'laser-equipment-history',   label:'장비 점검/수리 내역', group:'레이져공정' },
         { id:'shipping-overview',         label:'출하검사 현황',      group:'출하/제품' },
         { id:'shipping-standby',          label:'출하검사(외관)',     group:'출하/제품' },
         { id:'shipping-inspection',       label:'출하검사 일지',      group:'출하/제품' },
@@ -121,7 +122,6 @@ const AuthModule = (function () {
         { id:'product-warehouse',         label:'제품 창고',          group:'출하/제품' },
         { id:'as-warehouse',              label:'A/S 창고',           group:'출하/제품' },
         { id:'as-layout',                 label:'A/S 창고 레이아웃', group:'출하/제품' },
-        { id:'product-outgoing',          label:'제품 출고',          group:'출하/제품' },
         { id:'sales-delivery-plan',       label:'영업 계획',          group:'영업' },
         { id:'sales-planning-materials',  label:'생산계획 자료',       group:'영업' },
         { id:'sales-today-shipment',      label:'납품 출하(금일)',    group:'영업' },
@@ -133,10 +133,10 @@ const AuthModule = (function () {
         { id:'jig-life-standard',         label:'지그 수명 기준',     group:'생산관리' },
         { id:'jig-master',                label:'도장 지그 대장',     group:'생산관리' },
         { id:'jig-disposal',              label:'지그 폐기 대장',     group:'생산관리' },
-        { id:'jig-cleaning',              label:'세척 이력',          group:'생산관리' },
         { id:'jig-change-history',        label:'교체 이력',          group:'생산관리' },
         { id:'jig-repair-history',        label:'지그수리/개선 이력', group:'생산관리' },
         { id:'jig-layout',                label:'지그 레이아웃',      group:'생산관리' },
+        { id:'jig-ordering',              label:'지그 발주 관리',     group:'생산관리' },
         { id:'prod-standards',            label:'제조 관리 표준',     group:'생산관리' },
         { id:'work-standard',             label:'작업 표준서',        group:'생산관리' },
         { id:'robot-pg-std',              label:'로봇 프로그램 기준', group:'생산관리' },
@@ -182,7 +182,6 @@ const AuthModule = (function () {
         { id:'safety-ppe',                label:'보호구 기준',        group:'안전관리' },
         { id:'safety-rules',              label:'안전 수칙',          group:'안전관리' },
         { id:'fire-safety-hub',           label:'소방관리',           group:'소방관리' },
-        { id:'fire-facility-check',       label:'소화기 점검',        group:'소방관리' },
         { id:'fire-ext-check',            label:'소화기 점검',        group:'소방관리' },
         { id:'fire-edu',                  label:'소방 교육',          group:'소방관리' },
         { id:'settings',                  label:'관리 / 설정',        group:'시스템' },
@@ -193,31 +192,34 @@ const AuthModule = (function () {
         { key:'sales_menu',       label:'\uc601\uc5c5 \uad00\ub9ac',     pages:['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'] },
         { key:'board',            label:'\uac8c\uc2dc\ud310',            pages:['board'] },
         { key:'incoming',         label:'\uc218\uc785\uac80\uc0ac',      pages:['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','sampling-table','incoming-delete-log'] },
-        { key:'material_wh',      label:'\uc790\uc7ac \ucc3d\uace0',     pages:['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'] },
-        { key:'product_wh',       label:'\uc644\uc81c\ud488 \ucc3d\uace0', pages:['product-warehouse','product-outgoing','injection-layout','as-warehouse','as-layout'] },
+        { key:'material_wh',      label:'\uc790\uc7ac \ucc3d\uace0',     pages:['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','paint-layout','injection-layout'] },
+        { key:'product_wh',       label:'\uc644\uc81c\ud488 \ucc3d\uace0', pages:['product-warehouse','injection-layout'] },
+        { key:'as_wh',            label:'A/S 창고', pages:['as-warehouse','as-layout'] },
         { key:'shipping',         label:'\ucd9c\ud558\uac80\uc0ac',      pages:['shipping-overview','shipping-standby','shipping-inspection','shipping-reliability','shipping-certificate','shipping-standard','shipping-std-photo'] },
-        { key:'injection',        label:'\uc0ac\ucd9c \uacf5\uc815',     pages:['injection-process','injection-work','injection-wip','injection-room-layout'] },
+        { key:'injection',        label:'\uc0ac\ucd9c \uacf5\uc815',     pages:['injection-process','injection-work','raw-material-inventory','injection-wip','injection-room-layout'] },
         { key:'production_plan',  label:'\uc0dd\uc0b0 \uacc4\ud68d \uc9c0\uc2dc\uc11c', pages:['production-plan'] },
-        { key:'painting_work',    label:'\ub3c4\uc7a5\uc791\uc5c5',       pages:['painting-process','painting-work-a','painting-work-b','painting-inspection','painting-rework-wip'] },
+        { key:'painting_work',    label:'\ub3c4\uc7a5 \uc791\uc5c5',       pages:['painting-process','painting-work-a','painting-work-b','painting-inspection','painting-rework-wip'] },
         { key:'paint_mix',        label:'\ubc30\ud569\uc791\uc5c5',       pages:['paint-mix'] },
         { key:'laser',            label:'\ub808\uc774\uc800 \uc791\uc5c5', pages:['laser-process','laser-standby','laser-wip','laser-work','laser-inspection','laser-layout','laser-jig-master','laser-jig-disposal','laser-jig-cleaning','laser-equipment-history'] },
-        { key:'painting_jig',     label:'\ub3c4\uc7a5\uc9c0\uadf8',      pages:['painting-jig','jig-management','jig-life-standard','jig-master','jig-disposal','jig-cleaning','jig-change-history','jig-repair-history','jig-layout'] },
-        { key:'prod_standards',   label:'\uc81c\uc870 \uad00\ub9ac \ud45c\uc900', pages:['prod-standards','work-standard','robot-pg-std','drying-std','customer-return-nc-std'] },
+        { key:'painting_jig',     label:'\ub3c4\uc7a5\uc9c0\uadf8',      pages:['painting-jig','jig-management','jig-life-standard','jig-master','jig-disposal','jig-change-history','jig-repair-history','jig-layout','jig-ordering'] },
         { key:'paint_robot',      label:'도장로봇', pages:['paint-robot'] },
+        { key:'prod_standards',   label:'\uc81c\uc870 \uad00\ub9ac \ud45c\uc900', pages:['prod-standards','work-standard','robot-pg-std','drying-std','customer-return-nc-std'] },
         { key:'prod_conditions',  label:'\uc791\uc5c5\uc870\uac74 \uad00\ub9ac', pages:['prod-conditions'] },
         { key:'prod_submat',      label:'\ubd80\uc790\uc7ac \uad00\ub9ac', pages:['prod-sub-materials'] },
-        { key:'prod_equipment',   label:'\uc124\ube44\uad00\ub9ac',      pages:['prod-equipment','equipment-oee'] },
-        { key:'daily_report',     label:'일일 생산 보고서', pages:['daily-report','daily-manpower'] },
+        { key:'prod_equipment',   label:'\uc124\ube44\uad00\ub9ac',      pages:['prod-equipment'] },
+        { key:'daily_report',     label:'일일 생산 보고서', pages:['daily-report'] },
+        { key:'daily_manpower',   label:'인원·공수 입력', pages:['daily-manpower'] },
+        { key:'equipment_oee',    label:'설비종합효율', pages:['equipment-oee'] },
         { key:'five_s',           label:'3\uc8155S \uad00\ub9ac',       pages:['five-s'] },
         { key:'quality_prod',     label:'\ucd08\uc911\uc885\ubb3c \uad00\ub9ac', pages:['prod-quality','pq-standard','pq-color-gloss','pq-film','pq-items','pq-item-list'] },
         { key:'quality_spc',      label:'SPC \uad00\ub9ac',            pages:['prod-spc','spc-color','spc-film','spc-gloss'] },
         { key:'quality_perf',     label:'\ud488\uc9c8 \uc2e4\uc801',    pages:['quality-performance'] },
         { key:'quality_improve',  label:'\uac1c\uc120\ud65c\ub3d9',     pages:['improvement-activity'] },
         { key:'quality_limit',    label:'\ud55c\ub3c4 \uacac\ubcf8',    pages:['limit-samples'] },
-        { key:'quality_training', label:'작업교육', pages:['work-training'] },
         { key:'quality_cert',     label:'\uc790\uaca9\uc778\uc99d \uad00\ub9ac', pages:['certifications-mgmt','cert-standard','cert-eval','cert-ledger','cert-multiskill-eval','cert-multiskill-analysis','gauge-rr-variable','gauge-rr-attribute','cert-status','inspectors-mgmt','operators-mgmt'] },
+        { key:'quality_training', label:'작업교육', pages:['work-training'] },
         { key:'safety',           label:'\uc548\uc804\uad00\ub9ac',     pages:['safety-hub','safety-standard','safety-msds','safety-checklist','safety-ppe','safety-rules'] },
-        { key:'fire',             label:'\uc18c\ubc29\uad00\ub9ac',     pages:['fire-safety-hub','fire-facility-check','fire-ext-check','fire-edu'] },
+        { key:'fire',             label:'\uc18c\ubc29\uad00\ub9ac',     pages:['fire-safety-hub','fire-ext-check','fire-edu'] },
         { key:'system',           label:'\uad00\ub9ac / \uc124\uc815', pages:['settings'] },
     ];
 
@@ -228,8 +230,9 @@ const AuthModule = (function () {
         'sales-planning-materials': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'sales-today-shipment': ['sales-delivery-plan','sales-planning-materials','sales-today-shipment','sales-delivery','sales-analytics','sales-outsourcing'],
         'incoming-overview': ['incoming-overview','injection-incoming','paint-incoming-inspection','inj-incoming-std','paint-incoming-std','inj-insp-std-photo','sampling-table','incoming-delete-log'],
-        'warehouse-overview': ['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory','injection-layout'],
-        'product-warehouse': ['product-warehouse','product-outgoing','injection-layout','as-warehouse','as-layout'],
+        'warehouse-overview': ['warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','paint-layout','injection-layout'],
+        'product-warehouse': ['product-warehouse','injection-layout'],
+        'as-warehouse': ['as-warehouse','as-layout'],
         'injection-process': ['injection-process','injection-work','injection-wip','injection-room-layout'],
         'laser-process': ['laser-process','laser-standby','laser-wip','laser-work','laser-inspection','laser-layout','laser-jig-master','laser-jig-disposal','laser-jig-cleaning','laser-equipment-history'],
         'shipping-overview': ['shipping-overview','shipping-standby','shipping-inspection','shipping-reliability','shipping-certificate','shipping-standard','shipping-std-photo'],
@@ -243,7 +246,7 @@ const AuthModule = (function () {
         'painting-work': ['painting-process','painting-work-a','painting-work-b'],
         'painting-work-a': ['painting-process','painting-work-a','painting-work-b'],
         'painting-work-b': ['painting-process','painting-work-a','painting-work-b'],
-        'painting-jig': ['painting-jig','jig-management','jig-life-standard','jig-master','jig-disposal','jig-cleaning','jig-change-history','jig-repair-history','jig-layout'],
+        'painting-jig': ['painting-jig','jig-management','jig-life-standard','jig-master','jig-disposal','jig-change-history','jig-repair-history','jig-layout','jig-ordering'],
         'prod-spc': ['prod-spc','spc-color','spc-film','spc-gloss'],
         'prod-standards': ['prod-standards','work-standard','robot-pg-std','drying-std','customer-return-nc-std'],
         // 로봇 프로그램 기준서 접근 권한이 있는 역할은 도장로봇 메뉴 접근도 받는다 (_syncMenuAccessPages)
@@ -251,7 +254,7 @@ const AuthModule = (function () {
         'quality-performance': ['quality-performance'],
         'certifications-mgmt': ['certifications-mgmt','cert-standard','cert-eval','cert-ledger','cert-multiskill-eval','cert-multiskill-analysis','gauge-rr-variable','gauge-rr-attribute','cert-status','inspectors-mgmt','operators-mgmt'],
         'safety-hub': ['safety-hub','safety-standard','safety-msds','safety-checklist','safety-ppe','safety-rules'],
-        'fire-safety-hub': ['fire-safety-hub','fire-facility-check','fire-ext-check','fire-edu']
+        'fire-safety-hub': ['fire-safety-hub','fire-ext-check','fire-edu']
     };
 
     async function _readPersistedJson(key, fallback) {
@@ -360,7 +363,7 @@ const AuthModule = (function () {
             'shipping-standby','product-warehouse',
         ];
 
-        return {
+        return _grantChildPages({
             admin: null,  /* null = 전체 접근 + 전체 쓰기 */
 
             /* 생산 작업자 — 작업일지·입고·창고 중심 (배합작업은 조회만) */
@@ -375,7 +378,7 @@ const AuthModule = (function () {
                 'incoming-overview','injection-incoming','paint-incoming-inspection','incoming-delete-log',
                 'warehouse-overview','long-stock','injection-warehouse','paint-inventory','paint-demand-plan','raw-material-inventory',
                 'shipping-standby','shipping-inspection',
-                'product-warehouse','product-outgoing',
+                'product-warehouse',
             ]),
 
             /* 생산관리자 — 생산 전반 + 관리 표준 (설정 제외, 배합작업은 조회만) */
@@ -442,7 +445,7 @@ const AuthModule = (function () {
                 'warehouse-overview','long-stock','injection-warehouse','raw-material-inventory',
                 'injection-process','injection-work',
             ]),
-        };
+        });
     }
 
     function _mockUserForRole(roleKey) {
@@ -539,7 +542,7 @@ const AuthModule = (function () {
                 result[key] = { access: [], write: [] };
             }
         });
-        return _backfillAdjustPerms(_syncPageWritePolicies(_syncMenuAccessPages(_expandAsWarehousePages(_expandIncomingDeleteLogPage(_expandLegacyPaintingWorkPages(result))))));
+        return _backfillAdjustPerms(_syncPageWritePolicies(_syncMenuAccessPages(_expandIncomingDeleteLogPage(_expandLegacyPaintingWorkPages(result)))));
     }
 
     /* "수량 보정" 3단계 권한 도입 — 기존에 저장된 권한엔 adjust 배열이 없으므로, write를
@@ -556,21 +559,23 @@ const AuthModule = (function () {
         return perms;
     }
 
-    /* A/S 창고(as-warehouse, as-layout)는 나중에 추가된 페이지라 저장된 권한에 없다.
-       완제품 창고를 볼 수 있는 역할은 A/S 창고를, 완제품 창고·보관창고 레이아웃을 입력할 수 있는 역할은
-       A/S 창고 입력을 함께 갖게 한다. */
-    function _expandAsWarehousePages(perms) {
+    /* 나중에 권한 목록에 따로 올라온 화면은, 원래 그 화면을 열어 주던 페이지의 권한을 물려받는다.
+       [원본 페이지, 새 페이지들, 복사할 권한] */
+    const CHILD_PAGE_GRANTS = [
+        ['product-warehouse', ['as-warehouse', 'as-layout'], ['access', 'write']],
+        ['paint-inventory',   ['paint-layout'],              ['access', 'write', 'adjust']],
+        ['painting-jig',      ['jig-ordering'],              ['access', 'write', 'adjust']],
+    ];
+    function _grantChildPages(perms) {
         Object.keys(perms || {}).forEach(function (roleKey) {
-            if (roleKey === 'admin') return;
             const rp = perms[roleKey];
-            if (!rp || rp === null || Array.isArray(rp)) return;
-            [['access', ['product-warehouse']], ['write', ['product-warehouse']]].forEach(function (pair) {
-                const field = pair[0];
-                if (!Array.isArray(rp[field])) return;
-                const has = pair[1].some(function (id) { return rp[field].indexOf(id) !== -1; });
-                if (!has) return;
-                ['as-warehouse', 'as-layout'].forEach(function (id) {
-                    if (rp[field].indexOf(id) === -1) rp[field].push(id);
+            if (roleKey === 'admin' || !rp || Array.isArray(rp)) return;
+            CHILD_PAGE_GRANTS.forEach(function ([source, children, fields]) {
+                fields.forEach(function (field) {
+                    if (!Array.isArray(rp[field]) || !rp[field].includes(source)) return;
+                    children.forEach(function (id) {
+                        if (!rp[field].includes(id)) rp[field].push(id);
+                    });
                 });
             });
         });
@@ -1850,11 +1855,32 @@ const AuthModule = (function () {
         }
     }
 
+    /* 저장된 권한에 CHILD_PAGE_GRANTS 를 한 번만 반영한다. 매번 확장하면 관리/설정에서
+       끈 권한이 되살아나므로, 반영한 뒤에는 플래그를 남기고 다시 실행하지 않는다.
+       저장에 실패하면 플래그를 남기지 않아 다음 실행 때 다시 시도한다. */
+    const CHILD_PAGE_GRANT_KEY = 'auth_child_pages_v1';
+    async function _grantChildPagesOnce() {
+        try {
+            if (await Storage.getConfigValue(CHILD_PAGE_GRANT_KEY)) return;
+            // 캐시가 아니라 서버에 저장된 값을 기준으로 한다 (못 읽었을 때 기본값으로 덮어쓰지 않도록)
+            const saved = await Storage.getConfigValue(AUTH_PERMS_CONFIG_KEY);
+            if (!saved || typeof saved !== 'object') return;
+            const perms = _grantChildPages(_migratePerms(JSON.parse(JSON.stringify(saved))));
+            await Storage.setConfigValue(AUTH_PERMS_CONFIG_KEY, perms);
+            _permissionsCache = perms;
+            await _writePersistedJson(PERMS_KEY, perms);
+            await Storage.setConfigValue(CHILD_PAGE_GRANT_KEY, true);
+        } catch (e) {
+            console.warn('[AuthModule] 새 화면 권한 1회 이전 실패 — 다음 실행 때 다시 시도:', e);
+        }
+    }
+
     async function init() {
         await _loadAuthStateFromServer();
         await _fixShippingWritePermsOnce();
         await _splitProdQualityTabPermsOnce();
         await _grantEditWhereWriteOnce();
+        await _grantChildPagesOnce();
         await ensureAdminUser();
         await ensureProdNotifyRecipients();
         await ensureIncomingInspNotifyRecipients();
