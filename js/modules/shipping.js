@@ -7570,6 +7570,27 @@ const ProductWarehouseModule = (function() {
         return _pwSectionFilter === 'as' ? list.filter(p => ItemType.isAs(p.itemType)) : list;
     }
 
+    // ── 사출 단품: 공정이 '사출'뿐인 제품은 사출 창고(사출 소재)에서 관리한다.
+    //    제품 창고로 입고하면 두 창고에 같은 수량이 이중으로 잡히므로 수동 입고·실사 입고·수량 늘리기를 막는다.
+    //    대소문자·공백·'(사출단품)' 표기 차이는 무시하고, 같은 이름의 제품 중 하나라도 다른 공정이 있으면 막지 않는다.
+    const _injOnlyCarKey = s => String(s || '').normalize('NFKC').toUpperCase().replace(/[\s_-]/g, '');
+    const _injOnlyPartKey = s => String(s || '').normalize('NFKC').toUpperCase()
+        .replace(/\(?\s*사출\s*단품\s*\)?/g, '').replace(/[^0-9A-Z가-힣]/g, '');
+    function _isInjOnlyProduct(p) {
+        const procs = [p.process1, p.process2, p.process3, p.process4].map(v => String(v || '').trim()).filter(Boolean);
+        return procs.length > 0 && procs.every(v => v === '사출');
+    }
+    function _injectionOnlyProduct(carModel, partName) {
+        const car = _injOnlyCarKey(carModel), part = _injOnlyPartKey(partName);
+        if (!car || !part) return null;
+        const hits = (Storage.getAll(DB.STORES.PRODUCTS) || [])
+            .filter(p => _injOnlyCarKey(p.carModel) === car && _injOnlyPartKey(p.partName) === part);
+        return hits.length && hits.every(_isInjOnlyProduct) ? hits[0] : null;
+    }
+    function _injOnlyMsg(carModel, partName) {
+        return `${carModel} ${partName}은(는) 공정이 사출뿐인 품목이라 사출 창고(사출 소재)에서 관리합니다. 제품 창고에는 입고할 수 없습니다.`;
+    }
+
     // 수동 출고 선택 목록용 — A/S 창고 화면이면 제품 기초정보상 A/S품인 재고 기록만 남긴다.
     function _stockRecFilter() {
         if (_pwSectionFilter !== 'as') return () => true;
@@ -7779,6 +7800,7 @@ const ProductWarehouseModule = (function() {
         if (!date) { UIUtils.toast('입고일자를 입력하세요.', 'warning'); return; }
         if (!carModel || !partName) { UIUtils.toast('차종과 품명을 선택하세요.', 'warning'); return; }
         if (!qty || qty <= 0) { UIUtils.toast('수량을 입력하세요.', 'warning'); return; }
+        if (_injectionOnlyProduct(carModel, partName)) { UIUtils.toast(_injOnlyMsg(carModel, partName), 'warning'); return; }
         // 제품 마스터에 컬러가 있는 품목은 컬러를 비워 두면 '컬러 없음' 재고가 따로 생겨 같은 품목이 두 줄로 보인다.
         const color = g('pwManInColor');
         if (!color && _productColors(carModel, partName).length) {
@@ -8229,6 +8251,7 @@ const ProductWarehouseModule = (function() {
         const currentQty = lot ? (Number(lot.qty) || 0) : 0;
         const diff = newQty - currentQty;
         if (diff === 0) { UIUtils.toast('변경된 수량이 없습니다.', 'info'); return; }
+        if (diff > 0 && _injectionOnlyProduct(car, part)) { UIUtils.toast(_injOnlyMsg(car, part), 'warning'); return; }
 
         const sameLot = r => r.type !== '출고' && (String(r.lotNo || '').trim() || '무표기') === (String(lotNo || '').trim() || '무표기');
         const ref = records.find(r => sameLot(r) && r.paintingDate) || records.find(sameLot) || {};
@@ -8877,7 +8900,8 @@ const ProductWarehouseModule = (function() {
                 current,
                 target: Math.max(0, Math.round(Number(r.quantity) || 0)),
                 group: g || null,
-                fromList: true
+                fromList: true,
+                injOnly: !!_injectionOnlyProduct(r.carModel, r.partName)
             });
         });
         if (zeroMissing) {
@@ -8888,13 +8912,14 @@ const ProductWarehouseModule = (function() {
         }
         const missing = Object.values(groups).filter(g => !used.has(g.key) && g.balance > 0);
 
-        let outItems = 0, outQty = 0, inItems = 0, inQty = 0, same = 0, unmatched = 0;
+        let outItems = 0, outQty = 0, inItems = 0, inQty = 0, same = 0, unmatched = 0, injOnlyItems = 0;
         const rowsHtml = _auditPlan.map((p, planIdx) => {
             const diff = p.target - p.current;
             let action, color;
             if (diff < 0) { action = `출고 ${UIUtils.formatNumber(-diff)}`; color = 'var(--accent-red)'; outItems++; outQty += -diff; }
             else if (diff > 0) {
-                if (allowIn) { action = `입고 +${UIUtils.formatNumber(diff)}`; color = 'var(--accent-green)'; inItems++; inQty += diff; }
+                if (p.injOnly) { action = '사출 소재 품목 · 미반영'; color = '#d97706'; injOnlyItems++; }
+                else if (allowIn) { action = `입고 +${UIUtils.formatNumber(diff)}`; color = 'var(--accent-green)'; inItems++; inQty += diff; }
                 else { action = `실사가 많음 (+${UIUtils.formatNumber(diff)}) · 미반영`; color = '#d97706'; }
             } else { action = '일치'; color = 'var(--text-muted)'; same++; }
             if (!p.group) unmatched++;
@@ -8905,7 +8930,7 @@ const ProductWarehouseModule = (function() {
                 <td style="padding:5px 8px;text-align:right;color:var(--text-muted);">${UIUtils.formatNumber(p.current)}</td>
                 <td style="padding:5px 8px;text-align:right;font-weight:700;">${UIUtils.formatNumber(p.target)}</td>
                 <td style="padding:5px 8px;text-align:right;font-weight:700;color:${color};">${action}</td>
-                <td style="padding:3px 8px;">${(diff > 0 && allowIn)
+                <td style="padding:3px 8px;">${(diff > 0 && allowIn && !p.injOnly)
                     ? `<input type="text" class="form-input" style="height:30px;width:100px;font-family:monospace;" maxlength="6" placeholder="YYMMDD" onchange="ProductWarehouseModule._auditSetPaint(${planIdx}, this.value)">`
                     : '<span style="color:var(--text-muted);">-</span>'}</td>
             </tr>`;
@@ -8919,6 +8944,7 @@ const ProductWarehouseModule = (function() {
                 <span style="color:var(--text-muted);">일치 ${same}건</span>
                 ${unmatched ? `<span style="color:#d97706;">시스템에 없는 품목 ${unmatched}건</span>` : ''}
             </div>
+            ${injOnlyItems ? `<div style="margin-bottom:8px;font-size:0.78rem;color:#d97706;">※ 공정이 사출뿐인 품목 ${injOnlyItems}건은 사출 창고(사출 소재)에서 관리하므로 제품 창고에 입고하지 않습니다.</div>` : ''}
             ${dupLabels.length ? `<div style="margin-bottom:8px;padding:8px 10px;border:1px solid rgba(239,68,68,0.35);border-radius:6px;background:rgba(239,68,68,0.06);color:var(--accent-red);font-size:0.8rem;">
                 <b>중복 품목 ${dupLabels.length}개</b> — 같은 차종+품명+컬러가 여러 번 있습니다. 엑셀에서 정리한 뒤 다시 붙여넣으세요.
                 <div style="color:var(--text-secondary);">${dupLabels.slice(0, 5).map(_escapeHtml).join('<br>')}</div></div>` : ''}
@@ -8944,7 +8970,7 @@ const ProductWarehouseModule = (function() {
         if (!_auditPlan.length) { UIUtils.toast('먼저 미리보기를 해 주세요.', 'warning'); return; }
         const date = (document.getElementById('auditDate') || {}).value || UIUtils.today();
         const allowIn = !!(document.getElementById('auditAllowIn') || {}).checked;
-        const todo = _auditPlan.filter(p => (p.target - p.current) < 0 || ((p.target - p.current) > 0 && allowIn));
+        const todo = _auditPlan.filter(p => (p.target - p.current) < 0 || ((p.target - p.current) > 0 && allowIn && !p.injOnly));
         if (!todo.length) { UIUtils.toast('반영할 차이가 없습니다.', 'info'); return; }
         const noPaint = todo.find(p => p.target > p.current && _pwPaintDateError(p.paintingDate));
         if (noPaint) {
