@@ -79,6 +79,13 @@ var PaintDemandPlanModule = (function () {
      * 품목 1건의 개당 사용량. 계획 컬러가 'BK+CLEAR' 처럼 합쳐져 있고 배합 기록은 BK·CLEAR 로
      * 나뉘어 있으면 컬러별 개당 g 을 더한다.
      */
+    /** 제품 도료 지정(BOM)의 주제 도료 id */
+    function _bomMainIds(product) {
+        return (Array.isArray(product && product.paintMaterials) ? product.paintMaterials : [])
+            .map(p => p && (p.mainId || p.paintMaterialId))
+            .filter(id => id && id !== '사용불필요');
+    }
+
     function _productRates(history, carModel, partName, color) {
         const mine = history.filter(r => r.qty > 0 && r.car === _text(carModel) && r.part === _text(partName));
         const ofColor = c => mine.filter(r => _normColor(r.color) === c);
@@ -212,14 +219,27 @@ var PaintDemandPlanModule = (function () {
         merged.forEach(function (row) {
             const info = { carModel: row.carModel, partName: row.partName, color: row.color, qty: row.qty, perEa: null, needKg: null, note: '' };
             detail.push(info);
-            // A/S품은 도료 창고 재고가 아니라 배합실 A/S 도료를 쓰므로 합산하지 않는다
-            if (row.product && ItemType.isAs(row.product.itemType)) { info.note = 'A/S품 — 합산 제외'; return; }
+            // A/S품은 배합실 A/S 도료를 쓰므로 그 도료는 합산하지 않는다. 다만 양산품과 같은 도료(도료 품목구분이 A/S품이 아닌 것)를
+            // 쓰는 A/S품은 그 도료만 합산한다 — 판정은 제품의 도료 지정(BOM) 기준.
+            const isAsRow = !!(row.product && ItemType.isAs(row.product.itemType));
+            let sharedIds = null;
+            if (isAsRow) {
+                sharedIds = new Set(_bomMainIds(row.product).filter(id => !ItemType.isAs((materials.get(id) || {}).itemType)));
+                if (!sharedIds.size) { info.note = 'A/S품 — A/S 도료(배합실) 합산 제외'; return; }
+            }
             const found = _productRates(history, row.carModel, row.partName, row.color);
+            if (sharedIds) found.rates = found.rates.filter(r => sharedIds.has(r.id));
             if (!found.rates.length) {
+                if (sharedIds) {
+                    const names = [...sharedIds].map(id => (materials.get(id) || {}).name || id).join(', ');
+                    info.note = 'A/S품 — 양산 공유 도료(' + names + ') 배합 실적 없음';
+                    return;
+                }
                 info.note = (row.product && (row.product.paintMaterials || []).length) ? '배합 실적 없음' : '제품에 도료 미지정';
                 return;
             }
-            if (found.missing.length) info.note = '일부만 반영 (' + found.missing.join(', ') + ' 실적 없음)';
+            if (sharedIds) info.note = 'A/S품 — 양산 공유 도료만 합산';
+            if (found.missing.length) info.note = (sharedIds ? info.note + ' · ' : '') + '일부만 반영 (' + found.missing.join(', ') + ' 실적 없음)';
             info.perEa = found.rates.reduce((s, r) => s + r.perEa, 0);
             info.needKg = info.perEa * row.qty * factor / 1000;
             found.rates.forEach(function (rate) {

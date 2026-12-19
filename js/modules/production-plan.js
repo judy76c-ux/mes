@@ -1603,7 +1603,8 @@ const ProductionPlanModule = (function() {
             if (kg === null) mixHtml = '';
             else if (kg > 0.0005) mixHtml = `<span style="margin-left:6px;padding:0 5px;border-radius:4px;background:rgba(124,58,237,0.1);color:#7c3aed;font-weight:700;" title="배합실에 남아 있는 도료 잔량">배합실 ${(Math.round(kg * 10) / 10).toLocaleString('ko-KR')} kg</span>`;
             else mixHtml = `<span style="margin-left:6px;color:var(--text-muted);" title="배합실 잔량 없음">배합실 0</span>`;
-            if (isAs) {
+            // A/S품이라도 양산품과 같은 도료(도료 품목구분이 A/S품이 아닌 것)는 도료 창고 재고를 보여준다.
+            if (isAs && _isAsPaintMat(matId)) {
                 return `<td style="padding:2px 8px;font-size:0.76rem;white-space:nowrap;">
                         <span style="color:var(--text-muted);margin-right:3px;">${label}</span><span style="font-weight:600;">${name}</span>${mixHtml}
                     </td>`;
@@ -1641,9 +1642,16 @@ const ProductionPlanModule = (function() {
             return !!(p && ItemType.isAs(p.itemType));
         } catch (e) { return false; }
     }
-    const _AS_PAINT_NOTE = '<span style="color:var(--text-muted);">A/S 제품 — 도료는 도료 창고에 보관하지 않아 창고 현재고 확인을 생략합니다. (배합실 잔량만 표시)</span>';
+    const _AS_PAINT_NOTE = '<span style="color:var(--text-muted);">A/S 제품 — A/S 도료는 배합실 도료라 창고 현재고 확인을 생략합니다(배합실 잔량만 표시). 양산품과 같은 도료는 창고 재고를 확인합니다.</span>';
 
-    function _getPaintShortagesForPlan(carModel, partName, color, line) {
+    /** 도료 마스터 품목구분이 A/S품인 도료(배합실 A/S 도료) */
+    function _isAsPaintMat(matId) {
+        const mat = (Storage.getAll(DB.STORES.PAINT_MATERIALS) || []).find(m => m.id === matId);
+        return !!(mat && ItemType.isAs(mat.itemType));
+    }
+
+    // asOnlyShared: A/S품 계획 — A/S 도료는 배합실 도료라 검사하지 않고, 양산품과 같은 도료만 검사한다.
+    function _getPaintShortagesForPlan(carModel, partName, color, line, asOnlyShared) {
         const rows = _getPaintRowsForProduct(carModel, partName, color, line);
         const validRows = rows.filter(r => r.mainId || r.hardId || r.thinnerId);
         const shortages = [];
@@ -1654,6 +1662,7 @@ const ProductionPlanModule = (function() {
                 const label = pair[0], matId = pair[1];
                 if (!matId || matId === '사용불필요' || seen[matId]) return;
                 seen[matId] = true;
+                if (asOnlyShared && _isAsPaintMat(matId)) return;
                 const mixKg = _mixRoomResidualKg(matId);
                 const warehouseQty = _paintMatBalance(matId);
                 const availableQty = warehouseQty + (typeof mixKg === 'number' ? mixKg : 0);
@@ -3542,7 +3551,7 @@ const ProductionPlanModule = (function() {
             // 일반 도장 품목: 사출품은 이미 입고된 상태이므로 사출 재고(창고+현장)로 등록을 막지 않는다.
 
             // 도료 재고 검사 — 주제만 도료창고 재고와 배합실 잔량을 기준으로 등록 차단
-            const paintShortages = _isAsPlanProduct(carModel, partName) ? [] : _getPaintShortagesForPlan(carModel, partName, color, line);
+            const paintShortages = _getPaintShortagesForPlan(carModel, partName, color, line, _isAsPlanProduct(carModel, partName));
             if (paintShortages.length > 0) {
                 UIUtils.toast(
                     `도료 재고가 없어 계획을 등록할 수 없습니다: ${paintShortages.join(', ')}`

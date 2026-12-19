@@ -9545,6 +9545,7 @@ const ShippingReceiptModule = (function () {
     const PI_STORE   = DB.STORES.PRODUCT_INVENTORY;
     const RECEIPT_PENDING = '입고대기';
     const RECEIPT_DONE    = '입고완료';
+    const AS_RECEIPT_EL   = 'asWhReceiptPending';   // A/S 창고 완제품 탭의 입고 확인 카드
     // 운영 서버의 물류 역할 키는 'logistics'(표시명 물류작업자)라 기본 키 'logistics_worker'와 둘 다 허용
     const CONFIRM_ROLES   = ['admin', 'logistics_worker', 'logistics'];
 
@@ -9653,9 +9654,20 @@ const ShippingReceiptModule = (function () {
         return rows.length;
     }
     // ── 완제품 입고 확인 ────────────────────────────────────────────
-    function listPendingReceipts() {
+    // 출하검사 기록이 A/S품인지 — 제품 기초정보의 품목구분(ItemType.isAs)으로 판정
+    function _recIsAs(rec, products) {
+        const t = v => String(v == null ? '' : v).trim();
+        const same = (products || []).filter(p => UIUtils.sameCarModel(p.carModel, rec.carModel) && t(p.partName) === t(rec.partName));
+        const prod = same.find(p => !t(rec.color) || t(p.color) === t(rec.color)) || same[0];
+        return !!prod && ItemType.isAs(prod.itemType);
+    }
+
+    // mode: 'as' = A/S품만(A/S 창고), 'noAs' = A/S품 제외(완제품 창고), 없으면 전체
+    function listPendingReceipts(mode) {
+        const products = mode ? (Storage.getAll(DB.STORES.PRODUCTS) || []) : null;
         return (Storage.getAll(SI_STORE) || [])
             .filter(r => r.receiptStatus === RECEIPT_PENDING && (r.result || '') === '합격')
+            .filter(r => !mode || (mode === 'as') === _recIsAs(r, products))
             .sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))
                 || String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
     }
@@ -9907,19 +9919,28 @@ const ShippingReceiptModule = (function () {
         _openReceiptModal([rec]);
     }
 
-    function confirmAllReceipts() {
+    function confirmAllReceipts(mode) {
         if (!canConfirmReceipt()) { UIUtils.toast('완제품 입고 확인은 제품 창고 입력 권한이 있는 사용자(물류작업자·관리자 등)만 할 수 있습니다.', 'warning'); return; }
-        const rows = listPendingReceipts();
+        const rows = listPendingReceipts(mode);
         if (!rows.length) { UIUtils.toast('입고 확인 대기 품목이 없습니다.', 'info'); return; }
         _openReceiptModal(rows);
     }
 
     // ── 화면 ────────────────────────────────────────────────────────
+    // A/S 창고(asWhReceiptPending)는 A/S품만, 완제품 창고(pwReceiptPending)는 A/S품을 뺀 대기 건을 보여준다.
+    // 확인 권한·처리 흐름은 같다(물류작업자가 확인).
     function renderReceiptCard(elId) {
-        const el = document.getElementById(elId || 'pwReceiptPending');
+        elId = elId || 'pwReceiptPending';
+        const el = document.getElementById(elId);
         if (!el) return;
-        const rows = listPendingReceipts();
-        if (!rows.length) { el.innerHTML = ''; return; }
+        const mode = elId === AS_RECEIPT_EL ? 'as' : 'noAs';
+        const rows = listPendingReceipts(mode);
+        const asWaiting = mode === 'noAs' ? listPendingReceipts('as') : [];
+        const asHint = asWaiting.length
+            ? `<div style="margin-bottom:12px;font-size:0.8rem;color:#b45309;">A/S품 입고 확인 대기 ${asWaiting.length}건은
+                <a href="javascript:void(0)" onclick="Router.navigate('as-warehouse')" style="color:#b45309;font-weight:700;">A/S 창고</a>에서 확인합니다.</div>`
+            : '';
+        if (!rows.length) { el.innerHTML = asHint; return; }
         const can = canConfirmReceipt();
         const total = rows.reduce((s, r) => s + (Number(r.lotSize) || 0), 0);
         const td = 'white-space:nowrap;padding:6px 10px;';
@@ -9928,12 +9949,12 @@ const ShippingReceiptModule = (function () {
             <div class="card-header" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <h4 style="margin:0;display:flex;align-items:center;gap:6px;">
                     <span class="material-symbols-outlined" style="color:var(--accent-orange);">assignment_turned_in</span>
-                    완제품 입고 확인 대기
+                    ${mode === 'as' ? 'A/S 완제품 입고 확인 대기' : '완제품 입고 확인 대기'}
                     <span style="font-size:0.8rem;font-weight:500;color:var(--text-muted);">${rows.length}건 · ${UIUtils.formatNumber(total)} EA</span>
                 </h4>
                 <span style="font-size:0.78rem;color:var(--text-muted);">물류 담당자가 품목·수량을 확인한 뒤 입고 확인해야 재고에 반영됩니다.</span>
                 ${can ? `<button class="btn btn-sm btn-primary" style="margin-left:auto;"
-                    onclick="UIUtils.guardClick('pw-receipt-all', () => ShippingReceiptModule.confirmAllReceipts(), event)">
+                    onclick="UIUtils.guardClick('pw-receipt-all', () => ShippingReceiptModule.confirmAllReceipts('${mode}'), event)">
                     <span class="material-symbols-outlined" style="font-size:14px;vertical-align:middle;">done_all</span> 전체 입고 확인</button>`
                     : `<span style="margin-left:auto;font-size:0.78rem;color:var(--accent-red);">입고 확인 권한: 제품 창고 입력 권한 필요</span>`}
             </div>
@@ -9966,12 +9987,13 @@ const ShippingReceiptModule = (function () {
                     </table>
                 </div>
             </div>
-        </div>`;
+        </div>` + asHint;
     }
 
     function _refreshReceiptViews() {
-        if (document.getElementById('pwReceiptPending')) {
-            renderReceiptCard('pwReceiptPending');
+        if (document.getElementById(AS_RECEIPT_EL)) renderReceiptCard(AS_RECEIPT_EL);
+        if (document.getElementById('pwReceiptPending') || document.getElementById(AS_RECEIPT_EL)) {
+            if (document.getElementById('pwReceiptPending')) renderReceiptCard('pwReceiptPending');
             if (typeof ProductWarehouseModule !== 'undefined' && ProductWarehouseModule.loadData) {
                 try { ProductWarehouseModule.loadData(); } catch (e) { /* ignore */ }
             }

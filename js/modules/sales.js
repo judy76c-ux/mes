@@ -1607,7 +1607,13 @@ var SalesDeliveryPlanModule = (function() {
         // 깔아둔다. 계획이 있으면 그 위에 그대로 합쳐진다(_buildRows의 key 매칭).
         const seedProducts = _productionProducts(customer, car);
 
-        const rows = _buildRows(plans, days, start, end, seedProducts);
+        await _loadLaserStandbySnap();
+        let rows;
+        try {
+            rows = _buildRows(plans, days, start, end, seedProducts);
+        } finally {
+            _laserStandbySnap = null;
+        }
         _lastRows = rows;
         _lastDays = days;
         _renderTable(_visibleRows(rows), days, _displayDays(days));
@@ -1815,7 +1821,110 @@ var SalesDeliveryPlanModule = (function() {
         const rangeEnd = end || _addDays(rangeStart, 30);
         const plans = Storage.getByDateRange(STORE, rangeStart, rangeEnd)
             .filter(p => _dateInRange(p.date, rangeStart, rangeEnd));
-        return _buildRows(plans, _days(rangeStart, rangeEnd), rangeStart, rangeEnd);
+        await _loadLaserStandbySnap();
+        try {
+            return _buildRows(plans, _days(rangeStart, rangeEnd), rangeStart, rangeEnd);
+        } finally {
+            _laserStandbySnap = null;
+        }
+    }
+
+    let _laserStandbySnap = null;   // 조회 1회 동안만 쓰는 레이져 대기 재고 스냅샷
+
+    // 레이져 대기는 레이져 대기품 화면과 같은 계산(수기 보정·A/S 반제품 초기 재고 포함)을 쓴다.
+    // 보정 기록은 비동기로 불러오므로 먼저 받아 둔다(한 번 받으면 캐시). 실패하면 null(예전 계산으로 대체).
+    async function _loadLaserStandbySnap() {
+        _laserStandbySnap = null;
+        try {
+            // 레이져 대기 계산에 필요한 스토어가 아직 안 찼으면 0으로 잘못 잡히므로 쓰지 않는다.
+            const ready = typeof Storage.areStoresReady !== 'function' || Storage.areStoresReady([
+                DB.STORES.PAINTING_WORK, DB.STORES.LASER_WORK_LOG, DB.STORES.PRODUCTS, DB.STORES.INJECTION_MATERIALS
+            ]);
+            if (ready && typeof LaserStandbyModule !== 'undefined' && LaserStandbyModule.getStockSnapshotSync) {
+                if (LaserStandbyModule.ensureManualOverridesLoadedForWork) {
+                    try { await LaserStandbyModule.ensureManualOverridesLoadedForWork(); } catch (e) {}
+                }
+                _laserStandbySnap = LaserStandbyModule.getStockSnapshotSync() || [];
+            }
+        } catch (e) { _laserStandbySnap = null; }
+    }
+
+    function _laserStandbyFromSnap(item) {
+        if (!_laserStandbySnap) return null;
+        const car = UIUtils.normCarModel(item.carModel);
+        const part = _norm(item.partName);
+        const color = _norm(item.color);
+        return _laserStandbySnap
+            .filter(it => (!car || UIUtils.normCarModel(it.carModel) === car)
+                && _norm(it.partName) === part
+                && (!color || !it.color || it.color === '-' || _norm(it.color) === color))
+            .reduce((s, it) => s + Math.max(0, _num(it.stockQty)), 0);
+    }
+
+    /**
+     * 사출 재고 — 사출 창고 화면과 같은 계산(InjectionWarehouseModule.getStockMap)으로, 제품에 연결된 사출 자재
+     * (자재의 productIds · 제조 품명)의 재고를 찾는다. 제품 품명과 사출 품명이 달라도 잡힌다.
+     * 한 사출 자재를 여러 제품이 같이 쓰면(예: 컬러만 다른 도장품) 표에 있는 그 제품들의 미납 비율로 나눠
+     * 이중 계상하지 않는다. 사출 자재 두 개가 필요한 제품은 적은 쪽을 쓴다.
+     * 연결된 자재가 없는 행은 예전처럼 품명 일치로 찾는다.
+     */
+    function _assignInjectionStock(rows) {
+        const stockMap = (typeof InjectionWarehouseModule !== 'undefined' && InjectionWarehouseModule.getStockMap)
+            ? (InjectionWarehouseModule.getStockMap() || null) : null;
+        const mats = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
+        const sp = v => _norm(v).replace(/\s+/g, ' ');
+        const matKey = (car, part, color) => UIUtils.normCarModel(car) + '||' + sp(part) + '||' + sp(color);
+        const stockByKey = {};
+        if (stockMap) {
+            Object.values(stockMap).forEach(e => {
+                const k = matKey(e.carModel, e.partName, e.color);
+                stockByKey[k] = (stockByKey[k] || 0) + _num(e.stock);
+            });
+        }
+        const groups = new Map();
+        const rowMats = new Map();
+        rows.forEach(row => {
+            const productId = row.productId || (row.product && row.product.id) || '';
+            const linked = !stockMap ? [] : mats.filter(m => {
+                if (productId && Array.isArray(m.productIds) && m.productIds.includes(productId)) return true;
+                if (!_sameCarModel(m.carModel, row.carModel)) return false;
+                const names = [m.mfgProductName, m.mfgProductName2].map(v => String(v || '').trim()).filter(Boolean);
+                return names.includes(String(row.partName || '').trim());
+            });
+            const keys = [...new Set(linked.map(m => matKey(m.carModel, m.injPartName, m.injColor)))];
+            rowMats.set(row, keys);
+            keys.forEach(k => {
+                if (!groups.has(k)) groups.set(k, { stock: stockByKey[k] || 0, has: k in stockByKey, rows: [] });
+                groups.get(k).rows.push(row);
+            });
+        });
+        const shareOf = new Map();   // row → { matKey → 배분 재고 }
+        groups.forEach((g, k) => {
+            const need = g.rows.map(r => Math.max(0, _num(r.remaining)));
+            const total = need.reduce((s, v) => s + v, 0);
+            const stock = Math.max(0, g.stock);
+            let given = 0;
+            g.rows.forEach((r, i) => {
+                const part = i === g.rows.length - 1
+                    ? stock - given
+                    : Math.floor(stock * (total > 0 ? need[i] / total : 1 / g.rows.length));
+                given += part;
+                if (!shareOf.has(r)) shareOf.set(r, {});
+                shareOf.get(r)[k] = part;
+            });
+        });
+        rows.forEach(row => {
+            const keys = rowMats.get(row) || [];
+            if (!keys.length) {
+                const injection = _stockSummary(DB.STORES.INJECTION_INVENTORY, row);
+                row.injectionStock = injection.balance;
+                row.injectionHasData = injection.hasData;
+                return;
+            }
+            const parts = keys.map(k => (shareOf.get(row) || {})[k] || 0);
+            row.injectionStock = Math.min.apply(null, parts);
+            row.injectionHasData = keys.some(k => groups.get(k).has);
+        });
     }
 
     function _buildRows(plans, days, start, end, seedProducts) {
@@ -1918,21 +2027,26 @@ var SalesDeliveryPlanModule = (function() {
             });
 
             row.remaining = Math.max(0, row.totalPlan - row.delivered);
-            const injection = _stockSummary(DB.STORES.INJECTION_INVENTORY, row);
             const finished = _finishedSummary(row, warehouseStock);
-            row.injectionStock = injection.balance;
-            row.injectionHasData = injection.hasData;
             row.finishedStock = finished.balance;
             row.finishedHasData = finished.hasData;
             row.shippingStandby = _shippingStandbyQty(row);
-            row.laserStandby = _isLaserEnd(row) ? _laserStandbyQty(row) : 0;
+            if (_isLaserEnd(row)) {
+                const snapQty = _laserStandbyFromSnap(row);
+                row.laserStandby = snapQty == null ? _laserStandbyQty(row) : snapQty;
+            } else {
+                row.laserStandby = 0;
+            }
 
             const finishedAvailable = row.finishedStock + row.shippingStandby;
-            row.injectionShortage = row.injectionHasData ? Math.max(0, row.remaining - row.injectionStock) : 0;
             row.paintShortage = _isPaintEnd(row) ? Math.max(0, row.remaining - finishedAvailable) : 0;
             row.laserShortage = _isLaserEnd(row)
                 ? Math.max(0, row.remaining - finishedAvailable - row.laserStandby)
                 : 0;
+        });
+        _assignInjectionStock(Object.values(map));
+        Object.values(map).forEach(row => {
+            row.injectionShortage = row.injectionHasData ? Math.max(0, row.remaining - row.injectionStock) : 0;
             row.hasShortage = (row.injectionShortage + row.paintShortage + row.laserShortage) > 0;
         });
 

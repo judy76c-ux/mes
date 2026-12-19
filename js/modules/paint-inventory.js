@@ -1271,11 +1271,12 @@ const PaintInventoryModule = (function() {
                 const itNorm = (itRaw === '개발' || itRaw === '개발용') ? '개발용'
                     : ItemType.isAs(itRaw) ? ItemType.AS
                     : (itRaw === '양산' || itRaw === '양산용') ? '양산' : itRaw;
-                const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S품': '#d97706' };
+                const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S품': '#d97706', '공용': '#7c3aed' };
                 const itColor = itColors[itNorm] || '#9ca3af';
-                const itemTypeBadge = itNorm
+                const _itUsers = ItemType.paintUsers(item.matId);
+                const itemTypeBadge = (itNorm
                     ? `<span style="font-size:0.65rem;background:${itColor}18;color:${itColor};border:1px solid ${itColor};border-radius:3px;padding:0 5px;margin-right:4px;font-weight:700;">${itNorm}</span>`
-                    : '';
+                    : '') + (ItemType.typeMismatch(item.itemType, _itUsers) ? ItemType.mismatchBadge(item.itemType, _itUsers) + ' ' : '');
 
                 // 활성 LOT 인라인 뱃지 (도료명과 같은 행)
                 const lotBadges = item.activeLots.map(lot => {
@@ -1736,11 +1737,12 @@ const PaintInventoryModule = (function() {
         const itNorm = (itRaw === '개발' || itRaw === '개발용') ? '개발용'
             : ItemType.isAs(itRaw) ? ItemType.AS
             : (itRaw === '양산' || itRaw === '양산용') ? '양산' : itRaw;
-        const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S품': '#d97706' };
+        const itColors = { '양산': '#059669', '개발용': '#2563eb', 'A/S품': '#d97706', '공용': '#7c3aed' };
         const itColor = itColors[itNorm] || '';
-        const itemTypeBadge = itNorm
+        const _itUsers = ItemType.paintUsers(mat.id);
+        const itemTypeBadge = (itNorm
             ? `<span style="font-size:0.72rem;background:${itColor}18;color:${itColor};border:1px solid ${itColor};border-radius:4px;padding:2px 8px;margin-right:6px;font-weight:700;">${itNorm}</span>`
-            : '';
+            : '') + (ItemType.typeMismatch(mat.itemType, _itUsers) ? ItemType.mismatchBadge(mat.itemType, _itUsers) + ' ' : '');
 
         const closeBtn = asChild
             ? `<button class="btn btn-secondary" onclick="UIUtils.closeChildModal()">닫기</button>`

@@ -3990,9 +3990,23 @@ const SettingsModule = (function() {
         return '<span style="color:var(--text-muted);font-size:0.75rem;">-</span>';
     }
 
+    /** 사출 자재 품목구분 칸이 연결 제품 구분과 다른지(구분확인) */
+    function _injMatTypeMismatch(m) {
+        return ItemType.typeMismatch(m && m.itemType, ItemType.linkedProducts(m));
+    }
+    /** 목록·상세의 품목구분 칸 — 제품 기준 구분 배지 + 저장값이 다르면 '구분확인' */
+    function _injMatTypeCell(m, productsById) {
+        const badge = _injMatItemTypeBadge(_injMatEffectiveItemType(m, productsById));
+        return _injMatTypeMismatch(m)
+            ? badge + ' ' + ItemType.mismatchBadge(m.itemType, ItemType.linkedProducts(m))
+            : badge;
+    }
+
     function _injMatEffectiveItemType(m, productsById) {
+        // A/S 여부는 자재 칸이 아니라 그 자재로 만드는 제품으로 판정한다(ItemType.materialIsAs).
+        if (ItemType.materialIsAs(m)) return ItemType.AS;
         const own = _normInjMatItemType(m && m.itemType);
-        if (own) return own;
+        if (own && (own !== ItemType.AS || !ItemType.linkedProducts(m).length)) return own;
         const ids = (m && Array.isArray(m.productIds)) ? m.productIds : [];
         for (let i = 0; i < ids.length; i++) {
             const p = productsById && productsById[ids[i]];
@@ -4028,7 +4042,8 @@ const SettingsModule = (function() {
             const matchSupplier = selectedSupplier === '' || rowSupplier === selectedSupplier;
             const matchCarModel = selectedCarModel === '' || rowCarModel === selectedCarModel;
             const matchItemType = selectedItemType === ''
-                || (selectedItemType === '__unset__' ? !rowItemType : rowItemType === selectedItemType);
+                || (selectedItemType === '__check__' ? row.dataset.typeCheck === '1'
+                    : selectedItemType === '__unset__' ? !rowItemType : rowItemType === selectedItemType);
 
             if (matchSupplier && matchCarModel && matchItemType) {
                 row.style.display = '';
@@ -4129,6 +4144,7 @@ const SettingsModule = (function() {
                             <option value="A/S품">A/S품</option>
                             <option value="개발">개발</option>
                             <option value="__unset__">미지정</option>
+                            <option value="__check__">구분확인</option>
                         </select>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -4184,10 +4200,10 @@ const SettingsModule = (function() {
                     }
                     const itemType = _injMatEffectiveItemType(m, productsById);
                     return `
-                                        <tr data-supplier="${m.supplier || ''}" data-car-model="${m.carModel || ''}" data-item-type="${itemType}">
+                                        <tr data-supplier="${m.supplier || ''}" data-car-model="${m.carModel || ''}" data-item-type="${itemType}" data-type-check="${_injMatTypeMismatch(m) ? '1' : ''}">
                                             <td>${i + 1}</td>
                                             <td style="white-space:nowrap;">${m.carModel || '-'}</td>
-                                            <td style="text-align:center;white-space:nowrap;">${_injMatItemTypeBadge(itemType)}</td>
+                                            <td style="text-align:center;white-space:nowrap;">${_injMatTypeCell(m, productsById)}</td>
                                             <td style="white-space:nowrap;">${m.supplier || '-'}</td>
                                             <td style="white-space:nowrap;"><strong>${m.injPartName || '-'}</strong></td>
                                             <td style="white-space:nowrap;">${m.injColor || '-'}</td>
@@ -4675,7 +4691,7 @@ const SettingsModule = (function() {
                 ${field('사출품명', `<strong>${esc(m.injPartName)}</strong>`)}
                 ${field('컬러', esc(m.injColor))}
                 ${field('단가', m.unitPrice ? Number(m.unitPrice).toLocaleString() + ' 원' : '-')}
-                ${field('품목구분', _injMatItemTypeBadge(_injMatEffectiveItemType(m, productsById)))}
+                ${field('품목구분', _injMatTypeCell(m, productsById))}
                 ${field('제작품목1', esc(m.mfgProductName))}
                 ${field('제작품목2', esc(m.mfgProductName2))}
                 ${field('연결 제품', linkedProducts)}
@@ -7710,8 +7726,9 @@ const SettingsModule = (function() {
         return map[spec] || '';
     }
 
-    /** 도료 구분: 양산 / 개발용 / A/S용 (저장값 정규화) */
-    const PAINT_ITEM_TYPES = ['양산', '개발용', ItemType.AS];
+    /** 도료 구분: 양산 / 개발용 / A/S품 / 공용(양산·A/S 같이 씀) (저장값 정규화)
+     *  공용 도료는 도료 창고 재고로 관리한다 — A/S품이 써도 양산 도료처럼 소요량·재고 검사 대상. */
+    const PAINT_ITEM_TYPES = ['양산', '개발용', ItemType.AS, ItemType.SHARED];
     function _normPaintItemType(raw) {
         const s = String(raw || '').replace(/품$/, '').trim();
         if (!s) return '';
@@ -7725,6 +7742,7 @@ const SettingsModule = (function() {
         if (t === '양산') return UIUtils.badge('양산', 'success');
         if (t === '개발용') return UIUtils.badge('개발용', 'info');
         if (t === ItemType.AS) return `<span class="badge" style="background:rgba(245,158,11,0.15);color:#d97706;border:1px solid #d97706;">A/S품</span>`;
+        if (t === ItemType.SHARED) return `<span class="badge" title="양산품·A/S품이 같이 쓰는 도료" style="background:rgba(124,58,237,0.1);color:#7c3aed;border:1px solid #c4b5fd;">공용</span>`;
         return t ? UIUtils.badge(t, 'secondary') : '<span class="badge" style="background:rgba(239,68,68,0.1);color:#dc2626;border:1px solid #fca5a5;">미지정</span>';
     }
     function _paintItemTypeOptions(selected) {
@@ -7760,9 +7778,23 @@ const SettingsModule = (function() {
             if (_normPaintItemType(p.itemType)) return;
             const types = usage[p.id] ? [...usage[p.id]] : [];
             if (types.length === 1) result.push({ id: p.id, name: p.name || '', itemType: types[0] });
+            else if (types.length === 2 && types.includes('양산') && types.includes(ItemType.AS)) {
+                result.push({ id: p.id, name: p.name || '', itemType: ItemType.SHARED });
+            }
         });
         return result;
     }
+    /** 도료 구분이 그 도료를 쓰는 제품 구분과 다른지(구분확인) */
+    function _paintTypeMismatch(p) {
+        return ItemType.typeMismatch(p && p.itemType, ItemType.paintUsers(p && p.id));
+    }
+    function _paintTypeCell(p) {
+        const badge = paintItemTypeBadge(_normPaintItemType(p.itemType));
+        return _paintTypeMismatch(p)
+            ? badge + ' ' + ItemType.mismatchBadge(p.itemType, ItemType.paintUsers(p.id))
+            : badge;
+    }
+
     function _paintItemTypeRank(raw) {
         const t = _normPaintItemType(raw);
         const i = PAINT_ITEM_TYPES.indexOf(t);
@@ -7851,7 +7883,8 @@ const SettingsModule = (function() {
             const matchSupplier = selectedSupplier === '' || rowSupplier === selectedSupplier;
             const matchManufacturer = selectedManufacturer === '' || rowManufacturer === selectedManufacturer;
             const matchItemType = selectedItemType === ''
-                || (selectedItemType === '__unset__' ? !rowItemType : rowItemType === selectedItemType);
+                || (selectedItemType === '__check__' ? row.getAttribute('data-type-check') === '1'
+                    : selectedItemType === '__unset__' ? !rowItemType : rowItemType === selectedItemType);
             if (matchSupplier && matchManufacturer && matchItemType) {
                 row.style.display = '';
                 visibleCount++;
@@ -7882,10 +7915,12 @@ const SettingsModule = (function() {
                     <div style="display:flex; align-items:center; gap: 12px;flex-wrap:wrap;">
                         <h4 style="margin:0;"><span class="material-symbols-outlined">palette</span> 도료 정보 (<span id="paintCount">${paints.length}</span>건)</h4>
                         ${unsetCount ? `<span style="font-size:0.78rem;color:#dc2626;font-weight:600;">구분 미지정 ${unsetCount}건</span>` : ''}
+                        ${(() => { const n = paints.filter(_paintTypeMismatch).length; return n ? `<span style="font-size:0.78rem;color:#dc2626;font-weight:600;" title="도료 구분이 이 도료를 쓰는 제품의 구분과 다릅니다. 구분 필터에서 '구분확인'으로 모아 볼 수 있습니다.">구분확인 ${n}건</span>` : ''; })()}
                         <select id="paintItemTypeFilter" class="form-input" style="width: 120px; padding: 4px 8px;" onchange="SettingsModule.filterPaintList()">
                             <option value="">전체 구분</option>
                             ${PAINT_ITEM_TYPES.map(t => `<option value="${t}">${t}</option>`).join('')}
                             <option value="__unset__">미지정만</option>
+                            <option value="__check__">구분확인</option>
                         </select>
                         <select id="paintSupplierFilter" class="form-input" style="width: 150px; padding: 4px 8px;" onchange="SettingsModule.filterPaintList()">
                             <option value="">전체 구매처</option>
@@ -7897,6 +7932,11 @@ const SettingsModule = (function() {
                         </select>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        ${(() => { const n = _sharedPaintCandidates().length; return n ? `
+                        <button class="btn btn-outline" style="border-color:#7c3aed;color:#7c3aed;" onclick="SettingsModule.bulkSetSharedPaintItemType()"
+                            title="구분이 '양산'이지만 양산품·A/S품이 같이 쓰는 도료를 '공용'으로 바꿉니다.">
+                            <span class="material-symbols-outlined">swap_horiz</span> 공용으로 일괄 변경 (${n})
+                        </button>` : ''; })()}
                         ${inferCandidates.length ? `
                         <button class="btn btn-outline" style="border-color:#059669;color:#059669;" onclick="SettingsModule.autoFillPaintItemTypes()"
                             title="제품 마스터에 연결된 도료의 구분을 제품 구분으로 채웁니다.">
@@ -7942,9 +7982,9 @@ const SettingsModule = (function() {
                                         const itemType = _normPaintItemType(p.itemType);
                                         const escA = v => String(v ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
                                         return `
-                                        <tr data-supplier="${escA(p.supplier || '')}" data-manufacturer="${escA(p.manufacturer || '')}" data-item-type="${escA(itemType)}">
+                                        <tr data-supplier="${escA(p.supplier || '')}" data-manufacturer="${escA(p.manufacturer || '')}" data-item-type="${escA(itemType)}" data-type-check="${_paintTypeMismatch(p) ? '1' : ''}">
                                             <td>${i + 1}</td>
-                                            <td style="white-space:nowrap;">${paintItemTypeBadge(itemType)}</td>
+                                            <td style="white-space:nowrap;">${_paintTypeCell(p)}</td>
                                             <td>${p.supplier || '-'}</td>
                                             <td><strong>${p.name || '-'}</strong></td>
                                             <td>${p.feature || '-'}</td>
@@ -8463,7 +8503,7 @@ const SettingsModule = (function() {
 
         UIUtils.showModal(`도료 정보 — ${esc(p.name || '-')}`, `
             <div style="padding:2px 0;">
-                ${field('구분', paintItemTypeBadge(itemType))}
+                ${field('구분', _paintTypeCell(p))}
                 ${field('구매처', esc(p.supplier))}
                 ${field('도료명', `<strong>${esc(p.name)}</strong>`)}
                 ${field('도료특징', esc(p.feature))}
@@ -8564,6 +8604,44 @@ const SettingsModule = (function() {
             <button class="btn btn-secondary" onclick="${returnToValidation ? 'SettingsModule.openPaintValidationModal()' : 'UIUtils.closeModal()'}">취소</button>
             <button class="btn btn-primary" onclick="SettingsModule.updatePaint('${id}', ${returnToValidation ? 'true' : 'false'})">저장</button>
         `);
+    }
+
+    /** '양산'으로 저장돼 있지만 양산품·A/S품이 같이 쓰는 도료 — '공용'으로 바꿀 후보 */
+    function _sharedPaintCandidates() {
+        const products = Storage.getAll(DB.STORES.PRODUCTS) || [];
+        return (Storage.getAll(PAINT_STORE) || []).filter(p =>
+            _normPaintItemType(p.itemType) === '양산'
+            && ItemType.expectedAsType(ItemType.paintUsers(p.id, products)) === ItemType.SHARED);
+    }
+
+    // 구분확인 중 "양산 → 공용" 후보를 한 번에 바꾼다. 다른 구분확인(A/S품인데 양산이 쓰는 도료 등)은
+    // 도료 지정이 틀렸을 수도 있어 사람이 하나씩 확인하도록 건드리지 않는다.
+    async function bulkSetSharedPaintItemType() {
+        const candidates = _sharedPaintCandidates();
+        if (!candidates.length) {
+            UIUtils.toast('공용으로 바꿀 도료가 없습니다. (구분이 양산이고 양산품·A/S품이 같이 쓰는 도료만 대상)', 'info');
+            return;
+        }
+        const names = candidates.map(p => p.name || p.id).join(', ');
+        UIUtils.confirm(
+            `양산품과 A/S품이 같이 쓰는 도료 ${candidates.length}건의 구분을 '양산' → '공용'으로 바꾸겠습니까? 대상: ${names}`,
+            async () => {
+                let ok = 0, fail = 0;
+                for (const c of candidates) {
+                    const p = Storage.getById(PAINT_STORE, c.id);
+                    if (!p || _normPaintItemType(p.itemType) !== '양산') continue;
+                    try {
+                        await Storage.update(PAINT_STORE, c.id, { ...p, itemType: ItemType.SHARED });
+                        ok++;
+                    } catch (e) {
+                        fail++;
+                        console.warn('[Settings] paint itemType shared bulk failed', c.id, e);
+                    }
+                }
+                UIUtils.toast(`도료 ${ok}건을 공용으로 바꿨습니다.` + (fail ? ` (${fail}건 실패)` : ''), fail ? 'warning' : 'success');
+                renderTabContent();
+            }
+        );
     }
 
     async function autoFillPaintItemTypes() {
@@ -14566,6 +14644,7 @@ const SettingsModule = (function() {
         editPaint,
         updatePaint,
         autoFillPaintItemTypes,
+        bulkSetSharedPaintItemType,
         openPaintValidationModal,
         clearMissingPaintRef,
         deleteUnlinkedPaintFromValidation,

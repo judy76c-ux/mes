@@ -26,7 +26,7 @@ var LaserWipModule = (function() {
     let _alFilterPart = '';
     let _resFilterCar = '';
     let _resFilterPart = '';
-    let _resIncludeAs = false;
+    let _resIncludeAs = true;   // A/S품 포장 잔량도 기본으로 보여준다(A/S 창고에 따로 잔량 화면이 없음)
     let _alFlowStart = '';
     let _alFlowEnd = '';
     let _resFlowStart = '';
@@ -216,7 +216,7 @@ var LaserWipModule = (function() {
                     onclick="LaserWipModule.clearListFilter('${scope}')">초기화</button>
                 <span id="${countId}" style="font-size:0.72rem;color:var(--text-muted);margin-left:auto;white-space:nowrap;">
                     ${label} ${filteredCount}/${totalCount}종
-                    ${(carVal || partVal || includeAs) ? ' · 필터 적용 중' : ''}
+                    ${(carVal || partVal || !includeAs) ? ' · 필터 적용 중' : ''}
                 </span>
             </div>`;
     }
@@ -243,7 +243,7 @@ var LaserWipModule = (function() {
         if (scope === 'residual') {
             _resFilterCar = '';
             _resFilterPart = '';
-            _resIncludeAs = false;
+            _resIncludeAs = true;
             const el = document.getElementById('wipTabContent');
             if (el && _activeTab === 'after-laser-residual') _renderAfterLaserResidualTab(el);
             return;
@@ -2114,7 +2114,7 @@ var LaserWipModule = (function() {
         const countEl = document.getElementById('resFilterCount');
         if (countEl) {
             countEl.textContent = '잔량 ' + filtered.length + '/' + rows.length + '종'
-                + ((_resFilterCar || _resFilterPart || _resIncludeAs) ? ' · 필터 적용 중' : '');
+                + ((_resFilterCar || _resFilterPart || !_resIncludeAs) ? ' · 필터 적용 중' : '');
         }
         const invEl = document.getElementById('resInvBody');
         if (invEl) invEl.innerHTML = _residualInventoryHtml(filtered);

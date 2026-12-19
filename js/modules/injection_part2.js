@@ -10890,7 +10890,11 @@ var InjectionWarehouseModule = (function() {
         const materials = Storage.getAll(DB.STORES.INJECTION_MATERIALS) || [];
         const types = new Set();
         products.filter(function (p) { return UIUtils.sameCarModel(p.carModel, carModel); }).forEach(function (p) { if (p.itemType) types.add(p.itemType); });
-        materials.filter(function (m) { return UIUtils.sameCarModel(m.carModel, carModel); }).forEach(function (m) { if (m.itemType) types.add(m.itemType); });
+        // 자재의 A/S 여부는 자재 칸이 아니라 연결 제품으로 판정한다(ItemType.materialIsAs).
+        materials.filter(function (m) { return UIUtils.sameCarModel(m.carModel, carModel); }).forEach(function (m) {
+            if (ItemType.materialIsAs(m, products)) types.add(ItemType.AS);
+            else if (m.itemType && !ItemType.isAs(m.itemType)) types.add(m.itemType);
+        });
         if (!types.size) return 0; // 구분 정보 없음 → 양산 그룹 취급
         // PRODUCTS.itemType은 'A/S품', INJECTION_MATERIALS.itemType 표기가 달랐던 과거 데이터도 정규화 후 비교한다
         const hasNonAs = [...types].some(function (t) { return _shortItemType(t) !== ItemType.AS; });

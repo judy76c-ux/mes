@@ -2036,14 +2036,22 @@ const DashboardModule = (function() {
            - 도료사용등록 대상에서 '제외'한 작업은 알림에서도 빼 둔다 */
         const mixes = (Storage.getAll(DB.STORES.PROD_CONDITIONS) || []).filter(d => d._docKind === 'paint_mix');
         const mixedWorkIds = new Set(mixes.map(m => m.workId).filter(Boolean));
-        // A/S 품목은 도료 유통기한·재고 관리 대상이 아니라 도료사용등록을 생략한다.
+        // A/S 품목이 배합실 A/S 도료만 쓰면 도료 유통기한·재고 관리 대상이 아니라 도료사용등록을 생략한다.
+        // 양산품과 같은 도료(도료 품목구분이 A/S품이 아닌 것)를 쓰는 A/S 품목은 그 도료 재고가 줄어야 하므로 등록 대상이다.
         const _prodList = Storage.getAll(DB.STORES.PRODUCTS) || [];
+        const _paintMatById = new Map((Storage.getAll(DB.STORES.PAINT_MATERIALS) || []).map(m => [m.id, m]));
         const _isAsPaintWork = w => {
-            const direct = String(w.itemType || '').trim();
-            const p = direct ? null : (_prodList.find(x => x.carModel === w.carModel && x.partName === w.partName && (!w.color || !x.color || x.color === w.color))
-                || _prodList.find(x => x.carModel === w.carModel && x.partName === w.partName));
-            const t = direct || String((p && p.itemType) || '').trim();
-            return ItemType.isAs(t);
+            const p = _prodList.find(x => x.carModel === w.carModel && x.partName === w.partName && (!w.color || !x.color || x.color === w.color))
+                || _prodList.find(x => x.carModel === w.carModel && x.partName === w.partName);
+            const t = String(w.itemType || '').trim() || String((p && p.itemType) || '').trim();
+            if (!ItemType.isAs(t)) return false;
+            // 이 기준은 2026-12-19 작업부터 적용 — 그 전 A/S 작업은 예전처럼 전부 생략(과거 알림 폭증 방지)
+            if (String(w.date || '') < '2026-12-19') return true;
+            const usesSharedPaint = ((p && p.paintMaterials) || []).some(x => {
+                const id = x && (x.mainId || x.paintMaterialId);
+                return id && id !== '사용불필요' && !ItemType.isAs((_paintMatById.get(id) || {}).itemType);
+            });
+            return !usesSharedPaint;
         };
         let paintMissing = works
             .filter(w => w.date && w.date < today && !mixedWorkIds.has(w.id) && !_isAsPaintWork(w))

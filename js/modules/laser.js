@@ -9096,8 +9096,16 @@ var LaserStandbyModule = (function() {
             _renderNotReadyState();
             return;
         }
-        const { allItems, stockItems } = _buildInventorySnapshot();
-        renderInboundPendingCard(_collectPendingInbound());
+        let { allItems, stockItems } = _buildInventorySnapshot();
+        let pendingInbound = _collectPendingInbound();
+        // A/S 창고(반제품 탭)에서는 입고 대기·경고·통계까지 A/S품만으로 계산한다(양산품이 섞이지 않게).
+        if (_lsbForceType) {
+            const byType = function (i) { return _forceTypeMatch(i); };
+            allItems = allItems.filter(byType);
+            stockItems = stockItems.filter(byType);
+            pendingInbound = pendingInbound.filter(byType);
+        }
+        renderInboundPendingCard(pendingInbound);
         renderUnmatchedWarn(allItems);
         renderMismatchWarn(stockItems);
         renderUnassignedWarn(stockItems);
@@ -9129,6 +9137,12 @@ var LaserStandbyModule = (function() {
         const k = base + '||' + String(item.color || '').trim();
         if (k in _lsbAsIndex.exact) return _lsbAsIndex.exact[k];
         return !!_lsbAsIndex.loose[base];
+    }
+
+    function _forceTypeMatch(item) {
+        if (!_lsbForceType) return true;
+        const isAs = _standbyItemIsAs(item);
+        return _lsbForceType === 'as' ? isAs : !isAs;
     }
 
     function _matchStandbyFilter(item) {
@@ -12180,22 +12194,38 @@ var LaserStandbyModule = (function() {
     }
 
     // ── 레이져 대기품 수동입고 ────────────────────────────────────────────
-    async function openStandbyInModal() {
+    // A/S 창고 반제품 탭의 "반제품 초기 재고" — 같은 수동입고를 A/S품만으로 연다.
+    // MES 이전부터 있던 A/S 반제품은 사출 LOT를 모르는 경우가 많아, 비워 두면 'LOT 미지정(미확인)'으로 남긴다.
+    let _lsbInAsOnly = false;
+    function _standbyInProducts() {
+        const list = _getLaserTargetProducts();
+        return _lsbInAsOnly ? list.filter(function (p) { return ItemType.isAs(p.itemType); }) : list;
+    }
+
+    function openAsInitialStockModal() {
+        return openStandbyInModal({ asOnly: true });
+    }
+
+    async function openStandbyInModal(opts) {
         if (!_canEditStandby()) {
             UIUtils.toast('레이져 대기품 입력 권한이 없습니다. (관리자·설정에서 입력 권한 부여된 역할만 가능)', 'warning');
             return;
         }
+        _lsbInAsOnly = !!(opts && opts.asOnly);
         await _ensureManualOverridesLoaded();
 
-        const products  = _getLaserTargetProducts();
+        const asOnly    = _lsbInAsOnly;
+        const products  = _standbyInProducts();
         const carModels = [...new Set(products.map(p => p.carModel).filter(Boolean))]
             .sort((a, b) => String(a).localeCompare(String(b), 'ko'));
         const today = new Date().toISOString().slice(0, 10);
         const fg = (flex) => `class="form-group" style="flex:${flex};margin-bottom:0;min-width:0;"`;
 
-        UIUtils.showModal('레이져 대기품 수동입고', `
+        UIUtils.showModal(asOnly ? 'A/S 반제품 초기 재고 입력' : '레이져 대기품 수동입고', `
             <div style="background:rgba(249,115,22,0.08);border:1px solid rgba(249,115,22,0.18);border-radius:8px;padding:10px 14px;margin-bottom:12px;font-size:0.82rem;color:var(--text-secondary);">
-                도장 완료 후 레이져 대기 재공품을 수동으로 추가 등록합니다.
+                ${asOnly
+                    ? 'A/S 창고에 보관 중인 반제품(도장 완료 · 레이져 작업 전)을 도장 LOT별로 등록합니다. 레이져 작업이 이 LOT에서 차감됩니다.<br>사출 LOT를 모르면 비워 두세요 — "LOT 미지정"으로 남습니다.'
+                    : '도장 완료 후 레이져 대기 재공품을 수동으로 추가 등록합니다.'}
                 <span id="lsbInStockVal" style="display:block;margin-top:4px;color:var(--text-muted);">현재 전산 재고: — 품명을 선택하세요 —</span>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:10px 10px;align-items:flex-end;">
@@ -12223,7 +12253,7 @@ var LaserStandbyModule = (function() {
                     </select>
                 </div>
                 <div ${fg('0 1 108px')}>
-                    <label class="form-label">사출 LOT <span style="color:var(--accent-red)">*</span></label>
+                    <label class="form-label">사출 LOT ${asOnly ? '<span style="color:var(--text-muted);font-weight:400;">(모르면 비움)</span>' : '<span style="color:var(--accent-red)">*</span>'}</label>
                     <input type="text" class="form-input" id="lsbInInjectionLot" placeholder="YYMMDD" maxlength="6" inputmode="numeric"
                         oninput="LaserStandbyModule._validateLotFormat(this)"
                         onblur="LaserStandbyModule._checkLotFormat(this)">
@@ -12240,7 +12270,7 @@ var LaserStandbyModule = (function() {
                 </div>
                 <div ${fg('2 1 160px')}>
                     <label class="form-label">비고</label>
-                    <input type="text" class="form-input" id="lsbInNote" placeholder="수기 대기입고">
+                    <input type="text" class="form-input" id="lsbInNote" placeholder="${asOnly ? 'A/S 반제품 초기 재고' : '수기 대기입고'}">
                 </div>
             </div>
         `, `
@@ -12251,7 +12281,7 @@ var LaserStandbyModule = (function() {
 
     function onStandbyInCarChange(selectedPartName = '') {
         const carModel  = document.getElementById('lsbInCarModel')?.value || '';
-        const products  = _getLaserTargetProducts();
+        const products  = _standbyInProducts();
         const partNames = [...new Set(products
             .filter(p => !carModel || p.carModel === carModel)
             .map(p => p.partName).filter(Boolean))]
@@ -12268,7 +12298,7 @@ var LaserStandbyModule = (function() {
         const colorEl  = document.getElementById('lsbInColor');
         if (!colorEl) return;
 
-        const products = _getLaserTargetProducts();
+        const products = _standbyInProducts();
         const colors   = [...new Set(products
             .filter(p => (!carModel || p.carModel === carModel) && (!partName || p.partName === partName))
             .map(p => p.color || '').filter(Boolean))]
@@ -12299,9 +12329,12 @@ var LaserStandbyModule = (function() {
         const partName     = document.getElementById('lsbInPartName')?.value || '';
         let color          = document.getElementById('lsbInColor')?.value || '';
         const inQty        = parseInt(document.getElementById('lsbInQty')?.value || '0', 10);
+        const asOnly       = _lsbInAsOnly;
         const paintLot     = (document.getElementById('lsbInPaintLot')?.value || '').trim();
-        const injectionLot = (document.getElementById('lsbInInjectionLot')?.value || '').trim();
-        const note         = (document.getElementById('lsbInNote')?.value || '').trim() || '수기 대기입고';
+        const injLotInput  = (document.getElementById('lsbInInjectionLot')?.value || '').trim();
+        // A/S 초기 재고: 사출 LOT를 모르면 실제 LOT에 임의 배정하지 않고 '(미확인)' = LOT 미지정으로 남긴다.
+        const injectionLot = injLotInput || (asOnly ? '(미확인)' : '');
+        const note         = (document.getElementById('lsbInNote')?.value || '').trim() || (asOnly ? 'A/S 반제품 초기 재고' : '수기 대기입고');
 
         if (!carModel || !partName || !inQty || inQty <= 0) {
             UIUtils.toast('차종, 품명, 입고 수량(1 이상)은 필수입니다.', 'warning');
@@ -12313,6 +12346,10 @@ var LaserStandbyModule = (function() {
             return;
         }
         color = inColorCheck.color;
+        if (asOnly && !ItemType.isAs((_standbyInProducts().find(p => p.carModel === carModel && p.partName === partName) || {}).itemType)) {
+            UIUtils.toast('A/S품만 등록할 수 있습니다.', 'warning');
+            return;
+        }
         if (!paintLot || !injectionLot) {
             UIUtils.toast('도장 LOT와 사출 LOT를 입력해 주세요.', 'warning');
             return;
@@ -12323,7 +12360,7 @@ var LaserStandbyModule = (function() {
             document.getElementById('lsbInPaintLot')?.focus();
             return;
         }
-        const injectionLotErr = _lotValidationMessage(injectionLot);
+        const injectionLotErr = (asOnly && !injLotInput) ? '' : _lotValidationMessage(injectionLot);
         if (injectionLotErr) {
             UIUtils.toast('사출 LOT: ' + injectionLotErr, 'warning');
             document.getElementById('lsbInInjectionLot')?.focus();
@@ -12393,7 +12430,7 @@ var LaserStandbyModule = (function() {
         }
         await _saveManualOverrides();
         UIUtils.closeModal();
-        UIUtils.toast(`레이져 대기품 수동입고 완료 — ${partName} +${UIUtils.formatNumber(inQty)} EA`, 'success');
+        UIUtils.toast(`${asOnly ? 'A/S 반제품 초기 재고 등록' : '레이져 대기품 수동입고'} 완료 — ${partName} +${UIUtils.formatNumber(inQty)} EA`, 'success');
         renderAll();
     }
 
@@ -13383,6 +13420,7 @@ var LaserStandbyModule = (function() {
         onAdjustCarChange,
         onAdjustPartChange,
         openStandbyInModal,
+        openAsInitialStockModal,
         onStandbyInCarChange,
         onStandbyInPartChange,
         saveStandbyInModal,

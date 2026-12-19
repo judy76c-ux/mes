@@ -45,8 +45,10 @@ var InjIncomingStdModule = (function () {
     }
 
     function _stdEffectiveItemType(mat, productsById, products) {
+        // A/S 여부는 자재 칸이 아니라 그 자재로 만드는 제품으로 판정한다(ItemType.materialIsAs).
+        if (ItemType.materialIsAs(mat, products)) return ItemType.AS;
         const own = _stdNormItemType(mat && mat.itemType);
-        if (own) return own;
+        if (own && (own !== ItemType.AS || !ItemType.linkedProducts(mat, products).length)) return own;
         const ids = (mat && Array.isArray(mat.productIds)) ? mat.productIds : [];
         for (let i = 0; i < ids.length; i++) {
             const p = productsById && productsById[ids[i]];
@@ -232,7 +234,10 @@ var InjIncomingStdModule = (function () {
 
         tbody.innerHTML=rows.map((p,i)=>{
             const std=stdMap[p.id],has=!!std;
-            const itB=_stdItemTypeBadge(p._itemType);
+            // 자재 품목구분 칸이 연결 제품 구분과 다르면 '구분확인'을 붙인다.
+            const _linked=ItemType.linkedProducts(p, products);
+            const itB=_stdItemTypeBadge(p._itemType)
+                +(ItemType.typeMismatch(p.itemType,_linked)?' '+ItemType.mismatchBadge(p.itemType,_linked):'');
             const regB=has
                 ?`<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:#dcfce7;color:#16a34a;border:1px solid #86efac;">✓ 등록</span>`
                 :`<span style="font-size:.72rem;font-weight:700;padding:2px 8px;border-radius:999px;background:#fef9c3;color:#d97706;border:1px solid #fde047;">미등록</span>`;

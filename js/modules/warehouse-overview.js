@@ -79,8 +79,7 @@ var WarehouseOverviewModule = (function () {
     }
 
     function _itemTypeLabel(carModel, partName, color) {
-        const product = _findProductForItem(carModel, partName, color);
-        return ItemType.isAs(product?.itemType) ? ItemType.AS : '양산';
+        return _isAsItem(carModel, partName, color) ? ItemType.AS : '양산';
     }
 
     /** 도금 품 — 재고 없음 집계에서 제외 */
@@ -95,11 +94,11 @@ var WarehouseOverviewModule = (function () {
         return /(crom|chrom|chrome|도금)/i.test(String(prod.color || '').trim());
     }
 
-    /** A/S 품 — 재고 없음 집계에서 제외 */
+    /** A/S 품 — 재고 없음 집계에서 제외. 사출 창고 품명은 제품 품명과 다르므로 사출 자재 → 연결 제품으로 판정한다. */
     function _isAsItem(carModel, partName, color) {
         const prod = _findProductForItem(carModel, partName, color);
-        if (!prod) return false;
-        return ItemType.isAs(prod.itemType);
+        if (prod) return ItemType.isAs(prod.itemType);
+        return ItemType.injItemIsAs(carModel, partName, color);
     }
 
     function _isExcludedFromZeroStock(carModel, partName, color) {

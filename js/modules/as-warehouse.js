@@ -52,6 +52,11 @@ var AsWarehouseModule = (function () {
                 ProdAppleMenu.card({ label: '수동 입고', subtitle: 'A/S 완제품 입고', icon: 'move_to_inbox', accent: '#10b981', onClick: 'ProductWarehouseModule.openManualInModal()' }),
                 ProdAppleMenu.card({ label: '수동 출고', subtitle: 'A/S 완제품 출고', icon: 'outbox', accent: '#f59e0b', onClick: 'ProductWarehouseModule.openManualOutModal()' })
             );
+        } else if (_tab === 'semi') {
+            // 기존 A/S 반제품(도장 완료 · 레이져 전)을 도장 LOT별로 초기 등록 — 권한은 레이져 대기품 입력 권한.
+            cards.push(
+                ProdAppleMenu.card({ label: '반제품 초기 재고', subtitle: '도장 LOT별 수동 입력', icon: 'playlist_add', accent: '#10b981', onClick: 'LaserStandbyModule.openAsInitialStockModal()' })
+            );
         }
         return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-left:auto;">${cards.join('')}</div>`;
     }
@@ -61,8 +66,10 @@ var AsWarehouseModule = (function () {
         if (!body) return;
         if (_tab === 'fp') {
             // 완제품 창고 재고 화면이 쓰는 요소 id(pwStats, pwBlocks)를 그대로 제공한다.
-            body.innerHTML = '<div class="stat-cards" id="pwStats"></div><div id="pwBlocks"></div>';
+            // 출하검사 합격 A/S품 입고 확인 대기 — 완제품 창고와 같은 흐름(물류작업자 확인)으로 여기서 처리한다.
+            body.innerHTML = '<div id="asWhReceiptPending"></div><div class="stat-cards" id="pwStats"></div><div id="pwBlocks"></div>';
             ProductWarehouseModule.setSectionFilter('as');
+            if (typeof ShippingReceiptModule !== 'undefined') ShippingReceiptModule.renderReceiptCard('asWhReceiptPending');
             ProductWarehouseModule.loadData();
         } else if (_tab === 'semi') {
             ProductWarehouseModule.setSectionFilter('noAs');

@@ -72,7 +72,7 @@ const EditGuard = (() => {
         SalesOutsourcingModule: 'removePartner',
         SalesPurchaseModule: 'edit remove saveEdit',
         SalesTodayShipmentModule: 'openCustomerEdit remove saveCustomerEdit',
-        SettingsModule: 'applyInvPartNameEdit deleteRole deleteUnlinkedPaintFromValidation deleteUser editInjectMat editInspector editOperator editPaint editProcess editProduct editSubProcess openBulkFixPaintRefModal openInvPartNameEditModal removeCertification removeDefect removeDocumentDesign removeDocumentElement removeInjectMat removeInspector removeOperator removePaint removePhotoDir removeProcess removeProduct removeRawMat removeSubProcess repairInjLotNumbers updateSubProcess',
+        SettingsModule: 'applyInvPartNameEdit bulkSetSharedPaintItemType deleteRole deleteUnlinkedPaintFromValidation deleteUser editInjectMat editInspector editOperator editPaint editProcess editProduct editSubProcess openBulkFixPaintRefModal openInvPartNameEditModal removeCertification removeDefect removeDocumentDesign removeDocumentElement removeInjectMat removeInspector removeOperator removePaint removePhotoDir removeProcess removeProduct removeRawMat removeSubProcess repairInjLotNumbers updateSubProcess',
         ShippingCertificateModule: 'openStandardManager removeManual removeStandard',
         ShippingInspectionModule: 'deleteHistory openHistoryEdit saveHistoryEdit',
         ShippingReliabilityModule: 'remove',

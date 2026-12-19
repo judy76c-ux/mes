@@ -932,7 +932,7 @@ var MSDSModule = (function () {
     ];
 
     /* 제품 구분 색상 */
-    const PROD_COLORS  = { '양산': '#059669', 'A/S품': '#2563eb', '개발': '#7c3aed' };
+    const PROD_COLORS  = { '양산': '#059669', 'A/S품': '#2563eb', '개발': '#7c3aed', '공용': '#0891b2' };
 
     /* 도료 카테고리 색상 */
     const CAT_META = {
@@ -1408,7 +1408,7 @@ var MSDSModule = (function () {
                     <label class="form-label">제품 구분</label>
                     <select class="form-select" id="msds-itemType">
                         <option value="">-- 미지정 --</option>
-                        ${['양산',ItemType.AS,'개발'].map(function(t){
+                        ${['양산',ItemType.AS,ItemType.SHARED,'개발'].map(function(t){
                             const sel = _normType(mat.itemType) === t ? 'selected' : '';
                             return `<option value="${t}" ${sel}>${t}</option>`;
                         }).join('')}
