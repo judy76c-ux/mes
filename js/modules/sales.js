@@ -1603,7 +1603,7 @@ var SalesDeliveryPlanModule = (function() {
             return UIUtils.normCarModel(p.carModel) === want || UIUtils.normCarModel(product?.carModel) === want;
         });
 
-        // 계획이 하나도 없는 양산품도 목록에 나오도록, 제품 마스터의 양산품 전체를 먼저 행으로
+        // 계획이 하나도 없는 양산품·A/S품도 목록에 나오도록, 제품 마스터의 해당 품목 전체를 먼저 행으로
         // 깔아둔다. 계획이 있으면 그 위에 그대로 합쳐진다(_buildRows의 key 매칭).
         const seedProducts = _productionProducts(customer, car);
 
@@ -1798,10 +1798,10 @@ var SalesDeliveryPlanModule = (function() {
         return (cars || []).filter(c => allow.has(_carKey(c)));
     }
 
-    /** 제품 마스터의 "양산품" 전체 — 계획 유무와 무관하게 목록에 항상 나올 후보. */
+    /** 제품 마스터의 양산품·A/S품 전체 — 계획 유무와 무관하게 영업 계획 표에 항상 나올 후보. */
     function _productionProducts(customer, car) {
         return _products().filter(p => {
-            if ((p.itemType || '') !== '양산품') return false;
+            if ((p.itemType || '') !== '양산품' && !ItemType.isAs(p.itemType)) return false;
             if (!(p.partName || p.name)) return false;
             if (customer && _norm(_customerOf(p)) !== customer) return false;
             if (car && UIUtils.normCarModel(p.carModel) !== UIUtils.normCarModel(car)) return false;
@@ -1824,7 +1824,7 @@ var SalesDeliveryPlanModule = (function() {
             .filter(d => _dateInRange(d.date, start, end));
         const map = {};
 
-        // 계획이 없어도 목록에 보여야 하는 양산품을 먼저 빈 행으로 깔아둔다.
+        // 계획이 없어도 목록에 보여야 하는 품목(양산품·A/S품)을 먼저 빈 행으로 깔아둔다.
         // 아래 plans.forEach가 같은 key로 만나면 이 빈 행 위에 계획이 그대로 합쳐진다.
         (seedProducts || []).forEach(product => {
             const rowCustomer = _customerOf(product) || '';
